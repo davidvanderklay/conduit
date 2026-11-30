@@ -21,7 +21,7 @@
     "@fastify/cors": "11.4.3",
     "@fastify/sensible": "6.0.8",
     "@sinclair/typebox": "0.34.52",
-    "better-auth": "1.7.27",
+    "better-auth": "1.7.28",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.8",
