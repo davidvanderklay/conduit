@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "component": "web",
   "track": "nightly",
-  "version": "0.1.6-nightly.20261125.60",
-  "commit": "ba058be9e35c144c946b17f4fe3fa17dc3d7ff3f",
-  "publishedAt": "2026-11-25T17:48:39Z",
-  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/web%2Fv0.1.6-nightly.20261125.60",
+  "version": "0.1.6-nightly.20261205.69",
+  "commit": "33c05130f20fcf255b63a0ba33fb095d40a360ab",
+  "publishedAt": "2026-12-05T16:08:53Z",
+  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/web%2Fv0.1.6-nightly.20261205.69",
   "apiLevel": 1,
   "minimumApiLevel": 1
 }
