@@ -29,6 +29,13 @@ for (const filename of fs.globSync([
   versions[manifest.version] = { ...manifest, dist }
   packages.set(manifest.name, versions)
 }
+// Legacy deploy also skips alias overrides (vite -> vite-plus-core) when auto-installing
+// optional peers, so publish each alias target under the overridden name too.
+for (const [name, specifier] of Object.entries(lockfile.overrides ?? {})) {
+  const alias = /^npm:(.+)@([^@]+)$/.exec(specifier)
+  const target = alias && packages.get(alias[1])?.[alias[2]]
+  if (target) packages.set(name, { [alias[2]]: target })
+}
 for (const [name, versions] of packages) {
   const filename = path.join(cache, "pnpm/metadata-v1.3/registry.npmjs.org", `${name}.json`)
   fs.mkdirSync(path.dirname(filename), { recursive: true })
