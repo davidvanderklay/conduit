@@ -8,6 +8,9 @@ updates:
       time: "09:00"
       timezone: America/Detroit
     open-pull-requests-limit: 8
+    ignore:
+      # vite is aliased to @voidzero-dev/vite-plus-core; bump that package instead.
+      - dependency-name: vite
     groups:
       development-dependencies:
         dependency-type: development
