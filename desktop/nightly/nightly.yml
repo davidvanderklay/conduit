@@ -1,8 +1,8 @@
-version: 0.1.6-nightly.20261205.69
+version: 0.1.6-nightly.20261218.82
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.6-nightly.20261205.69/conduit-0.1.6-nightly.20261205.69-windows-x64.exe
-    sha512: 9W3jrqDlNsY0cC6Q+uRDfNI9EVRTl8IS7jWzM2DeZZQWHvV3Q2yOpcFSeFjegeVaM/GMAp0Odusxfo9j6SBNRg==
-    size: 161481160
-path: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.6-nightly.20261205.69/conduit-0.1.6-nightly.20261205.69-windows-x64.exe
-sha512: 9W3jrqDlNsY0cC6Q+uRDfNI9EVRTl8IS7jWzM2DeZZQWHvV3Q2yOpcFSeFjegeVaM/GMAp0Odusxfo9j6SBNRg==
-releaseDate: 2026-12-05T16:29:06Z
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.6-nightly.20261218.82/conduit-0.1.6-nightly.20261218.82-windows-x64.exe
+    sha512: rrUsNIi2kgGV1t/wQV/L3WCqqIMhCNVPf8H+60qjvUSR9DYvbfM8rYDoGvaWs8r+abm6jhj3Vob6yKO/AS1fqQ==
+    size: 161413475
+path: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.6-nightly.20261218.82/conduit-0.1.6-nightly.20261218.82-windows-x64.exe
+sha512: rrUsNIi2kgGV1t/wQV/L3WCqqIMhCNVPf8H+60qjvUSR9DYvbfM8rYDoGvaWs8r+abm6jhj3Vob6yKO/AS1fqQ==
+releaseDate: 2026-12-18T13:58:56Z
