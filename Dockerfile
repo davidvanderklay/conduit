@@ -21,10 +21,21 @@ ENV VITE_RELEASE_VERSION=$RELEASE_VERSION
 RUN pnpm --filter conduit --filter @conduit/web... install --frozen-lockfile
 COPY apps/web apps/web
 COPY packages/core packages/core
-RUN apk add --no-cache curl build-base pkgconf openssl-dev
+RUN apk add --no-cache curl build-base
 RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal --target wasm32-unknown-unknown
 ENV PATH="/root/.cargo/bin:${PATH}"
-RUN cargo install wasm-pack --locked
+# Prebuilt, because compiling wasm-pack takes longer than the rest of this stage.
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) sha256=2de6f571dc0dcaa5e141930310b2ac63be16d93712f74897c110399a16203adf ;; \
+      aarch64) sha256=67add01f837e0f1596606dd03aa7ff923dbc66abc2504ae2b480c31d6702307a ;; \
+      *) echo "No prebuilt wasm-pack for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    name="wasm-pack-v0.15.2-$(uname -m)-unknown-linux-musl"; \
+    curl -fsSLo /tmp/wasm-pack.tar.gz "https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.15.2/$name.tar.gz"; \
+    echo "$sha256  /tmp/wasm-pack.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/wasm-pack.tar.gz -C /usr/local/bin --strip-components=1 "$name/wasm-pack"; \
+    rm /tmp/wasm-pack.tar.gz
 RUN pnpm core:build && pnpm --filter @conduit/web build
 
 FROM nginx:1.31-alpine AS web
