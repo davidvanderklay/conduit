@@ -2556,8 +2556,7 @@ internal fun MediaDetailsScreen(
                                 .border(1.dp, ArtworkEdge, RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
                         ) {
-                            // The numbered tile sits underneath, so a missing or failed still never leaves a blank box.
-                            var stillLoaded by remember(video.thumbnail) { mutableStateOf(false) }
+                            // The icon tile sits underneath, so a missing or failed still never leaves a blank box.
                             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.Movie, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f), modifier = Modifier.size(24.dp))
                             }
@@ -2567,7 +2566,6 @@ internal fun MediaDetailsScreen(
                                     null,
                                     Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop,
-                                    onSuccess = { stillLoaded = true },
                                 )
                             }
 
@@ -2677,7 +2675,11 @@ internal fun MediaDetailsScreen(
                 }
                 // Once the in-list season tabs scroll under the bar, a pinned copy keeps the season in view.
                 if (seasonTabsPinned && detailSeasons.size > 1) {
-                    val pinnedSeasonState = rememberLazyListState()
+                    val selectedSeasonIndex = detailSeasons.indexOf(selectedSeason).coerceAtLeast(0)
+                    val pinnedSeasonState = rememberLazyListState(selectedSeasonIndex)
+                    LaunchedEffect(selectedSeasonIndex) {
+                        if (reducedMotion) pinnedSeasonState.scrollToItem(selectedSeasonIndex) else pinnedSeasonState.animateScrollToItem(selectedSeasonIndex)
+                    }
                     LazyRow(
                         state = pinnedSeasonState,
                         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(bottom = 4.dp),
