@@ -76,8 +76,6 @@ jobs:
             RELEASE_VERSION=${{ env.RELEASE_VERSION }}
             RELEASE_TAG=${{ env.RELEASE_TAG }}
             RELEASE_REVISION=${{ env.RELEASE_REVISION }}
-          cache-from: type=gha,scope=conduit-${{ env.COMPONENT }}
-          cache-to: type=gha,mode=max,scope=conduit-${{ env.COMPONENT }}
       - name: Smoke-test with the existing counterpart image
         env:
           CONDUIT_SERVER_VERSION: ${{ steps.pair.outputs.test_server_version }}
@@ -120,6 +118,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Reuses the layers the test build left in this job's builder.
       - name: Publish selected image
         if: needs.prepare.outputs.publish == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -133,8 +132,6 @@ jobs:
             RELEASE_VERSION=${{ env.RELEASE_VERSION }}
             RELEASE_TAG=${{ env.RELEASE_TAG }}
             RELEASE_REVISION=${{ env.RELEASE_REVISION }}
-          cache-from: type=gha,scope=conduit-${{ env.COMPONENT }}
-          cache-to: type=gha,mode=max,scope=conduit-${{ env.COMPONENT }}
       - name: Publish component notes and deployment files
         if: needs.prepare.outputs.publish == 'true'
         env:

@@ -16,6 +16,8 @@ jobs:
   quality:
     name: Test, lint, and build
     runs-on: ubuntu-22.04
+    env:
+      APT_PACKAGES: pkg-config libmpv-dev libegl1-mesa-dev libx11-dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -33,14 +35,29 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: wasm-pack
+      # The Ubuntu mirror sometimes stalls for 15+ minutes. The downloaded
+      # packages only fit the runner image they were resolved against.
+      - name: Identify runner image
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt
+        with:
+          path: ~/apt-packages
+          key: apt-ubuntu-22.04-${{ steps.image.outputs.version }}-${{ env.APT_PACKAGES }}
       - name: Install Linux desktop dependencies
+        env:
+          CACHE_HIT: ${{ steps.apt.outputs.cache-hit }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libmpv-dev \
-            libegl1-mesa-dev \
-            libx11-dev
+          if [ "$CACHE_HIT" = true ]; then
+            sudo dpkg --install "$HOME"/apt-packages/*.deb
+          else
+            mkdir -p "$HOME/apt-packages/partial"
+            sudo apt-get update
+            # shellcheck disable=SC2086
+            sudo apt-get install -y -o Dir::Cache::archives="$HOME/apt-packages" $APT_PACKAGES
+            sudo rm -rf "$HOME/apt-packages/partial" "$HOME/apt-packages/lock"
+          fi
       - run: pnpm install --frozen-lockfile
       - name: Check package version policy
         run: pnpm check:deps

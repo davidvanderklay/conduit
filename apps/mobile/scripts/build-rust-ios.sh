@@ -14,18 +14,21 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/target}/mobile/$conduit_
 # Keep rustc and native C dependencies on the minimum in iosApp/project.yml.
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-cargo build --manifest-path "$repo_root/packages/mobile-bridge/Cargo.toml" \
-  --release --locked --no-default-features "${conduit_p2p_features[@]}" --target aarch64-apple-ios
-cargo build --manifest-path "$repo_root/packages/mobile-bridge/Cargo.toml" \
-  --release --locked --no-default-features "${conduit_p2p_features[@]}" --target aarch64-apple-ios-sim
-cargo build --manifest-path "$repo_root/packages/mobile-bridge/Cargo.toml" \
-  --release --locked --no-default-features "${conduit_p2p_features[@]}" --target x86_64-apple-ios
-
-mkdir -p "$native/iosArm64" "$native/iosSimulatorArm64" "$native/iosX64"
-cp "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libconduit_mobile.a" "$native/iosArm64/"
-cp "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libconduit_mobile.a" "$native/iosSimulatorArm64/"
-cp "$CARGO_TARGET_DIR/x86_64-apple-ios/release/libconduit_mobile.a" "$native/iosX64/"
+# CI narrows this to the one slice each job links.
+targets="${CONDUIT_IOS_TARGETS:-aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios}"
+for target in $targets; do
+  case "$target" in
+    aarch64-apple-ios) slice=iosArm64 ;;
+    aarch64-apple-ios-sim) slice=iosSimulatorArm64 ;;
+    x86_64-apple-ios) slice=iosX64 ;;
+    *) echo "Unknown iOS target: $target" >&2; exit 1 ;;
+  esac
+  rustup target add "$target"
+  cargo build --manifest-path "$repo_root/packages/mobile-bridge/Cargo.toml" \
+    --release --locked --no-default-features "${conduit_p2p_features[@]}" --target "$target"
+  mkdir -p "$native/$slice"
+  cp "$CARGO_TARGET_DIR/$target/release/libconduit_mobile.a" "$native/$slice/"
+done
 
 conduit_p2p_swift_condition=""
 [[ "$conduit_p2p_mode" != p2p ]] || conduit_p2p_swift_condition=CONDUIT_P2P
