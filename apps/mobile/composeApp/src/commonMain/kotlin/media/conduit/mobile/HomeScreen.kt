@@ -28,10 +28,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import media.conduit.mobile.account.*
 
+/** What one profile's Home last showed. It outlives the screen, so coming back does not start from nothing. */
 internal class HomeScreenCache {
     val result = mutableStateOf<HomeCatalogResult?>(null)
     val loading = mutableStateOf(false)
     val catalogError = mutableStateOf<String?>(null)
+    val continueWatching = mutableStateOf<List<ContinueWatchingEntry>?>(null)
 }
 
 @Composable
@@ -64,7 +66,7 @@ internal fun HomeScreen(
         loading = true
         catalogError = null
         try {
-            result = api.loadHomeCatalogs(addons, homeRows)
+            api.loadHomeCatalogs(addons, homeRows, result?.catalogs.orEmpty()).collect { result = it }
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
@@ -73,7 +75,18 @@ internal fun HomeScreen(
         loading = false
     }
 
-    val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline)
+    val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache.continueWatching)
+    val visibleCatalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
+    val posterWatches = rememberPosterWatches(
+        remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,
+    )
+    // Rows arrive in any order. Once scrolled, the list holds its place by row key. At the very top it
+    // stays at the top, so a first row that arrives late is not hidden above the screen.
+    val rowKeys = listOf(sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key }
+    DisposableEffect(rowKeys) {
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
+        onDispose { }
+    }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().statusBarsPadding(),
@@ -81,54 +94,28 @@ internal fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         if (sync.offline) {
-            item { StatusPill("Offline · showing saved activity", MaterialTheme.colorScheme.tertiary, Modifier.padding(horizontal = PageGutter)) }
+            item(key = "sync") { StatusPill("Offline · showing saved activity", MaterialTheme.colorScheme.tertiary, Modifier.padding(horizontal = PageGutter)) }
         } else if (sync.issue != null) {
-            item { SyncStatusRow(sync, onRetrySync) }
+            item(key = "sync") { SyncStatusRow(sync, onRetrySync) }
         }
-        if (continueWatching.isNotEmpty()) {
-            item {
+        if (!continueWatching.isNullOrEmpty()) {
+            item(key = "continue") {
                 Shelf("Continue Watching", onOpenContinueWatching) {
                     LazyRow(contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(continueWatching, key = ::progressTitleUiKey) { item ->
-                            val catalogItem = CatalogItem(item.mediaId, item.mediaType, item.name, poster = item.poster)
-                            LaunchedEffect(catalogItem.type, catalogItem.id, sync.offline) {
-                                metadataCache.load(catalogItem, includeMovies = true)
-                            }
-                            val metadata = metadataCache.metadataFor(catalogItem)
-                            val watchedVideoIds = sync.snapshot?.progress.orEmpty()
-                                .filter { it.mediaType == item.mediaType && it.mediaId == item.mediaId && it.watched }
-                                .mapTo(mutableSetOf(), ProgressSummary::videoId)
-                            val presentation = continueWatchingPresentation(
-                                progress = item,
-                                videos = metadata?.videos.orEmpty(),
-                                watchedVideoIds = watchedVideoIds,
-                            )
-                            val displayItem = catalogItem.copy(
-                                name = progressDisplayTitle(item, metadata?.name),
-                                poster = metadata?.poster ?: catalogItem.poster,
-                                background = metadata?.background,
-                            )
-                            val targetVideoId = when (presentation.kind) {
-                                ContinueWatchingKind.InProgress -> item.videoId
-                                ContinueWatchingKind.NewEpisode, ContinueWatchingKind.NextUp -> presentation.video?.id
-                                ContinueWatchingKind.Scheduled, ContinueWatchingKind.CaughtUp, ContinueWatchingKind.Completed -> null
+                        items(continueWatching, key = { progressTitleUiKey(it.progress) }) { entry ->
+                            LaunchedEffect(entry.item.type, entry.item.id, sync.offline) {
+                                metadataCache.load(entry.item, includeMovies = true)
                             }
                             ContinueWatchingCard(
-                                progress = item,
-                                item = displayItem,
-                                metadata = metadata,
-                                metadataReady = item.mediaType != "series" || metadata != null,
-                                watchedVideoIds = watchedVideoIds,
-                                onClick = { onSelectContinueWatching(displayItem, targetVideoId) },
+                                entry = entry,
+                                onClick = { onSelectContinueWatching(entry.item, entry.targetVideoId) },
                                 onActions = {
                                     actionTarget = MediaActionTarget(
-                                        displayItem,
+                                        entry.item,
                                         MediaActionContext.Continue,
-                                        item,
-                                        presentation.video,
-                                        presentation.kind == ContinueWatchingKind.InProgress ||
-                                            presentation.kind == ContinueWatchingKind.NewEpisode ||
-                                            presentation.kind == ContinueWatchingKind.NextUp,
+                                        entry.progress,
+                                        entry.presentation.video,
+                                        canPlay = entry.targetVideoId != null,
                                     )
                                 },
                                 // A step larger than the poster shelves so the row leads Home, with the next card peeking.
@@ -139,11 +126,11 @@ internal fun HomeScreen(
                 }
             }
         }
-        if (loading && result == null) {
-            item { CatalogSkeleton() }
+        if (loading && visibleCatalogs.isEmpty()) {
+            item(key = "loading") { CatalogSkeleton() }
         }
         catalogError?.let { message ->
-            item {
+            item(key = "error") {
                 ElevatedCard(modifier = Modifier.padding(horizontal = PageGutter), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
@@ -152,10 +139,9 @@ internal fun HomeScreen(
                 }
             }
         }
-        result?.takeIf { it.failedRequests > 0 }?.let { catalogs ->
-            item { StatusPill("${catalogs.failedRequests} catalog requests failed", MaterialTheme.colorScheme.error, Modifier.padding(horizontal = PageGutter)) }
+        result?.takeIf { !loading && it.failedRequests > 0 }?.let { catalogs ->
+            item(key = "failed") { StatusPill("${catalogs.failedRequests} catalog requests failed", MaterialTheme.colorScheme.error, Modifier.padding(horizontal = PageGutter)) }
         }
-        val visibleCatalogs = result?.catalogs.orEmpty().filter { it.items.isNotEmpty() }
         visibleCatalogs.forEach { catalog ->
             item(key = catalog.key) {
                 Shelf(
@@ -173,7 +159,7 @@ internal fun HomeScreen(
                     LazyRow(contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
                             RichPosterCard(
-                                item, item.releaseInfo ?: item.type, sync.snapshot, metadataCache,
+                                item, item.releaseInfo ?: item.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
                                 onClick = { onSelect(item, null) },
                                 onActions = { actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(sync.snapshot, item)) },
                                 modifier = Modifier.width(112.dp),
@@ -183,10 +169,9 @@ internal fun HomeScreen(
                 }
             }
         }
-        if (!loading && sync.snapshot != null && continueWatching.isEmpty() &&
-            result?.catalogs.orEmpty().all { it.items.isEmpty() }
-        ) {
-            item {
+        // Only once every row has answered and Continue Watching is known to be empty.
+        if (!loading && sync.snapshot != null && result != null && continueWatching?.isEmpty() == true && visibleCatalogs.isEmpty()) {
+            item(key = "empty") {
                 ElevatedCard(Modifier.padding(horizontal = PageGutter)) {
                     Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Your home is ready", style = MaterialTheme.typography.titleLarge)

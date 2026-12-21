@@ -14,6 +14,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -340,7 +343,7 @@ class ConduitApiTest {
             enabled = true,
         )
 
-        val result = api.loadHomeCatalogs(listOf(addon))
+        val result = api.loadHomeCatalogs(listOf(addon)).last()
 
         assertEquals(
             listOf(
@@ -389,12 +392,48 @@ class ConduitApiTest {
                 HomeRowSetting("fixture:series:popular", enabled = true, title = "Shows"),
                 HomeRowSetting("fixture:movie:featured", enabled = false),
             ),
-        )
+        ).last()
 
         // The hidden row and the second install's copies are never requested.
         assertEquals(listOf("/catalog/movie/popular.json", "/catalog/series/popular.json"), requested.sorted())
         assertEquals(listOf("Shows", "Popular · Movies"), result.catalogs.map { it.title })
         assertEquals("a1", result.catalogs.first().addonId)
+    }
+
+    @Test
+    fun aSlowHomeCatalogDoesNotHoldBackTheOthersAndTakesItsSavedPlace() = runTest {
+        val slow = CompletableDeferred<Unit>()
+        val api = ConduitApi(HttpClient(MockEngine { request ->
+            if (request.url.encodedPath.contains("slow")) slow.await()
+            respond(
+                """{"metas":[{"id":"tt1","type":"movie","name":"New"}]}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }) { install(ContentNegotiation) { json() } })
+        val addon = InstalledAddonSummary(
+            id = "a1",
+            manifestId = "fixture",
+            manifestUrl = "https://addon.example/manifest.json",
+            manifest = Json.parseToJsonElement(
+                """{"name":"Fixture","catalogs":[{"id":"first","type":"movie"},{"id":"slow","type":"movie"},{"id":"last","type":"movie"}]}""",
+            ).jsonObject,
+            position = 0,
+            enabled = true,
+        )
+
+        val shown = mutableListOf<List<String>>()
+        api.loadHomeCatalogs(listOf(addon)).collect { result ->
+            shown += result.catalogs.map { it.catalogId }
+            if (result.catalogs.size == 2) slow.complete(Unit)
+        }
+        assertEquals(listOf(listOf("first", "last"), listOf("first", "slow", "last")), shown.takeLast(2))
+
+        // On a reload, a row that has not answered yet keeps what it showed.
+        val old = HomeCatalog("fixture:movie:slow", "Slow", listOf(CatalogItem("tt0", "movie", "Old")), "a1", "movie", "slow")
+        val reload = api.loadHomeCatalogs(listOf(addon), previous = listOf(old)).toList()
+        assertTrue(reload.all { result -> result.catalogs.any { it.catalogId == "slow" } })
+        assertEquals("New", reload.last().catalogs[1].items.single().name)
     }
 
     @Test

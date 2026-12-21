@@ -67,6 +67,7 @@ import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.HomeCatalog
 import media.conduit.mobile.account.discoverCatalogs
+import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.asCatalogItem
 import media.conduit.mobile.completionEpisodeIds
 import media.conduit.mobile.focusRing
@@ -77,6 +78,7 @@ import media.conduit.mobile.latestUnfinishedProgress
 import media.conduit.mobile.orderLibraryItems
 import media.conduit.mobile.progressEpisodeUiKey
 import media.conduit.mobile.progressHistoryForDisplay
+import media.conduit.mobile.rememberPosterWatches
 import media.conduit.mobile.rememberWatchMetadataCache
 import media.conduit.mobile.resolveDiscoverSelection
 import media.conduit.mobile.typeLabel
@@ -218,6 +220,8 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     var hasMore by remember { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
+    val shownItems = if (query.isBlank()) items else remember(results) { results.flatMap { it.items } }
+    val posterWatches = rememberPosterWatches(shownItems, snapshot, metadataCache)
     val gridState = rememberLazyGridState()
     val tileSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
 
@@ -308,7 +312,7 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                         TvRow(listOfNotNull(catalog.title, catalog.source).joinToString(" · "), tileSpec) {
                             items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
                                 RichPosterCard(
-                                    item, item.releaseInfo ?: item.type, snapshot, metadataCache,
+                                    item, item.releaseInfo ?: item.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
                                     onClick = { model.onOpenMedia(item, null) },
                                     onActions = { openActions(item) },
                                     modifier = Modifier.width(104.dp)
@@ -333,7 +337,7 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
             ) {
                 items(items, key = { "${it.type}:${it.id}" }) { item ->
                     RichPosterCard(
-                        item, item.releaseInfo ?: typeLabel(item.type), snapshot, metadataCache,
+                        item, item.releaseInfo ?: typeLabel(item.type), posterWatches[titleKey(item.type, item.id)], metadataCache,
                         onClick = { model.onOpenMedia(item, null) },
                         onActions = { openActions(item) },
                         modifier = Modifier.tvTile(memory, "grid:${item.type}:${item.id}", onMenu = { openActions(item) }),
@@ -448,6 +452,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
         val ordered = orderLibraryItems(filtered, snapshot?.progress.orEmpty(), sort) { item ->
             completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
         }
+        val posterWatches = rememberPosterWatches(ordered.map { it.asCatalogItem() }, snapshot, metadataCache)
         TvPage("Library", controls = {
             listOf("all" to "All", "movie" to "Movies", "series" to "Series").forEach { (key, label) ->
                 TvChip(label, selected = filter == key, onClick = { filter = key }, modifier = Modifier.tvRememberFocus(memory, "filter:$key"))
@@ -482,7 +487,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
                         val item = saved.asCatalogItem()
                         val openActions = { actionTarget = MediaActionTarget(item, MediaActionContext.Library, latestProgress(snapshot, item)) }
                         RichPosterCard(
-                            item, saved.type, snapshot, metadataCache,
+                            item, saved.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
                             onClick = { model.onResume(item, latestUnfinishedProgress(snapshot.progress, item)?.videoId) },
                             onActions = openActions,
                             modifier = Modifier.tvTile(memory, "library:${item.type}:${item.id}", onMenu = openActions),
