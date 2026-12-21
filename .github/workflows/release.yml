@@ -172,6 +172,13 @@ jobs:
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
           fetch-depth: 0
+      # Saved on main by flatpak-cache.yml. Keep the key in sync. A stale match is
+      # safe because flatpak-builder checks every module's checksum.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .flatpak-builder
+          key: flatpak-modules-${{ hashFiles('flatpak/media.conduit.desktop.yml', 'flatpak/wasm-*') }}
+          restore-keys: flatpak-modules-
       - name: Install Flatpak tooling
         run: |
           sudo apt-get update
@@ -264,7 +271,6 @@ jobs:
             --force-clean \
             --default-branch="$FLATPAK_BRANCH" \
             --user \
-            --jobs=2 \
             --install-deps-from=flathub \
             --repo="$repository" \
             "${signing_options[@]}" \
