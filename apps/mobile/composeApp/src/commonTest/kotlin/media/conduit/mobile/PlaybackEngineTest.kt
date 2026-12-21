@@ -87,4 +87,15 @@ class PlaybackEngineTest {
         assertFalse(shouldFallbackAfterStartup(10_000L, true, false))
         assertFalse(shouldFallbackAfterStartup(10_000L, false, true))
     }
+
+    @Test
+    fun automaticSourcesLeaveTimeForTheLibmpvFallback() {
+        val beforeFallback = automaticSourceTimeoutMs(AndroidPlaybackEngine.Automatic, NativePlaybackEngine.Media3)
+
+        assertTrue(beforeFallback > AndroidPlaybackStartupTimeoutMs)
+        assertTrue(beforeFallback < PlaybackLoadTimeoutMs)
+        assertEquals(8_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Automatic, NativePlaybackEngine.Libmpv))
+        assertEquals(8_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Automatic, NativePlaybackEngine.MPVKit))
+        assertEquals(8_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Media3, NativePlaybackEngine.Media3))
+    }
 }

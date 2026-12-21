@@ -21,6 +21,17 @@ internal fun playbackQueueItem(item: CatalogItem, video: VideoItem? = null): Pla
     )
 }
 
+/** The episode after the one in [request], found without its details screen. */
+internal fun nextEpisodeItem(request: PlaybackRequest): PlaybackQueueItem? {
+    val item = request.mediaItem ?: return null
+    val season = request.season ?: return null
+    // Built from the request because its episode list leaves out specials.
+    val current = VideoItem(request.identity.videoId, season = season, episode = request.episode)
+    val next = orderedPlayableEpisodes(request.episodes)
+        .firstOrNull { compareEpisodeCoordinates(it, current) > 0 } ?: return null
+    return playbackQueueItem(item, next)
+}
+
 /**
  * A queued episode stores its own thumbnail as artwork, so only other items
  * have art that represents the whole title.

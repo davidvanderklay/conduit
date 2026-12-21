@@ -1962,9 +1962,9 @@ private fun BoxScope.PlaybackSessionHost(
         }
         if (!session.playback.playing && session.playback.durationMs > 0) controller.persist()
     }
-    LaunchedEffect(session.sessionId, request.url, request.autoRecoveryAttempt) {
+    LaunchedEffect(session.sessionId, request.url, request.autoRecoveryAttempt, session.playback.engine) {
         if (!request.autoRecoveryAttempt) return@LaunchedEffect
-        kotlinx.coroutines.delay(8_000)
+        kotlinx.coroutines.delay(automaticSourceTimeoutMs(preferences.androidPlaybackEngine, session.playback.engine))
         val current = controller.state
         val playback = current.playback
         if (
@@ -2058,11 +2058,16 @@ private fun BoxScope.PlaybackSessionHost(
         playbackTransition.loadingSessionId != null -> "Opening video..."
         else -> "Finding source..."
     }
-    val presentPlaybackError = (playbackTransition == null || playbackTransition.loadingSessionId == session.sessionId) && shouldPresentPlaybackError(
-        request,
-        session.playback,
-        session.autoRecoveryExhausted,
-    )
+    val presentPlaybackError = session.presentedError != null
+    // The opening cover is never left up for good, whatever stopped the load. Failing over
+    // to another automatic source keeps the cover up, so it does not restart this limit.
+    val loadPending = (playbackTransition != null || initialPlaybackLoad) &&
+        session.streamPicker == null && playbackTransition?.awaitingViewer != true && !presentPlaybackError
+    LaunchedEffect(playbackTransition?.attemptId, loadPending) {
+        if (!loadPending) return@LaunchedEffect
+        kotlinx.coroutines.delay(PlaybackLoadTimeoutMs)
+        controller.loadTimedOut(playbackTransition?.attemptId)
+    }
     val showPlaybackActions = fullScreen &&
         !pipHandoffVisible &&
         playbackSurfaceReady &&
@@ -2218,7 +2223,7 @@ private fun BoxScope.PlaybackSessionHost(
                     opening = playbackTransition != null || (initialPlaybackLoad && !presentPlaybackError),
                     buffering = playbackTransition == null && session.playback.buffering &&
                         !initialPlaybackLoad && !presentPlaybackError,
-                    error = (session.playback.error ?: session.recoveryError).takeIf { presentPlaybackError },
+                    error = session.presentedError,
                     upNext = upNext.takeIf { upNextVisible },
                     askStillWatching = askStillWatching,
                     onDismissUpNext = dismissUpNext,
@@ -2323,7 +2328,7 @@ private fun BoxScope.PlaybackSessionHost(
                     border = BorderStroke(1.dp, Color.White.copy(.14f)),
                 ) { Text(notice, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) }
             }
-            if (fullScreen && presentPlaybackError) (session.playback.error ?: session.recoveryError)?.let { message ->
+            if (fullScreen) session.presentedError?.let { message ->
                 Box(Modifier.matchParentSize().background(Color.Black.copy(.58f))) {
                     Surface(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
@@ -2338,12 +2343,10 @@ private fun BoxScope.PlaybackSessionHost(
                             Text("Couldn't start this video", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(message, color = Color.White.copy(.72f), style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = if (request.autoRecoveryAttempt) controller::retryAutoRecovery else {
-                                    { controller.send(PlaybackCommand.RetryVideoOutput) }
-                                }) { Text("Retry") }
+                                Button(onClick = controller::retry) { Text("Retry") }
                                 OutlinedButton(onClick = controller::openSources) { Text("Choose source") }
                                 val failedQueued = snapshot?.queue?.firstOrNull { queued ->
-                                    queued.mediaId == request.identity.mediaId && queued.videoId == request.identity.videoId
+                                    queued.mediaId == session.targetIdentity?.mediaId && queued.videoId == session.targetIdentity?.videoId
                                 }
                                 if (failedQueued != null) {
                                     OutlinedButton(onClick = {
