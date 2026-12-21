@@ -41,7 +41,8 @@ expiry can restore an encrypted account/profile shell and cached library and
 history without waiting for the server. Older installs need an online launch
 to create that shell. Library and Watch history show a stationary offline or
 sync-error row with the last successful synchronization time and a Retry action.
-A confirmed 401 or local session expiry requires sign-in again. Signing out
+A confirmed 401 requires sign-in again. A passed local session expiry only blocks
+the cached shell until the server is reachable. Signing out
 cancels pending screen work and clears the account shell, profile snapshots,
 queue edits, and local progress for that account before attempting remote
 session revocation.
@@ -273,7 +274,7 @@ Mobile OAuth uses the system browser. The app creates a PKCE verifier, starts a
 short-lived request at `/v1/auth/mobile/start`, saves the pending request before
 opening the browser, and receives only a one-time code at
 `conduit://oauth/callback`. The app verifies the request ID and exchanges the
-code and verifier at `/v1/auth/mobile/exchange` for a seven-day mobile bearer
+code and verifier at `/v1/auth/mobile/exchange` for a mobile bearer
 session. A cancelled, mismatched, expired, or replayed callback must not create
 a session.
 

@@ -49,7 +49,9 @@ class SessionVault(private val secureStore: SecureStore) {
         if (expiry <= now) return null
         val cached = secureStore.get(accountKey)
             ?.let { runCatching { json.decodeFromString<CachedAccount>(it) }.getOrNull() }
-            ?.takeIf { it.session == session } ?: return null
+            // The session's expiry is refreshed on its own, so only the account identity has to match.
+            ?.takeIf { it.session.serverBaseUrl == serverBaseUrl && it.session.token == session.token }
+            ?: return null
         return AccountStatus.SignedIn(session, cached.bootstrap, cached = true)
     }
 

@@ -31,17 +31,28 @@ class AccountRepository(
 ) {
     fun cachedAccount(serverBaseUrl: String): AccountStatus.SignedIn? = vault.cachedAccount(serverBaseUrl)
 
+    /** Caches the account for offline use. Callers have already stored the session itself. */
     private suspend fun saveSignedIn(session: StoredSession, bootstrap: BootstrapResponse): AccountStatus.SignedIn {
-        val expiry = session.expiresAt ?: try {
-            api.sessionExpiry(session.serverBaseUrl, session.token)
+        vault.saveBootstrap(session, bootstrap)
+        return AccountStatus.SignedIn(refreshExpiry(session), bootstrap)
+    }
+
+    /**
+     * Saves the expiry the server reports now, since it extends sessions that are in use.
+     * Runs after each successful restore and periodically while the app stays open.
+     * A failure keeps the previous expiry: only a 401 signs the user out.
+     */
+    suspend fun refreshExpiry(session: StoredSession): StoredSession {
+        return try {
+            val expiresAt = api.sessionExpiry(session.serverBaseUrl, session.token) ?: return session
+            val refreshed = session.copy(expiresAt = expiresAt)
+            // The user may have signed out or switched accounts during the request.
+            if (vault.loadFor(session.serverBaseUrl)?.token == session.token) vault.save(refreshed)
+            refreshed
         } catch (cause: Exception) {
             if (cause is CancellationException) throw cause
-            null
+            session
         }
-        val stored = session.copy(expiresAt = expiry)
-        vault.save(stored)
-        vault.saveBootstrap(stored, bootstrap)
-        return AccountStatus.SignedIn(stored, bootstrap)
     }
 
     fun hasStoredSession(serverBaseUrl: String): Boolean = vault.loadFor(serverBaseUrl) != null

@@ -4,6 +4,7 @@ import { hashPassword, verifyPassword } from "better-auth/crypto"
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm"
 import type { FastifyInstance } from "fastify"
 import { fromNodeHeaders } from "better-auth/node"
+import { SESSION_LIFETIME_MS } from "../auth.js"
 import { canCreateFirstAccount } from "../bootstrap.js"
 import { encryptSecret } from "../crypto.js"
 import { hashAdminRecoveryToken } from "../admin-recovery.js"
@@ -420,7 +421,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext) 
       const codeHash = hashDesktopCode(body.code, config.authSecret)
       const challenge = pkceChallenge(body.verifier)
       const token = randomBytes(32).toString("base64url")
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS)
       const exchanged = await db.transaction(async (tx) => {
         const [handoff] = await tx
           .select({
@@ -493,7 +494,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext) 
       const codeHash = hashDesktopCode(body.code, config.authSecret)
       const challenge = pkceChallenge(body.verifier)
       const token = randomBytes(32).toString("base64url")
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS)
       const exchanged = await db.transaction(async (tx) => {
         const [handoff] = await tx
           .select({

@@ -16,6 +16,20 @@ loaded when the server starts, so restart the API server after saving them.
 Keep the owner recovery codes and confirm that the machine-local recovery
 command works before disabling the owner's password.
 
+## Session lifetime
+
+Web, desktop, mobile, and TV sessions last 90 days without use. Using a session
+extends it back to 90 days, at most once a day, so an account in regular use
+stays signed in. Signing out or revoking a session ends it on the next request.
+The desktop app does not yet pick up that extension and asks for sign-in again
+90 days after the last one.
+
+The mobile app saves the expiry the server reports after each successful online
+launch and every hour while it stays open. If that saved expiry passes, the
+cached account is unavailable offline, but the app keeps its session and signs
+in again once the server accepts it. Only a 401 from the server signs the app
+out.
+
 ## Local accounts
 
 Local accounts use an email-shaped identifier and password, but Conduit does
@@ -77,7 +91,7 @@ The handoff back to Conduit uses a temporary random loopback listener:
 3. Better Auth completes OAuth in the system browser.
 4. The server redirects a single-use code to the loopback listener.
 5. The app exchanges that code together with its PKCE verifier for a dedicated
-   seven-day desktop session.
+   desktop session.
 
 Codes are hashed at rest, expire after five minutes, and cannot be exchanged
 twice. The loopback URL is restricted to the exact
@@ -96,7 +110,7 @@ deep link. Android uses Android Keystore-backed storage and iOS uses the
 Keychain. The server accepts no alternate scheme, host, path, credentials,
 query, or fragment when creating a request. After provider authentication it
 redirects a one-time code, not a session token, to the app, where request
-correlation and PKCE exchange produce the seven-day mobile bearer session.
+correlation and PKCE exchange produce the mobile bearer session.
 
 Desktop and mobile requests currently share the short-lived authentication
 request table, but every authorize, completion, error, and exchange endpoint
@@ -205,7 +219,7 @@ request that a phone approves:
    only if the code matches the TV. Approval is a same-origin `POST
    /v1/auth/tv/approve` and requires the browser session.
 5. The TV polls `POST /v1/auth/tv/exchange` with the request id and verifier.
-   It receives `202` while approval is pending and a seven-day bearer session
+   It receives `202` while approval is pending and a bearer session
    once approved. A wrong verifier, an expired request, or a reused request is
    rejected.
 

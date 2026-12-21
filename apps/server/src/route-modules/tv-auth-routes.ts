@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import { and, eq, gt, isNull, lt } from "drizzle-orm"
 import type { FastifyInstance, FastifyReply } from "fastify"
 import { fromNodeHeaders } from "better-auth/node"
+import { SESSION_LIFETIME_MS } from "../auth.js"
 import { desktopAuthRequests, sessions } from "../db/schema.js"
 import { DESKTOP_AUTH_TTL_MS, pkceChallenge, secureEqual, validPkceVerifier } from "../desktop-auth.js"
 import { TV_AUTH_CALLBACK, tvAuthApprovalPage, tvAuthMessagePage, tvUserCode } from "../tv-auth.js"
@@ -156,7 +157,7 @@ export function registerTvAuthRoutes(app: FastifyInstance, context: RouteContext
       if (!validPkceVerifier(body.verifier)) return reply.badRequest("Invalid PKCE verifier")
       const challenge = pkceChallenge(body.verifier)
       const token = randomBytes(32).toString("base64url")
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS)
       const outcome = await db.transaction(async (tx) => {
         const [handoff] = await tx
           .select({ codeChallenge: desktopAuthRequests.codeChallenge, userId: desktopAuthRequests.userId })
