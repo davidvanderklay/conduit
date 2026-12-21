@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -95,6 +95,8 @@ import {
 } from "../lib/watch-party"
 import type { WatchPartySessionResponse } from "../lib/watch-party-api"
 import { EmptyState } from "./ui/empty-state"
+import { useDarkLogo } from "../lib/logo-contrast"
+import { cn } from "../lib/utils"
 
 interface ResolvedStream extends Stream {
   key: string
@@ -177,6 +179,9 @@ export function MediaDetails({
   const initialSeriesVideoResolved = useRef(false)
   const seriesSeasonManuallySelected = useRef(false)
   const episodeRailScrollTop = useRef<number | undefined>(undefined)
+  // On phones the whole page scrolls instead of the rail, so its position is kept separately.
+  const pageRef = useRef<HTMLElement>(null)
+  const seriesPageScrollTop = useRef(0)
   const autoResumeAttemptedKey = useRef<string | undefined>(undefined)
   const autoResumeRequestVersion = useRef(0)
   const autoFallbackStream = useRef<ResolvedStream | undefined>(undefined)
@@ -279,6 +284,15 @@ export function MediaDetails({
   )
   const shouldWaitForSavedPlayback =
     autoResumeStage === "resolving" || autoResumeStage === "starting"
+  const streamSelectionLoading =
+    queueStarting || (shouldWaitForSavedPlayback && (item.type !== "series" || episodeMode))
+  // Phones: an opened episode starts at the top, and going back returns to where the list was.
+  useLayoutEffect(() => {
+    if (pageRef.current) {
+      pageRef.current.scrollTop =
+        episodeMode || streamSelectionLoading ? 0 : seriesPageScrollTop.current
+    }
+  }, [episodeMode, streamSelectionLoading])
   const seriesProgressReady = progress.isSuccess || progress.isError
   const seriesProgress = [...mediaProgress]
   const seriesSelectorTarget = useMemo(() => {
@@ -841,14 +855,6 @@ export function MediaDetails({
         aria-modal="true"
         aria-label={`${meta.name} details`}
       >
-        <Backdrop
-          src={episodeMode ? selectedVideo?.thumbnail : meta.background}
-          fallback={meta.poster}
-        />
-        {/* Dark where text sits (left, bottom), open on the right so the artwork reads. */}
-        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(9,9,11,.85)_0%,rgba(9,9,11,.35)_35%,rgba(9,9,11,0)_60%)]" />
-        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(9,9,11,.9)_0%,rgba(9,9,11,.25)_40%,rgba(9,9,11,0)_65%)]" />
-
         <nav
           className="absolute inset-x-0 top-0 z-20 flex items-center justify-between p-3 sm:p-5"
           aria-label="Media details"
@@ -856,7 +862,7 @@ export function MediaDetails({
           <Button
             variant="ghost"
             size="icon"
-            className="bg-black/25 backdrop-blur-md"
+            className="bg-black/25 backdrop-blur-md max-md:bg-black/70 max-md:backdrop-blur-none"
             aria-label="Back"
             onClick={onClose}
           >
@@ -864,9 +870,27 @@ export function MediaDetails({
           </Button>
         </nav>
 
-        <main className="relative grid h-dvh min-h-0 grid-rows-[minmax(0,47%)_minmax(0,53%)] gap-3 p-3 pt-15 sm:p-5 sm:pt-17 md:pt-5 md:grid-cols-[minmax(0,1fr)_minmax(390px,36vw)] md:grid-rows-1 md:gap-5">
-          <div className="flex min-h-0 items-start overflow-hidden px-2 pt-2 sm:px-5 sm:pt-[clamp(1rem,3vh,2rem)] md:items-end md:pb-[clamp(1rem,5vh,3.5rem)] md:pr-[clamp(1rem,4vw,5rem)]">
-            <div className="w-full max-w-5xl">
+        {/* Phones scroll one page: artwork, summary, then sources or episodes. From md up, two fixed columns. */}
+        <main
+          ref={pageRef}
+          className={cn(
+            "relative h-dvh overscroll-contain px-4 md:grid md:min-h-0 md:grid-cols-[minmax(0,1fr)_minmax(390px,36vw)] md:grid-rows-1 md:gap-5 md:overflow-visible md:p-5",
+            streamSelectionLoading ? "overflow-hidden" : "overflow-y-auto",
+          )}
+        >
+          <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-56 overflow-hidden md:h-full">
+            <Backdrop
+              src={episodeMode ? selectedVideo?.thumbnail : meta.background}
+              fallback={meta.poster}
+            />
+            {/* Phones: fade out before the text starts. Wider: dark behind the text column, open top right. */}
+            <div className="absolute inset-0 bg-[linear-gradient(0deg,rgba(9,9,11,1)_0%,rgba(9,9,11,.72)_26%,rgba(9,9,11,0)_64%)] md:hidden" />
+            <div className="absolute inset-0 hidden bg-[linear-gradient(90deg,rgba(9,9,11,.82)_0%,rgba(9,9,11,.6)_min(30%,28rem),rgba(9,9,11,.42)_min(58%,54rem),rgba(9,9,11,0)_min(85%,78rem))] md:block" />
+            <div className="absolute inset-0 hidden bg-[linear-gradient(0deg,rgba(9,9,11,.9)_0%,rgba(9,9,11,.5)_45%,rgba(9,9,11,0)_85%)] md:block" />
+          </div>
+          {/* mt-auto rather than items-end: a summary taller than the window scrolls instead of losing its top. */}
+          <div className="md:flex md:min-h-0 md:overflow-y-auto md:px-5 md:pb-[clamp(1rem,5vh,3.5rem)] md:pr-[clamp(1rem,4vw,5rem)] md:pt-12">
+            <div className="w-full max-w-5xl md:mt-auto">
               {episodeMode && selectedVideo ? (
                 <EpisodeSummary
                   meta={meta}
@@ -886,6 +910,7 @@ export function MediaDetails({
 
           {!queueStarting && item.type === "series" && !episodeMode ? (
             <EpisodeSelector
+              stacked
               queue={queue}
               queueMedia={meta}
               videos={videos}
@@ -931,10 +956,11 @@ export function MediaDetails({
               onSelect={(video) => {
                 cancelPendingAutoResume()
                 seriesReturnVideoId.current = video.id
+                seriesPageScrollTop.current = pageRef.current?.scrollTop ?? 0
                 setSelectedVideoId(video.id)
               }}
             />
-          ) : queueStarting || shouldWaitForSavedPlayback ? (
+          ) : streamSelectionLoading ? (
             <StreamSelectionLoading
               artwork={{
                 background: meta.background,
@@ -1100,6 +1126,32 @@ export function MediaDetails({
   )
 }
 
+/** Title block. On phones it fills the artwork strip and sits at its bottom edge, below the back button. */
+const summaryTitleClass = "max-md:flex max-md:min-h-52 max-md:flex-col max-md:items-start max-md:justify-end max-md:pt-16"
+
+/** Action row. On phones it moves above the synopsis and its buttons share the full width. */
+const summaryActionsClass =
+  "flex flex-wrap items-center gap-3 max-md:mt-4 max-md:gap-2 max-md:*:grow max-md:[&_button]:px-2 md:mt-[clamp(1rem,2.6vh,1.75rem)]"
+
+/** Whether a synopsis can run past the two lines phones show. */
+function isLongSynopsis(text: string | undefined): boolean {
+  return (text?.length ?? 0) > 80
+}
+
+/** Phones only: expands the synopsis and credits, which wider layouts always show. */
+function MoreToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className="order-1 self-start rounded py-2 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 md:hidden"
+      aria-expanded={expanded}
+      onClick={onToggle}
+    >
+      {expanded ? "Less" : "More"}
+    </button>
+  )
+}
+
 function MediaSummary({
   meta,
   profileId,
@@ -1117,44 +1169,53 @@ function MediaSummary({
     .map((fact) => fact?.trim())
     .filter((fact): fact is string => Boolean(fact))
   const imdbRating = meta.imdbRating?.trim()
+  const darkLogo = useDarkLogo(meta.logo)
+  const [expanded, setExpanded] = useState(false)
+  const hasCredits = Boolean(
+    meta.genres?.length || meta.director?.length || meta.cast?.length || meta.writer?.length || meta.country || awards,
+  )
   return (
-    <section className="max-h-[calc(100dvh-5rem)] overflow-hidden" aria-labelledby="media-title">
-      {meta.logo ? (
-        <button
-          type="button"
-          className="block rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-          aria-label={`Search for ${meta.name}`}
-          disabled={!onBrowse}
-          onClick={() => onBrowse?.({ kind: "search", value: meta.name })}
-        >
-          <Artwork
-            // Rendered as white so every studio logo stays legible on any backdrop.
-            // min-w gives wide wordmarks presence; object-contain keeps tall logos inside max-h.
-            className="mb-1 max-h-[clamp(3.5rem,12vh,7rem)] w-auto min-w-[min(22rem,60vw)] max-w-[min(28rem,75vw)] object-contain object-left-bottom brightness-0 invert drop-shadow-[0_2px_18px_rgba(0,0,0,.7)]"
-            src={meta.logo}
-            alt={meta.name}
-          />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="block max-w-4xl rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-          disabled={!onBrowse}
-          onClick={() => onBrowse?.({ kind: "search", value: meta.name })}
-        >
-          <h1
-            id="media-title"
-            className="font-display text-[clamp(2.25rem,5vw,5rem)] font-semibold leading-[.96] tracking-tight"
+    <section className="max-md:flex max-md:flex-col" aria-labelledby="media-title">
+      <div className={summaryTitleClass}>
+        {meta.logo ? (
+          <button
+            type="button"
+            className="block rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            aria-label={`Search for ${meta.name}`}
+            disabled={!onBrowse}
+            onClick={() => onBrowse?.({ kind: "search", value: meta.name })}
           >
+            <Artwork
+              // min-w gives wide wordmarks presence; object-contain keeps tall logos inside max-h.
+              className={cn(
+                "mb-1 max-h-[clamp(3.5rem,12vh,7rem)] w-auto min-w-[min(22rem,60vw)] max-w-[min(28rem,75vw)] object-contain object-left-bottom drop-shadow-[0_2px_18px_rgba(0,0,0,.7)]",
+                darkLogo && "brightness-0 invert",
+              )}
+              src={meta.logo}
+              alt={meta.name}
+            />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="block max-w-4xl rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            disabled={!onBrowse}
+            onClick={() => onBrowse?.({ kind: "search", value: meta.name })}
+          >
+            <h1
+              id="media-title"
+              className="font-display text-[clamp(2.25rem,5vw,5rem)] font-semibold leading-[.96] tracking-tight"
+            >
+              {meta.name}
+            </h1>
+          </button>
+        )}
+        {meta.logo && (
+          <h1 id="media-title" className="sr-only">
             {meta.name}
           </h1>
-        </button>
-      )}
-      {meta.logo && (
-        <h1 id="media-title" className="sr-only">
-          {meta.name}
-        </h1>
-      )}
+        )}
+      </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm font-medium text-zinc-200">
         {facts.map((fact) => (
@@ -1172,13 +1233,27 @@ function MediaSummary({
       </div>
 
       {description ? (
-        <p className="mt-[clamp(.75rem,2vh,1.35rem)] line-clamp-4 max-w-3xl text-[15px] leading-6 text-zinc-200">
+        <p
+          className={cn(
+            "mt-[clamp(.75rem,2vh,1.35rem)] max-w-3xl text-[15px] leading-6 text-zinc-200 max-md:order-1 md:line-clamp-4",
+            !expanded && "max-md:line-clamp-2",
+          )}
+        >
           {description}
         </p>
       ) : (
-        <p className="mt-4 text-sm italic text-zinc-400">No synopsis was supplied.</p>
+        <p className="mt-4 text-sm italic text-zinc-400 max-md:order-1">No synopsis was supplied.</p>
       )}
-      <dl className="mt-[clamp(.75rem,2.2vh,1.5rem)] grid max-w-3xl grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
+      {(hasCredits || isLongSynopsis(description)) && (
+        <MoreToggle expanded={expanded} onToggle={() => setExpanded((current) => !current)} />
+      )}
+      <dl
+        className={cn(
+          "mt-[clamp(.75rem,2.2vh,1.5rem)] max-w-3xl max-md:order-2 max-md:mt-1 md:grid",
+          expanded ? "grid" : "hidden",
+          "grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2 max-md:items-start",
+        )}
+      >
         <MetadataChips
           label="Genres"
           values={meta.genres}
@@ -1193,9 +1268,12 @@ function MediaSummary({
         {awards && <MetadataText label="Awards" value={awards} />}
       </dl>
 
-      <div className="mt-[clamp(1rem,2.6vh,1.75rem)] flex flex-wrap items-center gap-3">
+      <div className={summaryActionsClass}>
         {trailer && (
-          <Button onClick={() => window.open(trailer, "_blank", "noopener,noreferrer")}>
+          <Button
+            className="max-md:bg-zinc-800 max-md:text-zinc-100 max-md:hover:bg-zinc-700"
+            onClick={() => window.open(trailer, "_blank", "noopener,noreferrer")}
+          >
             <CirclePlay size={17} />
             Trailer
           </Button>
@@ -1224,17 +1302,20 @@ function EpisodeSummary({
   const percent = episodeProgressPercent(state)
   const visiblePercent = watchState === "in-progress" ? `${percent}%` : undefined
   const description = video.overview ?? video.description
+  const [expanded, setExpanded] = useState(false)
   return (
-    <section className="max-h-[calc(100dvh-5rem)] overflow-hidden" aria-labelledby="episode-title">
-      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">
-        {meta.name} · {episodeLabel(video)}
-      </p>
-      <h1
-        id="episode-title"
-        className="max-w-4xl font-display text-[clamp(2.25rem,5vw,4.5rem)] font-semibold leading-[.98] tracking-tight"
-      >
-        {video.title ?? episodeLabel(video)}
-      </h1>
+    <section className="max-md:flex max-md:flex-col" aria-labelledby="episode-title">
+      <div className={summaryTitleClass}>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-amber-300">
+          {meta.name} · {episodeLabel(video)}
+        </p>
+        <h1
+          id="episode-title"
+          className="max-w-4xl font-display text-[clamp(2.25rem,5vw,4.5rem)] font-semibold leading-[.98] tracking-tight"
+        >
+          {video.title ?? episodeLabel(video)}
+        </h1>
+      </div>
       <div className="mt-[clamp(.75rem,2vh,1.25rem)] flex flex-wrap gap-x-5 gap-y-2 text-sm text-zinc-300">
         {video.released && (
           <span className="flex items-center gap-2">
@@ -1254,9 +1335,17 @@ function EpisodeSummary({
           </span>
         )}
       </div>
-      <p className="mt-[clamp(.75rem,2vh,1.35rem)] line-clamp-5 max-w-4xl text-sm leading-6 text-zinc-300">
+      <p
+        className={cn(
+          "mt-[clamp(.75rem,2vh,1.35rem)] max-w-4xl text-sm leading-6 text-zinc-300 max-md:order-1 md:line-clamp-5",
+          !expanded && "max-md:line-clamp-2",
+        )}
+      >
         {description ?? "No episode overview was supplied."}
       </p>
+      {isLongSynopsis(description) && (
+        <MoreToggle expanded={expanded} onToggle={() => setExpanded((current) => !current)} />
+      )}
       <p className="mt-3 flex items-center gap-2 text-sm text-zinc-400">
         <span className="inline-block h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
           <span
@@ -1266,7 +1355,7 @@ function EpisodeSummary({
         </span>
         {visiblePercent}
       </p>
-      <div className="mt-[clamp(1rem,2.6vh,1.75rem)] flex flex-wrap items-center gap-3">
+      <div className={summaryActionsClass}>
         <EpisodeWatchAction
           profileId={profileId}
           item={state}
@@ -1330,8 +1419,8 @@ function StreamRail({
     </Button>
   )
   return (
-    <aside className="flex min-h-0 flex-col overflow-y-auto rounded-2xl border border-white/10 bg-zinc-950 shadow-2xl shadow-black/40">
-      <div className="sticky top-0 z-10 flex items-center gap-2 rounded-t-2xl border-b border-white/8 bg-zinc-950/95 px-4 py-4 backdrop-blur">
+    <aside className="flex flex-col bg-zinc-950 max-md:-mx-4 max-md:mt-4 max-md:border-t max-md:border-white/10 max-md:pb-6 md:min-h-0 md:overflow-y-auto md:rounded-2xl md:border md:border-white/10 md:shadow-2xl md:shadow-black/40">
+      <div className="z-10 flex items-center gap-2 bg-zinc-950/95 px-4 py-4 max-md:pb-2 md:sticky md:top-0 md:rounded-t-2xl md:border-b md:border-white/8 md:backdrop-blur">
         {back && (
           <Button
             size="icon"
@@ -1344,8 +1433,9 @@ function StreamRail({
           </Button>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-zinc-400">Sources</p>
-          <h2 className="mt-0.5 line-clamp-1 font-display text-lg font-semibold">{videoTitle}</h2>
+          {/* On phones the title is already right above, so "Sources" is the heading. */}
+          <p className="text-xs font-medium text-zinc-400 max-md:font-display max-md:text-lg max-md:font-semibold max-md:text-white">Sources</p>
+          <h2 className="mt-0.5 line-clamp-1 font-display text-lg font-semibold max-md:sr-only">{videoTitle}</h2>
         </div>
         {addons.length === 0 && refresh}
       </div>
@@ -1678,7 +1768,7 @@ function MetadataChips({
   return (
     <>
       <dt className="text-xs font-medium leading-7 text-zinc-400">{label}</dt>
-      <dd className="flex max-h-7 min-w-0 flex-wrap gap-1.5 overflow-hidden">
+      <dd className="flex min-w-0 flex-wrap gap-1.5 md:max-h-7 md:overflow-hidden">
         {visibleValues.map((value) =>
           onSelect ? (
             <button
@@ -1705,7 +1795,7 @@ function MetadataText({ label, value }: { label: string; value: string }) {
   return (
     <>
       <dt className="text-xs font-medium leading-7 text-zinc-400">{label}</dt>
-      <dd className="line-clamp-1 min-w-0 text-sm leading-7 text-zinc-300">{value}</dd>
+      <dd className="min-w-0 text-sm leading-7 text-zinc-300 md:line-clamp-1">{value}</dd>
     </>
   )
 }

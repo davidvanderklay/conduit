@@ -81,28 +81,58 @@ class ProfileSyncRepository(
             if (snapshot.history.isEmpty() && snapshot.progress.isNotEmpty()) snapshot.copy(history = snapshot.progress) else snapshot
         }
 
+    /**
+     * Refreshes a profile once its progress sync has run. A failed progress sync is reported on the
+     * result but never holds back add-ons, library, or queue. Servers older than the incremental
+     * progress API always fail that step.
+     */
+    suspend fun synchronize(
+        baseUrl: String,
+        token: String,
+        profileId: String,
+        progress: ProgressSyncResult,
+        fallback: ProfileSnapshot? = null,
+    ): ProfileSyncState {
+        val failure = progress.failure
+            ?: return synchronize(baseUrl, token, profileId, progressOverride = progress.items, fallback = fallback)
+        logFailure("progress", failure)
+        val current = (fallback ?: cached(profileId))?.withProgressUpdates(progress.items)
+        if (syncIssue(failure) == SyncIssue.Authentication) {
+            return profileSyncFailureState(current, failure, lastSyncedAt(profileId))
+        }
+        val result = synchronize(
+            baseUrl, token, profileId,
+            progressOverride = current?.progress ?: progress.items,
+            fallback = fallback,
+        )
+        return if (result.issue != null) result else result.copy(
+            issue = SyncIssue.Server,
+            error = "Unable to synchronize watch progress",
+        )
+    }
+
+    /** [fallback] is the snapshot already on screen. It outranks the stored cache, which may have failed to save. */
     suspend fun synchronize(
         baseUrl: String,
         token: String,
         profileId: String,
         preservedProgress: Collection<ProgressSummary> = emptyList(),
         progressOverride: List<ProgressSummary>? = null,
+        fallback: ProfileSnapshot? = null,
     ): ProfileSyncState {
-        val cached = cached(profileId)
+        val current = fallback ?: cached(profileId)
         return try {
-            pendingQueue(profileId)?.let { pending ->
-                api.replaceQueue(baseUrl, token, profileId, pending)
-                clearPendingQueue(profileId)
-            }
+            val unsentQueue = pushPendingQueue(baseUrl, token, profileId)
             val snapshot = api.synchronizeProfile(baseUrl, token, profileId, progressOverride)
                 .withProgressUpdates(preservedProgress)
-            secureStore.put(cacheKey(profileId), json.encodeToString(snapshot))
+                .let { if (unsentQueue == null) it else it.copy(queue = unsentQueue) }
             val syncedAt = Clock.System.now().toString()
-            secureStore.put(timestampKey(profileId), syncedAt)
+            save(snapshot, syncedAt)
             ProfileSyncState(snapshot = snapshot, lastSyncedAt = syncedAt)
         } catch (cause: Exception) {
             if (cause is CancellationException) throw cause
-            val offlineSnapshot = cached?.let { snapshot ->
+            logFailure("profile", cause)
+            val offlineSnapshot = current?.let { snapshot ->
                 progressOverride?.let { progress ->
                     snapshot.copy(
                         progress = progress,
@@ -117,8 +147,41 @@ class ProfileSyncRepository(
         }
     }
 
-    fun save(snapshot: ProfileSnapshot) {
-        secureStore.put(cacheKey(snapshot.profileId), json.encodeToString(snapshot))
+    /** Sends a queue saved while offline. Returns it if the server did not take it, so it stays on screen for the next try. */
+    private suspend fun pushPendingQueue(baseUrl: String, token: String, profileId: String): List<PlaybackQueueItem>? {
+        val pending = pendingQueue(profileId) ?: return null
+        return try {
+            api.replaceQueue(baseUrl, token, profileId, pending)
+            clearPendingQueue(profileId)
+            null
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            logFailure("queue", cause)
+            pending
+        }
+    }
+
+    /**
+     * Caches a snapshot for the next launch. Best effort: secure storage can reject a write,
+     * and that must not cost the user the data they already have in memory.
+     */
+    fun save(snapshot: ProfileSnapshot, syncedAt: String? = null) {
+        try {
+            secureStore.put(cacheKey(snapshot.profileId), json.encodeToString(snapshot))
+            syncedAt?.let { secureStore.put(timestampKey(snapshot.profileId), it) }
+        } catch (cause: Exception) {
+            logFailure("cache", cause)
+        }
+    }
+
+    private fun logFailure(phase: String, cause: Throwable) {
+        // Other messages can quote response bodies, which hold private add-on URLs.
+        val detail = when (cause) {
+            is ServerRequestException -> " status=${cause.statusCode}"
+            is IllegalStateException -> " message=${cause.message}"
+            else -> ""
+        }
+        LifecycleDiagnostics.event("profile.sync.failed", "phase=$phase type=${cause::class.simpleName ?: "unknown"}$detail")
     }
 
     fun savePendingQueue(profileId: String, items: List<PlaybackQueueItem>) {

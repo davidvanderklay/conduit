@@ -22,7 +22,6 @@ data class PlatformInfo(
     val name: String,
     val version: String,
     val device: String,
-    val p2pAvailable: Boolean = false,
     val isTablet: Boolean = false,
 )
 

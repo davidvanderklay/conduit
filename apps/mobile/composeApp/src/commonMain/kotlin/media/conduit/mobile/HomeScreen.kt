@@ -45,6 +45,7 @@ internal fun HomeScreen(
     onMutation: suspend (ProfileMutation) -> Result<Unit>,
     onOpenContinueWatching: () -> Unit,
     onOpenDiscover: (DiscoverSelection) -> Unit,
+    onRetrySync: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
     cache: HomeScreenCache = remember { HomeScreenCache() },
     modifier: Modifier = Modifier,
@@ -81,6 +82,8 @@ internal fun HomeScreen(
     ) {
         if (sync.offline) {
             item { StatusPill("Offline · showing saved activity", MaterialTheme.colorScheme.tertiary, Modifier.padding(horizontal = PageGutter)) }
+        } else if (sync.issue != null) {
+            item { SyncStatusRow(sync, onRetrySync) }
         }
         if (continueWatching.isNotEmpty()) {
             item {

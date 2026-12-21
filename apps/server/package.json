@@ -24,9 +24,9 @@
     "better-auth": "1.7.30",
     "dotenv": "18.0.10",
     "drizzle-orm": "0.45.4",
-    "fastify": "5.12.9",
+    "fastify": "5.12.10",
     "pg": "8.23.1",
-    "ws": "8.23.2",
+    "ws": "8.23.3",
     "@conduit/updates": "workspace:*"
   },
   "devDependencies": {
@@ -37,7 +37,7 @@
     "drizzle-kit": "0.31.11",
     "tsx": "4.23.16",
     "typescript": "7.1.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
     "vitest": "5.1.2"
   },
   "files": [

@@ -68,9 +68,12 @@ export function QueueToggle({
   )
   if (!action) return null
   return (
-    <Button type="button" variant="secondary" onClick={action.onSelect}>
+    <Button type="button" variant="secondary" aria-label={action.label} onClick={action.onSelect}>
       {action.icon}
-      {action.label}
+      <span className="md:hidden">
+        {action.label === actionPresentation.remove.label ? "Queued" : "Queue"}
+      </span>
+      <span className="max-md:hidden">{action.label}</span>
     </Button>
   )
 }

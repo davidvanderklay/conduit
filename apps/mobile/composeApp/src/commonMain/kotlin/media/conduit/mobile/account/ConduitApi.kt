@@ -329,8 +329,6 @@ data class CatalogItem(
     val background: String? = null,
     val description: String? = null,
     val releaseInfo: String? = null,
-    /** Title logo image, used by the featured Home row. */
-    val logo: String? = null,
 )
 
 @Serializable
@@ -439,7 +437,7 @@ fun playbackSourceForStream(addonId: String, stream: StreamItem): PlaybackSource
 
 fun isPlayableStream(stream: StreamItem): Boolean = coreValue(buildJsonObject {
     put("type", "isPlayableStream")
-    put("p2pAvailable", media.conduit.mobile.p2pAvailable)
+    put("p2pAvailable", media.conduit.mobile.p2pAllowed)
     put("stream", addonJson.encodeToJsonElement(stream))
 }).jsonPrimitive.boolean
 
@@ -448,7 +446,7 @@ fun selectSavedStream(
     source: PlaybackSource?,
 ): StreamSource? = coreValue(buildJsonObject {
     put("type", "selectSavedStream")
-    put("p2pAvailable", media.conduit.mobile.p2pAvailable)
+    put("p2pAvailable", media.conduit.mobile.p2pAllowed)
     put("streams", addonJson.encodeToJsonElement(streams))
     put("source", addonJson.encodeToJsonElement(source))
 }).let { value -> if (value is JsonNull) null else streams.getOrNull(value.jsonPrimitive.int) }
@@ -458,7 +456,7 @@ fun selectSingleAutoStream(
     excludedStream: StreamSource? = null,
 ): StreamSource? = coreValue(buildJsonObject {
     put("type", "selectSingleStream")
-    put("p2pAvailable", media.conduit.mobile.p2pAvailable)
+    put("p2pAvailable", media.conduit.mobile.p2pAllowed)
     put("streams", addonJson.encodeToJsonElement(streams))
     put("excluded", addonJson.encodeToJsonElement(excludedStream?.stream))
 }).let { value -> if (value is JsonNull) null else streams.getOrNull(value.jsonPrimitive.int) }
@@ -470,7 +468,7 @@ fun rankAutomaticStreams(
     savedSource: PlaybackSource? = null,
 ): List<StreamSource> = coreValue(buildJsonObject {
     put("type", "rankStreams")
-    put("p2pAvailable", media.conduit.mobile.p2pAvailable)
+    put("p2pAvailable", media.conduit.mobile.p2pAllowed)
     put("streams", addonJson.encodeToJsonElement(streams))
     put("previous", addonJson.encodeToJsonElement(previousSource))
     put("saved", addonJson.encodeToJsonElement(savedSource))

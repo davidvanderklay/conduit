@@ -431,7 +431,7 @@ export function ProfileColorPicker({
       {onReset && (
         <button
           type="button"
-          className={`size-9 rounded-full ring-1 ring-inset ring-white/25 transition ${value == null ? selectedSwatch : "hover:scale-110"}`}
+          className={`size-9 rounded-full transition ${value == null ? selectedSwatch : "ring-1 ring-inset ring-white/25 hover:scale-110"}`}
           style={{ background: defaultBackground }}
           title="Default"
           aria-label="Use default profile color"
