@@ -3841,7 +3841,7 @@ internal fun ProfileSettingsScreen(
         ProfileRoute.Switcher -> return ProfileSwitcherScreen(account.bootstrap.households.flatMap { it.profiles }, activeProfile, { route = ProfileRoute.Overview }, { route = ProfileRoute.Edit(it) }, { route = ProfileRoute.Create }, { dispatch(AppAction.SelectProfile(it.id)); route = ProfileRoute.Overview }, modifier)
         ProfileRoute.Create -> return ProfileEditorScreen(null, activeProfile, api, state, account, { route = ProfileRoute.Switcher }, onProfilesChanged, modifier)
         is ProfileRoute.Edit -> return ProfileEditorScreen(current.profile, activeProfile, api, state, account, { route = ProfileRoute.Overview }, onProfilesChanged, modifier)
-        ProfileRoute.Addons -> return AddonManagerScreen(activeProfile, profileSync.snapshot?.addons.orEmpty(), api, state, account, { route = ProfileRoute.Settings }, onProfileDataChanged, modifier)
+        ProfileRoute.Addons -> return AddonManagerScreen(activeProfile, profileSync, api, state, account, { route = ProfileRoute.Settings }, onProfileDataChanged, modifier)
         ProfileRoute.Data -> return activeProfile?.let { profile ->
             ProfileTransferScreen(profile, requireNotNull(state.endpoint).baseUrl, account.session.token, api,
                 onBack = { route = ProfileRoute.Settings },
@@ -4335,8 +4335,8 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             SettingsToggle("Ask if I'm still watching", "Stop after three episodes in a row with no input", preferences.askIfStillWatching) { update(preferences.copy(askIfStillWatching = it)) }
         }
         SettingsGroup("P2P streaming") {
-            SettingsToggle("Allow P2P sources", if (platform.p2pAvailable) "Master permission for peer-to-peer playback on this device" else "Not available in this build", preferences.p2pEnabled && platform.p2pAvailable, enabled = platform.p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
-            if (!platform.p2pAvailable) Text("This distribution does not include a P2P engine. Builds that permit P2P can expose this switch without changing the rest of the playback settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
+            SettingsToggle("Allow P2P sources", if (p2pAvailable) "Master permission for peer-to-peer playback on this device" else "Not available in this build", preferences.p2pEnabled && p2pAvailable, enabled = p2pAvailable) { update(preferences.copy(p2pEnabled = it)) }
+            if (!p2pAvailable) Text("This distribution does not include a P2P engine. Builds that permit P2P can expose this switch without changing the rest of the playback settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
         }
     }
     if (resumePicker) ResumeBehaviorDialog(
@@ -4933,11 +4933,12 @@ internal fun licenseNotices(platformName: String): List<String> = if (platformNa
 
 @Composable
 private fun AddonManagerScreen(
-    profile: ProfileSummary?, initialAddons: List<InstalledAddonSummary>, api: ConduitApi,
+    profile: ProfileSummary?, sync: ProfileSyncState, api: ConduitApi,
     state: AppState, account: AccountStatus.SignedIn, onBack: () -> Unit,
     onChanged: () -> Unit, modifier: Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val initialAddons = sync.snapshot?.addons.orEmpty()
     var addons by remember(initialAddons) { mutableStateOf(initialAddons) }
     var manifestUrl by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -4971,6 +4972,7 @@ private fun AddonManagerScreen(
     val catalogCount = addons.filter { it.enabled }.sumOf { it.manifest["catalogs"]?.let { value -> runCatching { value.jsonArray.size }.getOrDefault(0) } ?: 0 }
     Column(modifier.fillMaxSize()) {
         ProfileHeader("Add-ons", onBack)
+        SyncStatusRow(sync, onChanged)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { AddonSectionLabel("Overview") }
         item { Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -5003,7 +5005,8 @@ private fun AddonManagerScreen(
         }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) } }
         item { AddonSectionLabel("Installed add-ons") }
-        if (addons.isEmpty()) item { Text("No add-ons installed.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
+        // Without a snapshot the list is unknown, not empty.
+        if (addons.isEmpty() && sync.snapshot != null) item { Text("No add-ons installed.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
         items(addons, key = { it.id }) { addon ->
             val index = addons.indexOfFirst { it.id == addon.id }
             val name = addon.manifest["name"]?.jsonPrimitive?.contentOrNull ?: addon.manifestId

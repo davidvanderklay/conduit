@@ -1,6 +1,9 @@
 package media.conduit.mobile
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -52,6 +55,12 @@ val p2pAvailable: Boolean by lazy {
     } finally { client.close() }
 }
 
+/** Mirrors the "Allow P2P sources" device preference. Snapshot state, so stream lists redraw when it changes. */
+internal var p2pPermitted by mutableStateOf(true)
+
+/** Whether torrents may be offered and played: this build has an engine and the user permits it. */
+internal val p2pAllowed: Boolean get() = p2pAvailable && p2pPermitted
+
 internal interface P2pEnvironment {
     val cacheDirectory: String
     fun transfersAllowed(): Boolean
@@ -78,6 +87,7 @@ internal class P2pSessionController {
         try {
             return withContext(Dispatchers.Default) {
                 check(p2pAvailable) { "P2P is unavailable in this build" }
+                check(p2pPermitted) { "P2P sources are turned off in Playback settings" }
                 check(environment.transfersAllowed()) { "Torrent playback requires an unmetered network and normal power mode" }
                 check(environment.appActive()) { "Open the app to start torrent playback" }
                 val id = mutex.withLock {

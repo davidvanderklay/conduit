@@ -7,6 +7,16 @@ import kotlin.test.assertTrue
 
 class DevicePreferencesTest {
     @Test
+    fun p2pDefaultsOnDespiteTheUnchosenLegacyValue() {
+        val store = MemorySettingsStore()
+        store.put("preferences.v1.p2p", "false")
+        val repository = DevicePreferencesRepository(store)
+        assertTrue(repository.load().p2pEnabled)
+        repository.save(repository.load().copy(p2pEnabled = false))
+        assertFalse(repository.load().p2pEnabled)
+    }
+
+    @Test
     fun audioMixingIsOptInAndPersistsOnThisDevice() {
         val store = MemorySettingsStore()
         val repository = DevicePreferencesRepository(store)

@@ -119,7 +119,10 @@ fun App() {
     }
     var preferences by remember { mutableStateOf(initialPreferences) }
     val updatePreferences: (DevicePreferences) -> Unit = { preferences = preferencesRepository.save(it) }
-    SideEffect { DiagnosticLogStore.setDebugLoggingEnabled(preferences.debugLogging) }
+    SideEffect {
+        DiagnosticLogStore.setDebugLoggingEnabled(preferences.debugLogging)
+        p2pPermitted = preferences.p2pEnabled
+    }
     val accessibility = rememberSystemAccessibility()
     CompositionLocalProvider(
         LocalReducedMotion provides (preferences.reduceAnimations || accessibility.reduceMotion),
@@ -933,7 +936,7 @@ private fun AppShell(
             playbackSession.p2p.update(
                 paused = (!playback.loading && !playback.buffering && !playback.playing) ||
                     (!p2pEnvironment.appActive() && !playback.playing),
-                allowed = p2pEnvironment.transfersAllowed(),
+                allowed = p2pPermitted && p2pEnvironment.transfersAllowed(),
             )
             delay(500)
         }
@@ -971,16 +974,14 @@ private fun AppShell(
     }
     var queueManagerOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     suspend fun synchronizeProfileData(profileId: String, fullResync: Boolean = false): ProfileSyncState {
-        progressOutbox.flush(endpoint.baseUrl, account.session.token, accountId)
-        val progress = incrementalProgress.synchronizeResult(endpoint.baseUrl, account.session.token, accountId, profileId, fullResync)
-        progress.failure?.let { cause ->
-            return profileSyncFailureState(
-                (syncRepository.cached(profileId) ?: profileSync.snapshot)?.withProgressUpdates(progress.items),
-                cause, syncRepository.lastSyncedAt(profileId),
-            )
+        val progress = try {
+            progressOutbox.flush(endpoint.baseUrl, account.session.token, accountId)
+            incrementalProgress.synchronizeResult(endpoint.baseUrl, account.session.token, accountId, profileId, fullResync)
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            ProgressSyncResult(emptyList(), cause)
         }
-        val result = syncRepository.synchronize(endpoint.baseUrl, account.session.token, profileId, progressOverride = progress.items)
-        return result
+        return syncRepository.synchronize(endpoint.baseUrl, account.session.token, profileId, progress, fallback = profileSync.snapshot)
     }
     suspend fun synchronizeProfileDataSafely(profileId: String, fullResync: Boolean = false): ProfileSyncState {
         return try {
@@ -992,7 +993,7 @@ private fun AppShell(
                 "type=${cause::class.simpleName ?: "unknown"}",
             )
             profileSyncFailureState(
-                snapshot = runCatching { syncRepository.cached(profileId) }.getOrNull() ?: profileSync.snapshot,
+                snapshot = profileSync.snapshot ?: runCatching { syncRepository.cached(profileId) }.getOrNull(),
                 cause = cause,
                 lastSyncedAt = syncRepository.lastSyncedAt(profileId),
             )
@@ -1731,6 +1732,7 @@ private fun DestinationContent(
                     profileSync, api, activeProfile?.homeRows.orEmpty(), onSelectMedia, onSelectContinueWatching, onSelectContinueWatchingDetails, onProfileMutation,
                     onOpenContinueWatching = { dispatch(AppAction.Navigate(AppDestination.ContinueWatching)) },
                     onOpenDiscover = { onBrowse(MobileBrowseTarget.Discover(it)) },
+                    onRetrySync = onProfileDataChanged,
                     listState = homeListState, cache = homeCache, modifier = tabModifier, active = active,
                 )
                 AppDestination.Search -> SearchDiscoverScreen(

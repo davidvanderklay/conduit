@@ -65,7 +65,8 @@ data class DevicePreferences(
     val askIfStillWatching: Boolean = false,
     val skipSegments: Boolean = true,
     val skipButtonPosition: SkipButtonPosition = SkipButtonPosition.Left,
-    val p2pEnabled: Boolean = false,
+    /** Only takes effect in builds that include the P2P engine; store builds exclude it. */
+    val p2pEnabled: Boolean = true,
     val resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
     val readAheadSeconds: Int? = null,
     val hardwareDecoding: Boolean = true,
@@ -113,7 +114,8 @@ class DevicePreferencesRepository(private val store: SettingsStore) {
         skipButtonPosition = store.get(prefix + "skip-button-position")
             ?.let { runCatching { SkipButtonPosition.valueOf(it) }.getOrNull() }
             ?: SkipButtonPosition.Left,
-        p2pEnabled = bool("p2p", false),
+        // The old "p2p" key was saved as false while its switch was stuck disabled, so it never held a choice.
+        p2pEnabled = bool("p2p-allowed", true),
         androidPlaybackEngine = store.get(prefix + "android-playback-engine")
             ?.let { runCatching { AndroidPlaybackEngine.valueOf(it) }.getOrNull() }
             ?: AndroidPlaybackEngine.Automatic,
@@ -152,7 +154,7 @@ class DevicePreferencesRepository(private val store: SettingsStore) {
         store.put(prefix + "ask-still-watching", value.askIfStillWatching.toString())
         store.put(prefix + "skip-segments", value.skipSegments.toString())
         store.put(prefix + "skip-button-position", value.skipButtonPosition.name)
-        store.put(prefix + "p2p", value.p2pEnabled.toString())
+        store.put(prefix + "p2p-allowed", value.p2pEnabled.toString())
         store.put(prefix + "android-playback-engine", value.androidPlaybackEngine.name)
         store.put(prefix + "external-player", value.externalPlayer.toString())
         store.put(prefix + "resume-behavior", value.resumeBehavior.name)

@@ -1,10 +1,32 @@
 package media.conduit.mobile.account
 
+import media.conduit.mobile.p2pCompiled
+import media.conduit.mobile.p2pPermitted
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StreamSelectionTest {
+    @AfterTest
+    fun restoreP2pPermission() {
+        p2pPermitted = true
+    }
+
+    @Test
+    fun torrentsNeedBothAnEngineAndPermission() {
+        val torrent = StreamItem(infoHash = "0123456789abcdef0123456789abcdef01234567")
+        val direct = StreamItem(url = "https://video.example/movie.mp4")
+        assertEquals(p2pCompiled, isPlayableStream(torrent))
+
+        p2pPermitted = false
+
+        assertFalse(isPlayableStream(torrent))
+        assertTrue(isPlayableStream(direct))
+    }
+
     @Test
     fun matchesARefreshedUrlWithoutTransientTokens() {
         val saved = playbackSourceForStream(

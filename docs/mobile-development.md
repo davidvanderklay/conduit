@@ -407,6 +407,10 @@ and Gradle. App Store and Play Store builds must set `CONDUIT_STORE_BUILD=1`
 and `CONDUIT_P2P=0`. Store builds remain direct-playback builds; exclusion alone does
 not establish store policy compliance.
 
+In enabled builds, **Settings > Playback > Allow P2P sources** is on by default.
+Turning it off makes torrents unplayable and stops an active transfer. Direct
+builds show the switch disabled.
+
 Enabled builds accept add-on info hashes, magnets, file indices, and tracker
 hints. They resolve one torrent, use its largest file when it is supported video, or
 present file selection when necessary, and feed a token-protected loopback URL to the

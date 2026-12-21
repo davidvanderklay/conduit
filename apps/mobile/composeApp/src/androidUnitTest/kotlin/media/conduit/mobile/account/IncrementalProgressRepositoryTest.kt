@@ -15,12 +15,45 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import media.conduit.mobile.foundation.MemorySecureStore
 import media.conduit.mobile.progressdb.ProgressDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class IncrementalProgressRepositoryTest {
+    /** Issue 412: servers without the snapshot and queue routes read "snapshot" as a video ID and answer 200. */
+    @Test
+    fun addonsLoadFromAServerOlderThanIncrementalProgress() = runTest {
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val headers = headersOf("Content-Type", ContentType.Application.Json.toString())
+            when {
+                path.endsWith("/progress/snapshot") -> respond("""{"item":null}""", HttpStatusCode.OK, headers)
+                path.endsWith("/queue") -> respond("""{"statusCode":404}""", HttpStatusCode.NotFound, headers)
+                path.endsWith("/library") -> respond("""{"items":[]}""", HttpStatusCode.OK, headers)
+                path.endsWith("/addons") -> respond(
+                    """{"addons":[{"id":"a1","manifestId":"fixture","manifestUrl":"https://addon.example/manifest.json","manifest":{"id":"fixture"},"position":0,"enabled":true}]}""",
+                    HttpStatusCode.OK, headers,
+                )
+                else -> error("Unexpected request ${request.url}")
+            }
+        }
+        val api = ConduitApi(HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } })
+        val profiles = ProfileSyncRepository(api, MemorySecureStore())
+        val queued = PlaybackQueueItem(mediaType = "movie", mediaId = "tt1", videoId = "tt1", name = "Queued")
+        profiles.savePendingQueue(Profile, listOf(queued))
+
+        val progress = IncrementalProgressRepository(api, database()).synchronizeResult(Server, "token", Account, Profile)
+        val state = profiles.synchronize(Server, "token", Profile, progress)
+
+        assertNotNull(progress.failure)
+        assertEquals("fixture", state.snapshot?.addons?.single()?.manifestId)
+        assertEquals(listOf(queued), state.snapshot?.queue)
+        assertEquals(listOf(queued), profiles.pendingQueue(Profile))
+    }
+
     @Test
     fun authFailureKeepsQueuedEditsAndReportsAuthenticationRequired() = runTest {
         val database = database()
