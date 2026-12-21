@@ -1,8 +1,8 @@
-version: 0.1.5
+version: 0.1.6
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.5/conduit-0.1.5-windows-x64.exe
-    sha512: mrUW9xqUxem35RYjdR8E9hPpjrZLd9v0zPIl9seSZ+1NFcQwekRb18jEQmJnFPUZNJymfh6Ebt1IEjcAvSGFlA==
-    size: 145041757
-path: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.5/conduit-0.1.5-windows-x64.exe
-sha512: mrUW9xqUxem35RYjdR8E9hPpjrZLd9v0zPIl9seSZ+1NFcQwekRb18jEQmJnFPUZNJymfh6Ebt1IEjcAvSGFlA==
-releaseDate: 2026-10-23T07:58:23Z
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.6/conduit-0.1.6-windows-x64.exe
+    sha512: 7rUJtmm74Kej3jifrkUxuyjWVtdkPfvbJKus+/KuWG6TjhWT1P9ssg6Su7/0AbdDFOLwDu4ofSX/Oq1jJzz0+w==
+    size: 161413766
+path: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.6/conduit-0.1.6-windows-x64.exe
+sha512: 7rUJtmm74Kej3jifrkUxuyjWVtdkPfvbJKus+/KuWG6TjhWT1P9ssg6Su7/0AbdDFOLwDu4ofSX/Oq1jJzz0+w==
+releaseDate: 2026-12-21T23:43:40Z
