@@ -318,9 +318,7 @@ class ConduitApiTest {
 
     @Test
     fun homeCatalogsUseManifestResourcePathsAndToleratePartialFailure() = runTest {
-        val requested = mutableListOf<String>()
         val engine = MockEngine { request ->
-            requested += request.url.encodedPath
             if (request.url.encodedPath.contains("series")) {
                 respond("unavailable", HttpStatusCode.ServiceUnavailable)
             } else {
@@ -352,7 +350,7 @@ class ConduitApiTest {
                 "/configured/catalog/movie/featured.json",
                 "/configured/catalog/series/featured.json",
             ).sorted(),
-            requested.sorted(),
+            engine.requestHistory.map { it.url.encodedPath }.sorted(),
         )
         assertEquals(2, result.catalogs.size)
         val popular = result.catalogs.first { it.catalogId == "popular" }
@@ -365,9 +363,7 @@ class ConduitApiTest {
 
     @Test
     fun homeCatalogsFollowProfileOrderTitlesAndVisibility() = runTest {
-        val requested = mutableListOf<String>()
-        val engine = MockEngine { request ->
-            requested += request.url.encodedPath
+        val engine = MockEngine {
             respond(
                 """{"metas":[{"id":"tt1","type":"movie","name":"A Movie"}]}""",
                 HttpStatusCode.OK,
@@ -395,7 +391,7 @@ class ConduitApiTest {
         ).last()
 
         // The hidden row and the second install's copies are never requested.
-        assertEquals(listOf("/catalog/movie/popular.json", "/catalog/series/popular.json"), requested.sorted())
+        assertEquals(listOf("/catalog/movie/popular.json", "/catalog/series/popular.json"), engine.requestHistory.map { it.url.encodedPath }.sorted())
         assertEquals(listOf("Shows", "Popular · Movies"), result.catalogs.map { it.title })
         assertEquals("a1", result.catalogs.first().addonId)
     }
