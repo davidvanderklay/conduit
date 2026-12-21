@@ -77,6 +77,7 @@ export function AddonsView({
         >
           <Input
             name="manifestUrl"
+            aria-label="Add-on manifest URL"
             className="flex-1"
             placeholder="https://addon.example/configured/manifest.json"
             required
@@ -119,6 +120,7 @@ export function AddonsView({
                   size="icon"
                   variant="ghost"
                   title="Move up"
+                  aria-label={`Move ${addon.manifest.name} up`}
                   disabled={index === 0 || update.isPending}
                   onClick={() => update.mutate({ id: addon.id, values: { position: index - 1 } })}
                 ><ArrowUp size={15} /></Button>
@@ -126,6 +128,7 @@ export function AddonsView({
                   size="icon"
                   variant="ghost"
                   title="Move down"
+                  aria-label={`Move ${addon.manifest.name} down`}
                   disabled={index === addons.length - 1 || update.isPending}
                   onClick={() => update.mutate({ id: addon.id, values: { position: index + 1 } })}
                 ><ArrowDown size={15} /></Button>

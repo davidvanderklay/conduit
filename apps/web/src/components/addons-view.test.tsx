@@ -47,7 +47,7 @@ const addons: InstalledAddon[] = [
   },
 ]
 
-describe("AddonsView mutation failures", () => {
+describe("AddonsView", () => {
   let root: Root
   let host: HTMLDivElement
   let client: QueryClient
@@ -72,11 +72,11 @@ describe("AddonsView mutation failures", () => {
     mocks.api.mockReset()
   })
 
-  async function render() {
+  async function render(installed = addons) {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <AddonsView profile={profile} addons={addons} onRefresh={() => {}} />
+          <AddonsView profile={profile} addons={installed} onRefresh={() => {}} />
         </QueryClientProvider>,
       )
     })
@@ -101,6 +101,28 @@ describe("AddonsView mutation failures", () => {
     if (!element) throw new Error("Could not find uninstall button")
     return element
   }
+
+  it("names the manifest field and each reorder button", async () => {
+    const [first] = addons
+    await render([
+      first,
+      {
+        ...first,
+        id: "second",
+        position: 1,
+        manifest: { ...first.manifest, name: "Second Add-on" },
+      },
+    ])
+
+    expect(host.querySelector('input[aria-label="Add-on manifest URL"]')).not.toBeNull()
+    const reorder = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Move "]')]
+    expect(reorder.map((button) => [button.ariaLabel, button.disabled])).toEqual([
+      ["Move Sample Add-on up", true],
+      ["Move Sample Add-on down", false],
+      ["Move Second Add-on up", false],
+      ["Move Second Add-on down", true],
+    ])
+  })
 
   it("shows an accessible update error and clears it after a successful retry", async () => {
     mocks.api
