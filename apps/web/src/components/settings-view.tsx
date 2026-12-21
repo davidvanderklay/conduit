@@ -569,7 +569,8 @@ function ProfileEditorForm({
             <ProfileColorPicker
               value={avatarColor}
               onChange={setAvatarColor}
-              onReset={() => setAvatarColor(null)}
+              // A new profile's gradient comes from the id the server assigns, so there is nothing to preview yet.
+              onReset={editing ? () => setAvatarColor(null) : undefined}
               defaultBackground={avatarGradient(preview.id)}
             />
           ) : (

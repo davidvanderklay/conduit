@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, EyeOff, Film, History, Info, Play, Trash2 } from "lucide-react"
+import { Check, ChevronRight, EyeOff, Film, History, Info, Play, Trash2 } from "lucide-react"
 import { api, type InstalledAddon, type WatchProgress } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
 import {
@@ -82,10 +82,11 @@ export function ContinueWatching({
         <h2 className="font-display text-xl font-semibold">Continue Watching</h2>
         {entries.length > 0 && (
           <button
-            className="text-xs font-semibold text-zinc-400 transition hover:text-amber-300"
+            className="flex items-center gap-0.5 text-sm font-medium text-zinc-400 transition hover:text-white"
             onClick={onSeeMore}
           >
             See all
+            <ChevronRight size={15} />
           </button>
         )}
       </div>

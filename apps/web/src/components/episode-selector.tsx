@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react"
+import { cn } from "../lib/utils"
 import type { WatchProgress } from "../lib/api"
 import type { Video } from "../lib/core"
 import {
@@ -50,6 +51,7 @@ export function EpisodeSelector({
   focusVideoId,
   autoPositionVideoId,
   disableAutoPositioning = false,
+  stacked = false,
   className = "",
   media,
   show,
@@ -69,6 +71,8 @@ export function EpisodeSelector({
   focusVideoId?: string
   autoPositionVideoId?: string
   disableAutoPositioning?: boolean
+  /** Below md, flows inside a page that scrolls as a whole and already introduces the show. */
+  stacked?: boolean
   className?: string
   media?: WatchActionMedia
   show?: EpisodeSelectorShow
@@ -260,12 +264,17 @@ export function EpisodeSelector({
     <>
       <aside
         ref={railRef}
-        className={`min-h-0 overflow-y-auto rounded-2xl border border-white/10 bg-zinc-950/95 shadow-2xl shadow-black/40 backdrop-blur-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${className}`}
+        className={cn(
+          "min-h-0 overflow-y-auto rounded-2xl border border-white/10 bg-zinc-950/95 shadow-2xl shadow-black/40 backdrop-blur-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          stacked &&
+            "max-md:-mx-4 max-md:mt-4 max-md:overflow-visible max-md:rounded-none max-md:border-x-0 max-md:border-b-0 max-md:pb-6 max-md:shadow-none max-md:backdrop-blur-none",
+          className,
+        )}
         aria-label="Episodes"
         onScroll={(event) => onScroll?.(event.currentTarget.scrollTop)}
       >
-        <div data-episode-selector-header className="sticky top-0 z-10 border-b border-white/8 bg-zinc-950/95 p-5 backdrop-blur sm:p-6">
-        <div className="min-w-0">
+        <div data-episode-selector-header className={cn("sticky top-0 z-10 border-b border-white/8 bg-zinc-950/95 p-5 backdrop-blur sm:p-6", stacked && "max-md:relative max-md:p-4")}>
+        <div className={cn("min-w-0", stacked && "max-md:hidden")}>
           <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-300">
             Browse episodes
           </p>
@@ -290,7 +299,7 @@ export function EpisodeSelector({
             <p className="mt-3 line-clamp-3 max-w-2xl text-sm leading-6 text-zinc-300">{show.description}</p>
           )}
         </div>
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+        <div className={cn("mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs", stacked && "max-md:mt-0")}>
           <span className="font-medium text-amber-300">{seasonProgress}% watched</span>
           <span className="text-zinc-400">{episodes.length} episodes in {seasonLabel(activeSeason)}</span>
         </div>

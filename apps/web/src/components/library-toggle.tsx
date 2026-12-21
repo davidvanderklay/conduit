@@ -39,7 +39,7 @@ export function LibraryToggle({
         type="button"
         size={compact ? "icon" : "default"}
         variant="secondary"
-        className={cn(library.saved && "text-amber-300")}
+        className={cn("max-md:w-full", library.saved && "text-amber-300")}
         disabled={library.loading}
         aria-label={library.saved ? `Remove ${item.name} from library` : `Add ${item.name} to library`}
         aria-pressed={library.saved}
@@ -50,7 +50,12 @@ export function LibraryToggle({
         }}
       >
         {library.saved ? <Check size={16} /> : <Plus size={16} />}
-        {!compact && (library.saved ? "Remove from library" : "Add to library")}
+        {!compact && (
+          <>
+            <span className="md:hidden">{library.saved ? "Saved" : "Library"}</span>
+            <span className="max-md:hidden">{library.saved ? "Remove from library" : "Add to library"}</span>
+          </>
+        )}
       </Button>
       {feedback && (
         <p
