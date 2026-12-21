@@ -519,6 +519,7 @@ internal fun MediaActionSheet(
     val queueItem = playbackQueueItem(active.item, resolvedVideo)
     val queueIndex = queueItem?.let { item -> queue.indexOfFirst { it.key == item.key } } ?: -1
     val watchProgress = progress?.takeIf { resolvedVideo == null || progressMatchesVideo(it, resolvedVideo) }
+    val titleHistory = snapshot?.progressIndex?.forTitle(active.item.type, active.item.id).orEmpty()
     val releasedVideos = seriesWatchVideos(seriesVideos)
     val releasedIds = releasedVideos.mapTo(mutableSetOf(), VideoItem::id)
     val today = Clock.System.now().toString().take(10)
@@ -526,17 +527,13 @@ internal fun MediaActionSheet(
         active.item.type != "series" ||
             resolvedVideo != null && seriesVideos.any { it.id == resolvedVideo.id } && canQueueEpisode(resolvedVideo, today)
         )
-    val seriesProgress = snapshot?.progress.orEmpty().filter {
-        it.mediaType == active.item.type && it.mediaId == active.item.id && it.videoId in releasedIds
-    }
+    val seriesProgress = titleHistory.filter { it.videoId in releasedIds }
     val seriesComplete = releasedVideos.isNotEmpty() && releasedVideos.all { video ->
         seriesProgress.any { it.videoId == video.id && it.watched }
     }
     val seasonVideos = active.season?.let { seasonWatchVideos(seriesVideos, it) }.orEmpty()
     val seasonIds = seasonVideos.mapTo(mutableSetOf(), VideoItem::id)
-    val seasonProgress = snapshot?.progress.orEmpty().filter {
-        it.mediaType == active.item.type && it.mediaId == active.item.id && it.videoId in seasonIds
-    }
+    val seasonProgress = titleHistory.filter { it.videoId in seasonIds }
     val seasonComplete = seasonVideos.isNotEmpty() && seasonVideos.all { video ->
         seasonProgress.any { it.videoId == video.id && it.watched }
     }
@@ -546,9 +543,7 @@ internal fun MediaActionSheet(
         emptyList()
     }
     val episodeSeasonIds = episodeSeasonVideos.mapTo(mutableSetOf(), VideoItem::id)
-    val episodeSeasonProgress = snapshot?.progress.orEmpty().filter {
-        it.mediaType == active.item.type && it.mediaId == active.item.id && it.videoId in episodeSeasonIds
-    }
+    val episodeSeasonProgress = titleHistory.filter { it.videoId in episodeSeasonIds }
     val episodeSeasonComplete = episodeSeasonVideos.isNotEmpty() && episodeSeasonVideos.all { video ->
         episodeSeasonProgress.any { it.videoId == video.id && it.watched }
     }
