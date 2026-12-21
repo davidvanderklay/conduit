@@ -23,10 +23,10 @@
     "test:updates": "pnpm --filter @conduit/updates build && vp test run packages/updates/src apps/server/src/updates.test.ts apps/server/src/route-modules/update-routes.test.ts apps/desktop/electron/updates.test.ts"
   },
   "devDependencies": {
-    "@voidzero-dev/vite-plus-core": "8.4.2000",
+    "@voidzero-dev/vite-plus-core": "8.4.4001",
     "@voidzero-dev/vite-plus-test": "0.1.24",
     "semver": "7.8.6",
-    "vite-plus": "1.10.0",
+    "vite-plus": "1.11.1",
     "yaml": "2.9.1"
   },
   "packageManager": "pnpm@10.14.0"
