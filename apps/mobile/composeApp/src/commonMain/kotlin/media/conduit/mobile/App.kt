@@ -143,7 +143,7 @@ fun App() {
         val bridgedTopPx = with(density) { PlatformSafeArea.topInset.toPx() }
         val systemTopPx = WindowInsets.statusBars.getTop(density)
         val missingTopInset = with(density) { (bridgedTopPx - systemTopPx).coerceAtLeast(0f).toDp() }
-        Box(Modifier.fillMaxSize().padding(top = missingTopInset)) {
+        Box(Modifier.fillMaxSize().dismissKeyboardOnOutsideTouch().padding(top = missingTopInset)) {
             if (state.endpoint == null) {
                 ServerSetup(state, dispatch)
             } else {
@@ -765,7 +765,7 @@ private fun SignInScreen(
             }
         }
         if (showServerDialog) Dialog(onDismissRequest = { if (!serverPending) showServerDialog = false }) {
-            Surface(Modifier.fillMaxWidth().widthIn(max = 440.dp), shape = RoundedCornerShape(12.dp), color = Color(0xFF18181B), contentColor = Color.White, border = BorderStroke(1.dp, Color.White.copy(.12f)), tonalElevation = 8.dp) {
+            Surface(Modifier.dismissKeyboardOnOutsideTouch().fillMaxWidth().widthIn(max = 440.dp), shape = RoundedCornerShape(12.dp), color = Color(0xFF18181B), contentColor = Color.White, border = BorderStroke(1.dp, Color.White.copy(.12f)), tonalElevation = 8.dp) {
               Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.Public, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp)); Column { Text("Choose your server", fontWeight = FontWeight.Bold); Text("Your choice stays on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } }
                 ServerChoiceRow("Default server", DefaultServerEndpoint.baseUrl, useDefault) { useDefault = true }

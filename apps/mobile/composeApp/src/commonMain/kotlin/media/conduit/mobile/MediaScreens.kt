@@ -68,7 +68,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
@@ -647,7 +646,6 @@ private fun RowScope.CompactFilterMenu(
     fillWidth: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     var pillWidth by remember { mutableStateOf(0.dp) }
     Box(modifier) {
@@ -661,10 +659,7 @@ private fun RowScope.CompactFilterMenu(
                 .clip(GlassPillShape)
                 .background(GlassFill)
                 .border(1.dp, GlassEdge, GlassPillShape)
-                .clickable(enabled && options.isNotEmpty()) {
-                    focusManager.clearFocus()
-                    expanded = true
-                }
+                .clickable(enabled && options.isNotEmpty()) { expanded = true }
                 .padding(start = 14.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -4133,7 +4128,7 @@ private fun AccountSettingsScreen(state: AppState, account: AccountStatus.Signed
         message?.let { Text(it, color = if (it.contains("disabled")) Color(0xFF34D399) else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp)) }
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Icon(Icons.Rounded.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out") }
     }
-    if (changingPassword) AlertDialog(onDismissRequest = { changingPassword = false }, title = { Text(if (methods?.passwordEnabled == true) "Change password" else "Enable password") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { if (methods?.passwordEnabled == true) OutlinedTextField(currentPassword, { currentPassword = it }, label = { Text("Current password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true); OutlinedTextField(password, { password = it }, label = { Text("New password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true) } }, dismissButton = { TextButton({ changingPassword = false }) { Text("Cancel") } }, confirmButton = { Button(enabled = password.length >= 8, onClick = { scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, true, password, currentPassword.takeIf { methods?.passwordEnabled == true && it.isNotEmpty() }) }.onSuccess { methods = methods?.copy(passwordEnabled = it); changingPassword = false; password = ""; currentPassword = ""; message = "Password updated" }.onFailure { message = it.message } } }) { Text("Save") } })
+    if (changingPassword) AlertDialog(onDismissRequest = { changingPassword = false }, modifier = Modifier.dismissKeyboardOnOutsideTouch(), title = { Text(if (methods?.passwordEnabled == true) "Change password" else "Enable password") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { if (methods?.passwordEnabled == true) OutlinedTextField(currentPassword, { currentPassword = it }, label = { Text("Current password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true); OutlinedTextField(password, { password = it }, label = { Text("New password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true) } }, dismissButton = { TextButton({ changingPassword = false }) { Text("Cancel") } }, confirmButton = { Button(enabled = password.length >= 8, onClick = { scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, true, password, currentPassword.takeIf { methods?.passwordEnabled == true && it.isNotEmpty() }) }.onSuccess { methods = methods?.copy(passwordEnabled = it); changingPassword = false; password = ""; currentPassword = ""; message = "Password updated" }.onFailure { message = it.message } } }) { Text("Save") } })
     if (recoveryCodes.isNotEmpty()) AlertDialog(onDismissRequest = {}, title = { Text("Save your recovery codes") }, text = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("Each code can be used once. Store them somewhere safe.", color = MaterialTheme.colorScheme.onSurfaceVariant); recoveryCodes.forEach { code -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(code, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); IconButton({ clipboard.setText(AnnotatedString(code)) }) { Icon(Icons.Rounded.ContentCopy, "Copy code") } } }; OutlinedButton({ clipboard.setText(AnnotatedString(recoveryCodes.joinToString("\n"))) }, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("Copy all") } } }, confirmButton = { Button({ recoveryCodes = emptyList() }) { Text("I saved them") } })
 }
 
@@ -4270,6 +4265,7 @@ private fun HomeRowsSettingsScreen(
         var title by remember(target.key) { mutableStateOf(target.title) }
         AlertDialog(
             onDismissRequest = { renaming = null },
+            modifier = Modifier.dismissKeyboardOnOutsideTouch(),
             title = { Text("Rename row") },
             text = {
                 OutlinedTextField(title, { title = it.take(120) }, singleLine = true, placeholder = { Text(target.defaultTitle) }, supportingText = { Text("Leave empty to use ${target.defaultTitle}") })
