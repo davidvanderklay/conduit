@@ -1654,7 +1654,7 @@ function CatalogShelf({
             className="flex items-center gap-0.5 text-sm font-medium text-zinc-400 transition hover:text-white"
             onClick={onSeeMore}
           >
-            See more
+            See all
             <ChevronRight size={15} />
           </button>
         )}
