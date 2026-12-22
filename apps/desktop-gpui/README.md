@@ -75,7 +75,8 @@ twice today, once in TypeScript and once in Kotlin.
 | Discover | `discover-view.tsx` in `components` | not compared | full |
 | Calendar | `calendar.ts` | not compared | full |
 | Switching and adding profiles | `profile-preference.ts` | not compared | full, a color of your own is typed instead of picked |
-| Settings | `preferences.ts`, `settings-view.tsx` in `components` | not compared | reduced, no integrations, export or import |
+| Settings | `preferences.ts`, `settings-view.tsx` in `components` | not compared | reduced, no export or import |
+| Trakt, Simkl and MDBList | `integrations.ts` | not compared | full, the server does the syncing |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |

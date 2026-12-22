@@ -242,6 +242,7 @@ icons![
     "key-round",
     "languages",
     "library",
+    "link-horizontal",
     "list-end",
     "list-plus",
     "list-start",

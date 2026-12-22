@@ -3,6 +3,7 @@
 
 mod account;
 mod home_rows;
+mod integrations;
 mod profile;
 
 use crate::{
@@ -22,6 +23,7 @@ use gpui::{
     Stateful, Task, Window, div, prelude::*, px,
 };
 use home_rows::HomeRows;
+use integrations::Integrations;
 use profile::ProfileSettings;
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
@@ -37,6 +39,8 @@ pub enum SettingsEvent {
     /// The open profile's rows on Home changed.
     HomeRows(Vec<HomeRowSetting>),
     AddOns,
+    /// A tracking service brought history and library changes.
+    Synced,
     SignOut,
 }
 
@@ -47,6 +51,7 @@ enum Page {
     Appearance,
     Content,
     Playback,
+    Integrations,
     About,
     Advanced,
 }
@@ -62,7 +67,7 @@ struct Entry {
 }
 
 /// In order, with the entries of a group next to each other.
-const ENTRIES: [Entry; 7] = [
+const ENTRIES: [Entry; 8] = [
     Entry {
         page: Page::Profile,
         group: "Account",
@@ -105,6 +110,14 @@ const ENTRIES: [Entry; 7] = [
         icon: "circle-play",
     },
     Entry {
+        page: Page::Integrations,
+        group: "General",
+        title: "Integrations",
+        description: "Connected media services",
+        keywords: "trakt simkl mdblist scrobble sync watchlist history",
+        icon: "link-horizontal",
+    },
+    Entry {
         page: Page::About,
         group: "About",
         title: "About conduit",
@@ -141,6 +154,7 @@ enum Content {
     Profile(Entity<ProfileSettings>),
     Account(Entity<AccountSettings>),
     HomeRows(Entity<HomeRows>),
+    Integrations(Entity<Integrations>),
     Plain,
 }
 
@@ -210,6 +224,11 @@ impl SettingsPage {
                 let (profile, addons) = (self.profile.clone(), self.addons.clone());
                 let rows = cx.new(|cx| HomeRows::new(api, this, profile, &addons, window, cx));
                 Content::HomeRows(rows)
+            }
+            Page::Integrations => {
+                let profile = self.profile.id.clone();
+                let integrations = cx.new(|cx| Integrations::new(api, this, profile, cx));
+                Content::Integrations(integrations)
             }
             _ => Content::Plain,
         };
@@ -871,6 +890,7 @@ impl Render for SettingsPage {
             (Content::Profile(profile), _) => div().child(profile.clone()),
             (Content::Account(account), _) => div().child(account.clone()),
             (Content::HomeRows(rows), _) => self.content(rows, wide, cx),
+            (Content::Integrations(integrations), _) => div().child(integrations.clone()),
             (_, Page::Playback) => self.playback(&preferences, wide, cx),
             (_, Page::Advanced) => self.advanced(&preferences, cx),
             (_, Page::About) => about(),

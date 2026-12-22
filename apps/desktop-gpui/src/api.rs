@@ -31,6 +31,8 @@ use url::Url;
 
 const SESSION: &str = "session.json";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// For requests that make the server read a whole account elsewhere.
+const LONG_TIMEOUT: Duration = Duration::from_secs(180);
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -112,6 +114,74 @@ pub struct Accounts {
 pub struct SignInMethods {
     pub password_enabled: bool,
     pub linked_providers: Vec<String>,
+}
+
+/// A service that tracks what a profile watches.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Integration {
+    pub id: String,
+    pub name: String,
+    pub auth: IntegrationAuth,
+    /// Whether the server is set up for it.
+    pub available: bool,
+    pub connection: Option<Connection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IntegrationAuth {
+    Device,
+    ApiKey,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    pub account_name: String,
+    pub last_synced_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
+impl Integration {
+    pub fn synced_at(&self) -> Option<&str> {
+        self.connection.as_ref()?.last_synced_at.as_deref()
+    }
+
+    /// Whether the first sync is still running.
+    pub fn syncing(&self) -> bool {
+        let connection = self.connection.as_ref();
+        connection.is_some_and(|c| c.last_synced_at.is_none() && c.last_error.is_none())
+    }
+}
+
+/// A code to enter on a service's page.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSignIn {
+    pub user_code: String,
+    pub verification_url: String,
+    /// Seconds.
+    pub interval: u64,
+    /// Seconds.
+    pub expires_in: u64,
+    /// Names this sign-in to the server.
+    pub handle: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInStatus {
+    Pending,
+    SlowDown,
+    Expired,
+    Denied,
+    Authorized,
+}
+
+#[derive(Deserialize)]
+struct IntegrationList {
+    integrations: Vec<Integration>,
 }
 
 /// What a profile is created with.
@@ -372,6 +442,61 @@ impl Api {
                 .json(&body),
         )
         .await
+    }
+
+    pub async fn integrations(&self, profile: &str) -> Result<Vec<Integration>> {
+        let path = format!("/v1/profiles/{profile}/integrations");
+        Ok(self.get::<IntegrationList>(path).await?.integrations)
+    }
+
+    pub async fn start_device_sign_in(
+        &self,
+        profile: &str,
+        provider: &str,
+    ) -> Result<DeviceSignIn> {
+        let path = format!("/v1/profiles/{profile}/integrations/{provider}/device");
+        self.receive(self.request(Method::POST, &path)).await
+    }
+
+    pub async fn poll_device_sign_in(
+        &self,
+        profile: &str,
+        provider: &str,
+        handle: &str,
+    ) -> Result<SignInStatus> {
+        #[derive(Deserialize)]
+        struct Answer {
+            status: SignInStatus,
+        }
+        let path = format!("/v1/profiles/{profile}/integrations/{provider}/device/poll");
+        let request = self
+            .request(Method::POST, &path)
+            .json(&json!({ "handle": handle }));
+        Ok(self.receive::<Answer>(request).await?.status)
+    }
+
+    pub async fn connect_api_key(&self, profile: &str, provider: &str, key: &str) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/integrations/{provider}");
+        let request = self
+            .request(Method::PUT, &path)
+            .json(&json!({ "apiKey": key }));
+        self.send(request).await
+    }
+
+    /// Syncs now and returns how every service is doing.
+    pub async fn sync_integration(
+        &self,
+        profile: &str,
+        provider: &str,
+    ) -> Result<Vec<Integration>> {
+        let path = format!("/v1/profiles/{profile}/integrations/{provider}/sync");
+        let request = self.request(Method::POST, &path).timeout(LONG_TIMEOUT);
+        Ok(self.receive::<IntegrationList>(request).await?.integrations)
+    }
+
+    pub async fn disconnect_integration(&self, profile: &str, provider: &str) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/integrations/{provider}");
+        self.send(self.request(Method::DELETE, &path)).await
     }
 
     /// Replaces the account's recovery codes.

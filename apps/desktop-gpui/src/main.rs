@@ -501,6 +501,13 @@ impl Conduit {
                 }
             }
             SettingsEvent::AddOns => self.navigate(ADDONS, window, cx),
+            SettingsEvent::Synced => {
+                if let Page::Home(_, account) = &self.page {
+                    account
+                        .library
+                        .update(cx, |library, cx| library.refresh(cx).detach());
+                }
+            }
             SettingsEvent::SignOut => self.sign_out(window, cx),
         }
     }
