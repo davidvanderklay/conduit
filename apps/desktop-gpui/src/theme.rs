@@ -291,6 +291,7 @@ icons![
     "info",
     "key-round",
     "languages",
+    "layers",
     "library",
     "link",
     "link-horizontal",

@@ -45,6 +45,7 @@ mod sign_in;
 mod skip;
 mod slider;
 mod socket;
+mod sources;
 mod store;
 mod subtitle_sync;
 mod theme;
@@ -81,6 +82,7 @@ use queue_panel::{QueueEvent, QueuePanel};
 use search::Search;
 use settings::{SettingsEvent, SettingsPage};
 use sign_in::SignIn;
+use sources::SourceList;
 use std::{
     path::Path,
     sync::Arc,
@@ -733,42 +735,54 @@ impl Conduit {
             .detach();
             return;
         }
-        let Playback {
-            source,
-            watching,
-            automatic,
-            ..
-        } = playback;
-        self.checkpoints = Some(Checkpoints {
-            watching: watching.clone(),
-            session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),
-            sequence: 0,
-            saved_at: Instant::now(),
-            latest: None,
-        });
+        let watching = &playback.watching;
+        let mut source = playback.source.clone();
+        let former = self.player.as_ref().filter(|_| playback.switched);
+        if let Some(player) = former {
+            source.start = player.read(cx).reached();
+        }
+        match &mut self.checkpoints {
+            Some(checkpoints) if playback.switched => checkpoints.watching = watching.clone(),
+            checkpoints => {
+                *checkpoints = Some(Checkpoints {
+                    watching: watching.clone(),
+                    session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),
+                    sequence: 0,
+                    saved_at: Instant::now(),
+                    latest: None,
+                })
+            }
+        }
         let title = format!("{}:{}", account.profile.id, watching.media_id);
         let extras = Extras {
             queue: account.queue.clone(),
             episodes: details.read(cx).episode_list(),
+            sources: cx.new(|cx| SourceList::new(details.clone(), cx)),
             artwork: details.read(cx).artwork(),
-            automatic: *automatic,
+            automatic: playback.automatic,
+            fallback: playback.fallback,
             party: account.party.clone(),
             video_id: watching.video_id.clone(),
         };
         account.party.update(cx, |party, _| {
             party.set_playing(Some(Media::new(watching)));
         });
-        let mut source = source.clone();
         let party = account.party.read(cx);
         if party.is_led(&watching.video_id) {
             // Not where this profile stopped, but where the host is.
-            let target = party.target(&watching.video_id);
-            source.start = target.map_or(0., |target| target.position);
+            match party.target(&watching.video_id) {
+                Some(target) => source.start = target.position,
+                None if playback.switched => {}
+                None => source.start = 0.,
+            }
         }
         account.queue.update(cx, |queue, cx| {
             queue.started(&watching.media_id, &watching.video_id, cx)
         });
         self.play(source, Some((title, extras)), window, cx);
+        if let (Some(player), Some(notice)) = (&self.player, playback.notice) {
+            player.update(cx, |player, cx| player.show_notice(notice, cx));
+        }
         self.update_up_next(cx);
         self.load_subtitles(watching, cx);
         self.load_segments(watching, cx);
@@ -798,8 +812,15 @@ impl Conduit {
                 this.play_queued(item, window, cx);
             }
             PlayerEvent::WatchTogether => this.open_party_dialog(window, cx),
+            PlayerEvent::Switch(source) => {
+                let works = this.player.as_ref().is_some_and(|it| it.read(cx).works());
+                if let Some(details) = this.details.clone() {
+                    details.update(cx, |details, cx| details.switch_source(source, works, cx));
+                }
+            }
             PlayerEvent::Failed => {
-                this.checkpoints = None;
+                // After a failed switch, the position reached before it stays.
+                this.checkpoints.take_if(|it| it.latest.is_none());
                 if let Some(details) = this.details.clone() {
                     details.update(cx, |details, cx| details.source_failed(cx));
                 }

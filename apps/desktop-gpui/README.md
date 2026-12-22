@@ -133,6 +133,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Home rows and catalog titles | `home-rows.ts`, `catalog-title.ts` | `HomeRows.kt`, `CatalogTitle.kt` | full |
 | Saving progress | `progress.ts` | `PlaybackProgressOutbox.kt`, `IncrementalProgressRepository.kt` | reduced, no offline outbox |
 | Resuming the saved source, and the source tried when it fails | `stream-selection.ts` | `PlaybackResume.kt` | full |
+| Switching sources while watching | not there | `PlaybackSession.kt` | full, a clip that ends before the current position counts as failed |
 | Asking whether to resume | `preferences.ts`, saved but not used | `PlaybackResume.kt` | full |
 | Opening a source in another player | `external-player.ts`, `main.ts` in `apps/desktop/electron` | not compared | full, a failure is only noticed on Linux |
 | Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | full |

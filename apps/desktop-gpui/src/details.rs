@@ -13,6 +13,7 @@ use crate::{
     posters::{OpenTitle, Start},
     preferences::{self, ResumeBehavior},
     queue::{self, Action, Queue, QueueItem, UpNext},
+    sources,
     theme::{self, alpha, icon},
     torrent,
     video::Source,
@@ -50,8 +51,14 @@ pub enum DetailsEvent {
 pub struct Playback {
     pub source: Source,
     pub watching: Watching,
-    /// Nobody picked this source, so `source_failed` tries another one.
+    /// Nobody picked this source, so it may not take long to start.
     pub automatic: bool,
+    /// `source_failed` knows what to try when this source does not start.
+    pub fallback: bool,
+    /// The video was already playing, and goes on from where it is.
+    pub switched: bool,
+    /// Shown over the video.
+    pub notice: Option<&'static str>,
     /// Whether to go on from `source.start` is still to be asked.
     pub asks: bool,
 }
@@ -63,6 +70,10 @@ enum StartedBy {
     Autoplay,
     /// The saved source, or the one that takes its place.
     Resume,
+    /// Another source was picked in the player.
+    Switch,
+    /// That one did not start.
+    SwitchBack,
 }
 
 /// How far resuming on the saved source has come.
@@ -74,6 +85,23 @@ enum Resume {
     Finding { failed: Option<Stream> },
     /// The player has this one.
     Trying { stream: Stream, saved: bool },
+    /// The player has a source picked there. `former` played before it.
+    Switching { former: StreamCandidate },
+}
+
+impl Resume {
+    /// Another source was picked. `playing` is the current one if it works, or
+    /// else there may still be one from an earlier switch to go back to.
+    fn switching(self, playing: Option<StreamCandidate>, picked: &StreamCandidate) -> Self {
+        let former = playing.or(match self {
+            Self::Switching { former } => Some(former),
+            _ => None,
+        });
+        match former.filter(|former| former != picked) {
+            Some(former) => Self::Switching { former },
+            None => Self::Off,
+        }
+    }
 }
 
 pub struct Details {
@@ -96,7 +124,7 @@ pub struct Details {
     sources_scroll: ScrollHandle,
     resume: Resume,
     /// The source being played. The next video prefers one like it.
-    playing: Option<PlaybackSource>,
+    playing: Option<StreamCandidate>,
     /// Counts automatic starts, so a canceled one does not start late.
     transition: u64,
     /// An automatic start is looking for sources.
@@ -292,9 +320,11 @@ impl Details {
                 this.starting = false;
                 this.episode = episode;
                 this.sources_scroll = ScrollHandle::new();
+                let playing = this.playing.as_ref();
+                let playing = playing.map(|it| playback_source(it.addon_id.clone(), &it.stream));
                 let ranked = rank_streams_with_p2p(
                     &streams,
-                    this.playing.as_ref(),
+                    playing.as_ref(),
                     this.saved_source(),
                     torrent::available(),
                 );
@@ -319,10 +349,22 @@ impl Details {
         cx.notify();
     }
 
-    /// The source that `Playback::automatic` announced did not start.
+    /// Goes on with another source for the same video. `works` tells whether
+    /// the current one plays, and is worth going back to.
+    pub fn switch_source(&mut self, source: &StreamCandidate, works: bool, cx: &mut Context<Self>) {
+        let playing = self.playing.clone().filter(|_| works);
+        self.resume = std::mem::take(&mut self.resume).switching(playing, source);
+        self.play(source, StartedBy::Switch, cx);
+    }
+
+    /// The source of a `Playback` with a fallback did not start.
     pub fn source_failed(&mut self, cx: &mut Context<Self>) {
-        let Resume::Trying { stream, saved } = std::mem::take(&mut self.resume) else {
-            return;
+        let (stream, saved) = match std::mem::take(&mut self.resume) {
+            Resume::Trying { stream, saved } => (stream, saved),
+            Resume::Switching { former } => {
+                return self.play(&former, StartedBy::SwitchBack, cx);
+            }
+            Resume::Off | Resume::Finding { .. } => return,
         };
         if !saved {
             return self.ask_for_source(NOT_STARTED, cx);
@@ -556,7 +598,7 @@ impl Details {
             return;
         };
         let source = playback_source(candidate.addon_id.clone(), &candidate.stream);
-        self.playing = Some(source.clone());
+        self.playing = Some(candidate.clone());
         self.message = None;
         let video = self.video();
         let current = video.map(|video| video.core.id.clone());
@@ -585,6 +627,12 @@ impl Details {
                 source: Some(source),
             },
             automatic: by == StartedBy::Resume,
+            fallback: matches!(
+                self.resume,
+                Resume::Trying { .. } | Resume::Switching { .. }
+            ),
+            switched: matches!(by, StartedBy::Switch | StartedBy::SwitchBack),
+            notice: (by == StartedBy::SwitchBack).then_some("Couldn't switch source"),
             asks: by == StartedBy::Click
                 && !self.continues()
                 && preferences::get().resume_behavior == ResumeBehavior::Ask,
@@ -618,6 +666,19 @@ impl Details {
             Some(video) => format!("{name} · {} · {}", video.label(), video.title),
             None => name.to_owned(),
         }
+    }
+
+    /// `None` while add-ons are asked.
+    pub fn streams(&self) -> Option<&[StreamCandidate]> {
+        self.streams.as_deref()
+    }
+
+    pub fn playing(&self) -> Option<&StreamCandidate> {
+        self.playing.as_ref()
+    }
+
+    pub fn video_title(&self) -> &str {
+        self.video().map_or(self.name(), |video| &video.title)
     }
 
     fn name(&self) -> &str {
@@ -797,10 +858,7 @@ impl Details {
 
     fn sources(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let resume = self.resume_seconds();
-        let title = self
-            .video()
-            .map_or(self.name(), |video| &video.title)
-            .to_owned();
+        let title = self.video_title().to_owned();
         let header = div()
             .p(px(16.))
             .flex()
@@ -891,18 +949,6 @@ impl Details {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let stream = &candidate.stream;
-        let addon = &candidate.addon_name;
-        let title = stream
-            .name
-            .as_ref()
-            .or(stream.title.as_ref())
-            .unwrap_or(addon)
-            .clone();
-        let detail = stream
-            .description
-            .as_ref()
-            .or(stream.title.as_ref())
-            .cloned();
         let playable = torrent::playback_url(stream).is_some();
         let url = stream.url.clone();
         let external = url.filter(|url| is_playable_stream_url(Some(url)));
@@ -925,44 +971,7 @@ impl Details {
                     this.open_externally(&url, cx);
                 }))
         });
-        div()
-            .id(("source", index))
-            .p(px(14.))
-            .flex()
-            .items_start()
-            .gap(px(12.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(alpha(theme::white(), 0.08))
-            .bg(alpha(theme::white(), 0.035))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
-                            .font_weight(theme::SEMIBOLD)
-                            .child(title),
-                    )
-                    .children(detail.map(|detail| {
-                        div()
-                            .mt(px(4.))
-                            .text_size(px(12.))
-                            .line_height(px(20.))
-                            .text_color(theme::zinc_400())
-                            .child(detail)
-                    }))
-                    .child(
-                        div()
-                            .mt(px(6.))
-                            .text_size(px(11.))
-                            .font_weight(theme::MEDIUM)
-                            .text_color(theme::zinc_400())
-                            .child(addon.clone()),
-                    ),
-            )
+        sources::row(index, candidate)
             .children(external)
             .child(if playable {
                 div()
@@ -1168,14 +1177,33 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn another_source_is_taken_only_without_a_choice() {
-        let source = |name: &str| StreamCandidate {
+    fn source(name: &str) -> StreamCandidate {
+        StreamCandidate {
             addon_id: "addon".into(),
             addon_name: "Add-on".into(),
             stream: serde_json::from_value(json!({ "url": format!("https://a.test/{name}") }))
                 .unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_goes_back_to_the_last_source_that_worked() {
+        let (a, b, c) = (source("a"), source("b"), source("c"));
+        let former = |resume: &Resume| match resume {
+            Resume::Switching { former } => Some(former.clone()),
+            _ => None,
         };
+        let to_b = Resume::Off.switching(Some(a.clone()), &b);
+        assert_eq!(former(&to_b), Some(a.clone()));
+        // `b` has not started yet.
+        let to_c = to_b.switching(None, &c);
+        assert_eq!(former(&to_c), Some(a.clone()));
+        assert_eq!(former(&to_c.switching(None, &a)), None);
+        assert_eq!(former(&Resume::Off.switching(None, &b)), None);
+    }
+
+    #[test]
+    fn another_source_is_taken_only_without_a_choice() {
         let (a, b, c) = (source("a"), source("b"), source("c"));
         let saved = playback_source("addon".into(), &a.stream);
         let pick = |streams: &[_], failed| super::pick(streams, Some(&saved), failed, false);

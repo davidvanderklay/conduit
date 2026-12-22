@@ -14,11 +14,13 @@ use crate::{
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
     skip::{self, Segment, Skip, SkipButton},
     slider::{self, Look},
+    sources::{self, SourceList},
     theme::{self, alpha, icon},
     torrent::{self, Torrent},
     up_next::{self, Prompt, PromptEvent, Then},
     video::{Player, Scale, Snapshot, Source, TrackKind},
 };
+use conduit_core::StreamCandidate;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, KeyBinding, MouseButton, Render, Rgba, SharedString, Svg, Task, Window,
@@ -83,6 +85,7 @@ const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
 const HOLD_AFTER: Duration = Duration::from_millis(450);
 const HOLD_RATE: f64 = 2.;
 const FLASH_FOR: Duration = Duration::from_millis(900);
+const NOTICE_FOR: Duration = Duration::from_secs(3);
 /// What the keyboard can set, and in which steps.
 const RATES: std::ops::RangeInclusive<f64> = 0.25..=2.;
 const RATE_STEP: f64 = 0.25;
@@ -97,10 +100,12 @@ pub enum PlayerEvent {
     /// Play what is up next.
     Next,
     PlayQueued(QueueItem),
+    /// Go on with another source for the same video.
+    Switch(StreamCandidate),
     /// Open the party dialog.
     WatchTogether,
-    /// An automatic start came to nothing. The loading page stays until the
-    /// player is replaced or closed.
+    /// A source with a fallback did not start. The loading page stays until
+    /// the player is replaced or closed.
     Failed,
     Closed,
 }
@@ -110,9 +115,12 @@ pub struct Extras {
     pub queue: Entity<Queue>,
     /// Only series have one.
     pub episodes: Option<Entity<EpisodeList>>,
+    pub sources: Entity<SourceList>,
     pub artwork: Artwork,
-    /// Nobody picked this source, so another one is tried when it fails.
+    /// Nobody picked this source, so it may not take long to start.
     pub automatic: bool,
+    /// Another source is tried when this one does not start.
+    pub fallback: bool,
     pub party: Entity<Party>,
     pub video_id: String,
 }
@@ -129,6 +137,7 @@ struct Drawer {
     queue: Entity<Queue>,
     panel: Entity<QueuePanel>,
     episodes: Option<Entity<EpisodeList>>,
+    sources: Entity<SourceList>,
     open: DrawerOpen,
 }
 
@@ -139,6 +148,7 @@ enum DrawerOpen {
     Episodes,
     /// Always with the queue.
     Queue,
+    Sources,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -190,6 +200,9 @@ pub struct PlayerView {
     /// Runs out while an automatic start is still loading.
     start_limit: Option<Task<()>>,
     automatic: bool,
+    fallback: bool,
+    /// The last position that was played, or else where to start.
+    reached: f64,
     controls: bool,
     hide_controls: Option<Task<()>>,
     menus: TrackMenus,
@@ -264,6 +277,7 @@ impl PlayerView {
         let (title_key, extras) = title.unzip();
         let artwork = extras.as_ref().map(|extras| extras.artwork.clone());
         let automatic = extras.as_ref().is_some_and(|extras| extras.automatic);
+        let fallback = extras.as_ref().is_some_and(|extras| extras.fallback);
         let shared = extras.as_ref().map(|extras| Shared::new(extras, cx));
         let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
         let prompt = cx.new(|_| Prompt::default());
@@ -301,6 +315,8 @@ impl PlayerView {
             error: None,
             start_limit: None,
             automatic,
+            fallback,
+            reached: source.start,
             controls: true,
             hide_controls: None,
             menus: TrackMenus::new(delay),
@@ -358,7 +374,7 @@ impl PlayerView {
 
     /// Shows what went wrong, unless another source can still be tried.
     fn fail(&mut self, error: SharedString, cx: &mut Context<Self>) {
-        if self.automatic && !self.snapshot.first_frame {
+        if self.fallback && !self.snapshot.first_frame {
             eprintln!("this source did not start: {error}");
             self.stop();
             cx.emit(PlayerEvent::Failed);
@@ -468,6 +484,20 @@ impl PlayerView {
         source.volume = Some(self.snapshot.volume);
         source.rate = (!self.is_led(cx)).then(|| self.chosen_rate());
         source.scale = self.scale;
+    }
+
+    /// Whether the source plays, as far as anyone can tell.
+    pub fn works(&self) -> bool {
+        self.snapshot.first_frame && self.error.is_none()
+    }
+
+    /// Where another source for this video goes on.
+    pub fn reached(&self) -> f64 {
+        if self.snapshot.first_frame {
+            self.position()
+        } else {
+            self.reached
+        }
     }
 
     pub fn set_up_next(&mut self, up_next: Option<UpNext>, cx: &mut Context<Self>) {
@@ -605,6 +635,9 @@ impl PlayerView {
         {
             episodes.update(cx, |list, cx| list.show_current(cx));
         }
+        if open == DrawerOpen::Sources {
+            drawer.sources.update(cx, |list, cx| list.show_current(cx));
+        }
         drawer.open = open;
         self.menus.close();
         cx.notify();
@@ -614,6 +647,12 @@ impl PlayerView {
         let Some(player) = &self.player else { return };
         let next = player.snapshot();
         let started = next.first_frame && !self.snapshot.first_frame;
+        // Some add-ons answer with a short clip, such as "still downloading".
+        // Its end is not the end of the video.
+        if !self.snapshot.first_frame && next.duration > 0. && next.duration < self.reached {
+            self.stop();
+            return self.fail("It is shorter than the video should be.".into(), cx);
+        }
         // Position alone does not matter while the controls are hidden, so
         // GPUI stays idle and only the video surface updates.
         let visible_change = self.controls_shown()
@@ -649,6 +688,7 @@ impl PlayerView {
         }
         // Before the first picture the position is not where playback resumes.
         if self.snapshot.first_frame {
+            self.reached = self.snapshot.position;
             cx.emit(PlayerEvent::Progress(Progress {
                 position: self.snapshot.position,
                 duration: self.snapshot.duration,
@@ -976,8 +1016,16 @@ impl PlayerView {
     }
 
     fn flash(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.flash_for(FLASH_FOR, text, cx);
+    }
+
+    pub fn show_notice(&mut self, text: &'static str, cx: &mut Context<Self>) {
+        self.flash_for(NOTICE_FOR, text, cx);
+    }
+
+    fn flash_for(&mut self, time: Duration, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let timer = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FLASH_FOR).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |this, cx| {
                 this.flash = None;
                 cx.notify();
@@ -1141,51 +1189,38 @@ impl PlayerView {
             )
     }
 
-    /// The drawer, or the handle that opens it. Movies have no handle.
+    /// The drawer, or the handles that open it. Movies have no episodes.
     fn drawer_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let drawer = self.drawer.as_ref()?;
         let open = drawer.open != DrawerOpen::Closed;
-        // The handle would cover an open menu.
-        let handle_shown = self.controls_shown() && self.menus.open.is_none();
-        if !open && (drawer.episodes.is_none() || !handle_shown) {
+        // The handles would cover an open menu.
+        let handles_shown = self.controls_shown() && self.menus.open.is_none();
+        if !open && !handles_shown {
             return None;
         }
         let surface = alpha(theme::zinc_950(), 0.95);
-        let handle = div()
-            .id("drawer-handle")
-            .occlude()
-            .flex_none()
-            .w(px(44.))
-            .h(px(112.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_l(px(44.))
-            .border_1()
-            .border_r_0()
-            .border_color(alpha(theme::white(), 0.1))
-            .bg(surface)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                let open = if open {
-                    DrawerOpen::Closed
-                } else {
-                    DrawerOpen::Episodes
-                };
-                this.set_drawer(open, cx);
-            }))
-            .child(
-                icon(
-                    if open {
-                        "chevron-right"
-                    } else {
-                        "chevron-left"
-                    },
-                    px(26.),
-                )
-                .text_color(theme::zinc_300()),
-            );
+        let handle = |glyph, opens: DrawerOpen, cx: &mut Context<Self>| {
+            div()
+                .id(("drawer-handle", opens as usize))
+                .occlude()
+                .flex_none()
+                .w(px(44.))
+                .h(px(112.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_l(px(44.))
+                .border_1()
+                .border_r_0()
+                .border_color(alpha(theme::white(), 0.1))
+                .bg(surface)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.set_drawer(opens, cx);
+                }))
+                .child(icon(glyph, px(26.)).text_color(theme::zinc_300()))
+        };
         let place = div()
             .absolute()
             .top_0()
@@ -1194,8 +1229,22 @@ impl PlayerView {
             .flex()
             .items_center();
         if !open {
-            return Some(place.child(handle).into_any_element());
+            let episodes = drawer.episodes.as_ref().map(|_| {
+                handle("chevron-left", DrawerOpen::Episodes, cx).tooltip(theme::tip("Episodes"))
+            });
+            let sources = handle("layers", DrawerOpen::Sources, cx).tooltip(theme::tip("Sources"));
+            return Some(
+                place
+                    .flex_col()
+                    .justify_center()
+                    .items_end()
+                    .gap(px(10.))
+                    .children(episodes)
+                    .child(sources)
+                    .into_any_element(),
+            );
         }
+        let handle = handle("chevron-right", DrawerOpen::Closed, cx);
         let width = f32::from(window.viewport_size().width);
         let series = drawer.episodes.is_some();
         let queue_shown = drawer.open == DrawerOpen::Queue
@@ -1215,7 +1264,18 @@ impl PlayerView {
             .occlude()
             .on_click(|_, _, cx| cx.stop_propagation())
             .h_full()
-            .flex()
+            .flex();
+        let main_width = (width * 0.3).clamp(288., 576.).min(width * 0.8);
+        if drawer.open == DrawerOpen::Sources {
+            let sources = column(main_width).child(drawer.sources.clone());
+            return Some(
+                place
+                    .child(handle)
+                    .child(columns.child(sources))
+                    .into_any_element(),
+            );
+        }
+        let columns = columns
             .when(queue_shown, |columns| {
                 let width = if series {
                     192.
@@ -1224,10 +1284,12 @@ impl PlayerView {
                 };
                 columns.child(column(width).child(drawer.panel.clone()))
             })
-            .children(drawer.episodes.clone().map(|episodes| {
-                let width = (width * 0.3).clamp(288., 576.).min(width * 0.8);
-                column(width).child(episodes)
-            }));
+            .children(
+                drawer
+                    .episodes
+                    .clone()
+                    .map(|episodes| column(main_width).child(episodes)),
+            );
         Some(place.child(handle).child(columns).into_any_element())
     }
 
@@ -1399,7 +1461,7 @@ impl PlayerView {
             .child(buttons)
     }
 
-    fn flash_view(&self) -> Option<impl IntoElement + use<>> {
+    fn flash_view(&self, window: &Window) -> Option<impl IntoElement + use<>> {
         let text = match (&self.hold, &self.flash) {
             (Hold::Fast(_), _) => format!("» {HOLD_RATE}×").into(),
             (_, Some((text, _))) => text.clone(),
@@ -1415,10 +1477,16 @@ impl PlayerView {
             .font_weight(theme::SEMIBOLD)
             .text_color(theme::white())
             .child(text);
+        // Below the title while that is shown.
+        let top = if self.controls_shown() {
+            84. * zoom(window)
+        } else {
+            24.
+        };
         Some(
             div()
                 .absolute()
-                .top(px(24.))
+                .top(px(top))
                 .left_0()
                 .right_0()
                 .flex()
@@ -1428,7 +1496,7 @@ impl PlayerView {
     }
 
     /// What covers the video: an error, the loading page or the spinner.
-    fn message(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+    fn message(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let page = || {
             div()
                 .absolute()
@@ -1453,6 +1521,14 @@ impl PlayerView {
                 .text_size(px(14.))
                 .text_color(theme::zinc_400())
                 .child(error.clone());
+            let choose = self.drawer.as_ref().map(|_| {
+                theme::secondary_button("choose-source", "Choose another source").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.set_drawer(DrawerOpen::Sources, cx);
+                    }),
+                )
+            });
             return Some(
                 page()
                     .flex_col()
@@ -1460,6 +1536,7 @@ impl PlayerView {
                     .bg(theme::black())
                     .child(heading(title.into()))
                     .child(detail)
+                    .children(choose.map(|button| div().mt(px(12.)).child(button)))
                     .into_any_element(),
             );
         }
@@ -1606,7 +1683,7 @@ impl Render for PlayerView {
             })
             .children(self.sync_card(cx))
             .children(self.drawer_view(window, cx))
-            .children(self.flash_view())
+            .children(self.flash_view(window))
     }
 }
 
@@ -1638,7 +1715,10 @@ impl Shared {
 impl Drawer {
     fn new(extras: Extras, window: &mut Window, cx: &mut Context<PlayerView>) -> Self {
         let Extras {
-            queue, episodes, ..
+            queue,
+            episodes,
+            sources,
+            ..
         } = extras;
         let style = if episodes.is_some() {
             queue_panel::Style::Compact
@@ -1649,6 +1729,15 @@ impl Drawer {
         cx.subscribe(&panel, |this, _, event, cx| match event {
             QueueEvent::Play(item) => this.leave(PlayerEvent::PlayQueued(item.clone()), cx),
             QueueEvent::Close => this.set_drawer(DrawerOpen::Closed, cx),
+        })
+        .detach();
+        cx.subscribe(&sources, |this, list, sources::Picked(source), cx| {
+            // Picking a source that failed tries it again.
+            if this.error.is_none() && list.read(cx).is_current(source, cx) {
+                this.set_drawer(DrawerOpen::Closed, cx);
+            } else {
+                this.leave(PlayerEvent::Switch(source.clone()), cx);
+            }
         })
         .detach();
         // The title's page lists the sources of an episode picked here.
@@ -1662,6 +1751,7 @@ impl Drawer {
             queue,
             panel,
             episodes,
+            sources,
             open: DrawerOpen::Closed,
         }
     }
