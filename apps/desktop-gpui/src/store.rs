@@ -5,12 +5,22 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{fs, io::Write as _, path::PathBuf};
 
 fn path(name: &str) -> Option<PathBuf> {
-    Some(folder("XDG_CONFIG_HOME", ".config")?.join(name))
+    let in_home = if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    };
+    Some(folder("XDG_CONFIG_HOME", in_home)?.join(name))
 }
 
 /// For files the app can lose.
 pub fn cache() -> Option<PathBuf> {
-    folder("XDG_CACHE_HOME", ".cache")
+    let in_home = if cfg!(target_os = "macos") {
+        "Library/Caches"
+    } else {
+        ".cache"
+    };
+    folder("XDG_CACHE_HOME", in_home)
 }
 
 /// Windows has one place for both.

@@ -89,3 +89,12 @@ impl MediaSession {
         }
     }
 }
+
+/// On macOS the video would otherwise stay in Now Playing until the app quits.
+#[cfg(target_os = "macos")]
+impl Drop for MediaSession {
+    fn drop(&mut self) {
+        let _ = self.controls.set_playback(MediaPlayback::Stopped);
+        let _ = self.controls.set_metadata(MediaMetadata::default());
+    }
+}

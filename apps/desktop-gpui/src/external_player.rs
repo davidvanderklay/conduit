@@ -10,11 +10,11 @@ pub fn open(url: &str, title: &str, cx: &mut App) -> Task<Result<()>> {
     let playlist = playlist(url, title);
     cx.spawn(async move |cx| {
         let path = cx.background_spawn(async move { write(&playlist) }).await?;
-        #[cfg(target_os = "linux")]
-        return cx.background_spawn(async move { xdg_open(path) }).await;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(unix)]
+        return cx.background_spawn(async move { system_open(path) }).await;
+        #[cfg(not(unix))]
         cx.update(|cx| cx.open_with_system(&path));
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         Ok(())
     })
 }
@@ -34,14 +34,19 @@ fn write(playlist: &str) -> Result<PathBuf> {
 }
 
 /// GPUI's `open_with_system` does the same but keeps failures to itself.
-#[cfg(target_os = "linux")]
-fn xdg_open(path: PathBuf) -> Result<()> {
-    let status = std::process::Command::new("xdg-open").arg(path).status()?;
-    // Other codes can come from a player that has run and was closed.
-    if let Some(code @ (3 | 4)) = status.code() {
-        anyhow::bail!("xdg-open: {code}");
+#[cfg(unix)]
+fn system_open(path: PathBuf) -> Result<()> {
+    let (program, failures): (_, &[i32]) = if cfg!(target_os = "macos") {
+        ("open", &[1])
+    } else {
+        // Other codes can come from a player that has run and was closed.
+        ("xdg-open", &[3, 4])
+    };
+    let status = std::process::Command::new(program).arg(path).status()?;
+    match status.code() {
+        Some(code) if failures.contains(&code) => anyhow::bail!("{program}: {code}"),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]
