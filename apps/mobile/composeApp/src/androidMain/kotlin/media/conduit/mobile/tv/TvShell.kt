@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import media.conduit.mobile.LocalPlatformBackEnabled
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.PlaybackPresentation
 import media.conduit.mobile.TvShellModel
@@ -109,7 +110,11 @@ internal fun TvShell(model: TvShellModel) {
         },
     )
 
-    CompositionLocalProvider(LocalTvPlayerOpen provides playerOpen, LocalContentColor provides Color.White) {
+    CompositionLocalProvider(
+        LocalTvPlayerOpen provides playerOpen,
+        LocalPlatformBackEnabled provides (model.playbackSession.state.presentation != PlaybackPresentation.FullScreen),
+        LocalContentColor provides Color.White,
+    ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             Box(Modifier.fillMaxSize().tvFocusBlocked(covered)) {
                 Box(Modifier.fillMaxSize().focusRequester(contentFocus).focusGroup()) {

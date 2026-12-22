@@ -1418,24 +1418,28 @@ private fun AppShell(
                     }
                 }
                 Box(Modifier.weight(1f).then(if (topChromeVisible) Modifier.glassBackdrop(glassBackdrop) else Modifier)) {
-                    DestinationContent(
-                        state, platform, account, activeProfile, profileSync, api, selectedMedia,
-                        selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
-                        openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem,
-                        closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
-                        { profileFlowActive = it },
-                        refreshProfileData,
-                        progressOutbox,
-                        onPlaybackProgressChanged,
-                        ::mutateProfile,
-                        browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
-                        { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
-                        preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
-                        homeCache,
-                        profileLaunchRequest,
-                        playbackSession,
-                        Modifier.fillMaxSize(),
-                    )
+                    CompositionLocalProvider(
+                        LocalPlatformBackEnabled provides (playbackSession.state.presentation != PlaybackPresentation.FullScreen),
+                    ) {
+                        DestinationContent(
+                            state, platform, account, activeProfile, profileSync, api, selectedMedia,
+                            selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
+                            openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem,
+                            closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
+                            { profileFlowActive = it },
+                            refreshProfileData,
+                            progressOutbox,
+                            onPlaybackProgressChanged,
+                            ::mutateProfile,
+                            browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
+                            { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
+                            preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
+                            homeCache,
+                            profileLaunchRequest,
+                            playbackSession,
+                            Modifier.fillMaxSize(),
+                        )
+                    }
                     if (topChromeVisible) StatusBarDim(Modifier.align(Alignment.TopCenter))
                 }
             }
@@ -2028,10 +2032,12 @@ private fun BoxScope.PlaybackSessionHost(
         interactiveBackRestore = null
     }
     PlatformBackHandler(
-        // Restoring the mini player does not reopen its details screen, so this
-        // host must also handle Android Back when no media screen owns playback.
-        enabled = fullScreen && (platformBackIncludesFullscreenPlayer || interactiveBackAvailable),
-        onBack = ::performNativeBack,
+        // Screens under the player ignore Back, so this is the only handler for it. iOS
+        // has no Back over a playing video, but a swipe can still leave the loading cover.
+        enabled = fullScreen &&
+            (platformBackIncludesFullscreenPlayer || interactiveBackAvailable || session.transition != null),
+        // A lambda, because equal function references would keep the first one and its old values.
+        onBack = { performNativeBack() },
         onBackCancelled = ::cancelNativeBack,
         interactiveBack = interactiveBackAvailable,
     )
