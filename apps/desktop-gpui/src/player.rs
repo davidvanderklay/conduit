@@ -1213,13 +1213,21 @@ impl PlayerView {
                 .border_1()
                 .border_r_0()
                 .border_color(alpha(theme::white(), 0.1))
-                .bg(surface)
+                // Beside the open drawer it is part of it.
+                .bg(if open {
+                    surface
+                } else {
+                    alpha(theme::zinc_950(), 0.55)
+                })
+                .when(!open, |handle| {
+                    handle.hover(|handle| handle.bg(alpha(theme::zinc_950(), 0.8)))
+                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.set_drawer(opens, cx);
                 }))
-                .child(icon(glyph, px(26.)).text_color(theme::zinc_300()))
+                .child(icon(glyph, px(26.)).text_color(theme::zinc_100()))
         };
         let place = div()
             .absolute()
