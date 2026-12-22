@@ -15,7 +15,7 @@ use crate::{
     preferences::{self, Preferences, READ_AHEAD, SUBTITLE_POSITION, SUBTITLE_SIZE, Side, VOLUME},
     scrollbar::scrollbar,
     select::select,
-    slider::slider,
+    slider::{Look, slider},
     theme::{self, alpha, icon},
 };
 use account::AccountSettings;
@@ -361,7 +361,14 @@ impl SettingsPage {
         let fraction = (value - from) as f32 / (to - from) as f32;
         let this = cx.entity();
         let dragging = self.dragging == Some(label);
-        let slider = slider(dragging, fraction, (6., 16.), move |fraction, done, cx| {
+        let look = Look {
+            track: 6.,
+            thumb: 16.,
+            color: theme::amber_400(),
+            buffered: 0.,
+            ring: true,
+        };
+        let slider = slider(dragging, fraction, look, move |fraction, done, cx| {
             let steps = (fraction * (to - from) as f32 / step as f32).round() as u32;
             this.update(cx, |this, cx| {
                 this.dragging = (!done).then_some(label);

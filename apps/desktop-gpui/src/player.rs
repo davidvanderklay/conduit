@@ -12,16 +12,17 @@ use crate::{
     queue::{Queue, QueueItem, UpNext},
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
     skip::{self, Segment, Skip, SkipButton},
-    slider,
+    slider::{self, Look},
     theme::{self, alpha, icon},
     torrent::{self, Torrent},
     up_next::{self, Prompt, PromptEvent, Then},
-    video::{Player, Snapshot, Source, TrackKind},
+    video::{Player, Scale, Snapshot, Source, TrackKind},
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyBinding, Render, SharedString, Task, Window, WindowBackgroundAppearance,
-    actions, canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyBinding, MouseButton, Render, Rgba, SharedString, Svg, Task, Window,
+    WindowBackgroundAppearance, actions, canvas, div, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 use std::time::{Duration, Instant};
 use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles};
@@ -32,11 +33,18 @@ actions!(
         TogglePlayback,
         SeekBack,
         SeekForward,
+        SeekFarBack,
+        SeekFarForward,
         VolumeUp,
         VolumeDown,
         ToggleMute,
         ToggleFullscreen,
         ToggleSubtitles,
+        SubtitleMenu,
+        AudioMenu,
+        Slower,
+        Faster,
+        PlayNext,
         Back
     ]
 );
@@ -49,11 +57,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("k", TogglePlayback, context),
         KeyBinding::new("left", SeekBack, context),
         KeyBinding::new("right", SeekForward, context),
+        KeyBinding::new("shift-left", SeekFarBack, context),
+        KeyBinding::new("shift-right", SeekFarForward, context),
         KeyBinding::new("up", VolumeUp, context),
         KeyBinding::new("down", VolumeDown, context),
         KeyBinding::new("m", ToggleMute, context),
         KeyBinding::new("f", ToggleFullscreen, context),
         KeyBinding::new("c", ToggleSubtitles, context),
+        KeyBinding::new("s", SubtitleMenu, context),
+        KeyBinding::new("a", AudioMenu, context),
+        KeyBinding::new("[", Slower, context),
+        KeyBinding::new("]", Faster, context),
+        KeyBinding::new("shift-n", PlayNext, context),
         KeyBinding::new("escape", Back, context),
     ]);
 }
@@ -63,6 +78,13 @@ const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
 /// `desktop-player.tsx`.
 const START_WITHIN: Duration = Duration::from_secs(8);
 const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
+/// Holding the mouse this long plays faster until it is let go.
+const HOLD_AFTER: Duration = Duration::from_millis(450);
+const HOLD_RATE: f64 = 2.;
+const FLASH_FOR: Duration = Duration::from_millis(900);
+/// What the keyboard can set, and in which steps.
+const RATES: std::ops::RangeInclusive<f64> = 0.25..=2.;
+const RATE_STEP: f64 = 0.25;
 /// How often a party's players compare notes, and how far apart they may be.
 const PARTY_EVERY: Duration = Duration::from_secs(1);
 const PARTY_DRIFT: f64 = 0.75;
@@ -138,6 +160,17 @@ enum Slider {
     Volume,
 }
 
+/// The mouse button on the video.
+enum Hold {
+    Up,
+    /// Turns into `Fast` when the task ends.
+    Down(#[expect(dead_code, reason = "dropping it cancels it")] Task<()>),
+    /// Playing faster, with the speed to go back to.
+    Fast(f64),
+    /// It was held, so letting go is not a click.
+    Released,
+}
+
 pub struct PlayerView {
     focus: FocusHandle,
     title: SharedString,
@@ -161,6 +194,14 @@ pub struct PlayerView {
     /// Where the seek bar is held during a drag.
     seek_target: Option<f64>,
     muted_volume: f64,
+    scale: Scale,
+    /// The time on the right counts down.
+    remaining: bool,
+    hold: Hold,
+    /// Confirms what the keyboard did, for a moment.
+    flash: Option<(SharedString, Task<()>)>,
+    /// What the subtitle shortcut turns back on.
+    last_subtitle: Option<Choice>,
     /// Offered by add-ons. Each one is downloaded only when picked.
     addon_subtitles: Vec<AddonSubtitle>,
     /// The latest pick from `addon_subtitles`, as request number and URL.
@@ -183,6 +224,8 @@ pub struct PlayerView {
     skip_button: Entity<SkipButton>,
     drawer: Option<Drawer>,
     shared: Option<Shared>,
+    /// Whether the host of a party decided the speed.
+    led: bool,
     /// Another video was asked for, and this one waits to be replaced.
     leaving: bool,
 }
@@ -240,6 +283,7 @@ impl PlayerView {
             torrent: None,
             snapshot: Snapshot {
                 volume: source.volume.unwrap_or(preferences.volume.into()),
+                rate: source.rate.unwrap_or(1.),
                 ..Default::default()
             },
             snapshot_at: Instant::now(),
@@ -252,6 +296,11 @@ impl PlayerView {
             dragging: None,
             seek_target: None,
             muted_volume: 100.0,
+            scale: source.scale,
+            remaining: false,
+            hold: Hold::Up,
+            flash: None,
+            last_subtitle: None,
             addon_subtitles: Vec::new(),
             picked_subtitle: None,
             subtitle_requests: 0,
@@ -268,6 +317,7 @@ impl PlayerView {
             skip_button,
             drawer,
             shared,
+            led: false,
             leaving: false,
         }
     }
@@ -352,8 +402,11 @@ impl PlayerView {
         }));
     }
 
-    pub fn volume(&self) -> f64 {
-        self.snapshot.volume
+    /// The next video goes on with the same volume, speed and scale.
+    pub fn hand_over(&self, source: &mut Source, cx: &App) {
+        source.volume = Some(self.snapshot.volume);
+        source.rate = (!self.is_led(cx)).then(|| self.chosen_rate());
+        source.scale = self.scale;
     }
 
     pub fn set_up_next(&mut self, up_next: Option<UpNext>, cx: &mut Context<Self>) {
@@ -414,6 +467,10 @@ impl PlayerView {
 
     /// Sends this playback to the party, or brings it in line with the host's.
     fn sync_party(&mut self, cx: &mut Context<Self>) {
+        let led = self.is_led(cx);
+        if std::mem::replace(&mut self.led, led) && !led {
+            self.set_rate(1., cx);
+        }
         let Some(shared) = &self.shared else { return };
         let Snapshot {
             duration,
@@ -438,10 +495,6 @@ impl PlayerView {
             party.target(&shared.video_id)
         });
         let Some(target) = target.filter(|_| ready) else {
-            // Only a party changes the speed, and this one is over.
-            if first_frame && rate != 1. && !self.is_led(cx) {
-                self.set("speed", "1");
-            }
             return;
         };
         if (playback.position - target.position).abs() > PARTY_DRIFT {
@@ -768,12 +821,110 @@ impl PlayerView {
         cx.notify();
     }
 
+    fn step_volume(&mut self, change: f64, cx: &mut Context<Self>) {
+        self.set_volume(self.snapshot.volume + change, cx);
+        self.flash(format!("Volume {}%", self.snapshot.volume), cx);
+    }
+
     fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         if self.snapshot.volume == 0.0 {
             self.set_volume(self.muted_volume, cx);
         } else {
             self.muted_volume = self.snapshot.volume;
             self.set_volume(0.0, cx);
+        }
+    }
+
+    fn chosen_rate(&self) -> f64 {
+        match self.hold {
+            Hold::Fast(before) => before,
+            _ => self.snapshot.rate,
+        }
+    }
+
+    fn set_rate(&mut self, rate: f64, cx: &mut Context<Self>) {
+        self.set("speed", &rate.to_string());
+        self.snapshot.rate = rate;
+        cx.notify();
+    }
+
+    /// For the menu and the keyboard. A guest follows the host's speed.
+    fn choose_rate(&mut self, rate: f64, cx: &mut Context<Self>) {
+        if !self.is_led(cx) {
+            self.set_rate(rate, cx);
+            self.sync_party(cx);
+        }
+    }
+
+    fn step_rate(&mut self, change: f64, cx: &mut Context<Self>) {
+        if !self.is_led(cx) {
+            let rate = (self.snapshot.rate + change).clamp(*RATES.start(), *RATES.end());
+            self.choose_rate(rate, cx);
+            self.flash(format!("{rate}×"), cx);
+        }
+    }
+
+    fn press(&mut self, cx: &mut Context<Self>) {
+        self.hold = Hold::Up;
+        let watching = self.snapshot.first_frame && !self.menus.is_open() && !self.drawer_open();
+        if !watching || self.is_led(cx) {
+            return;
+        }
+        self.hold = Hold::Down(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                this.hold = Hold::Fast(this.snapshot.rate);
+                this.choose_rate(HOLD_RATE, cx);
+            });
+        }));
+    }
+
+    fn release(&mut self, cx: &mut Context<Self>) {
+        match self.hold {
+            Hold::Fast(before) => {
+                self.hold = Hold::Released;
+                self.choose_rate(before, cx);
+            }
+            Hold::Down(_) => self.hold = Hold::Up,
+            Hold::Up | Hold::Released => {}
+        }
+    }
+
+    fn change_scale(&mut self, cx: &mut Context<Self>) {
+        self.scale = self.scale.next();
+        for (name, value) in self.scale.mpv_options() {
+            self.set(name, value);
+        }
+        self.flash(format!("Video scale: {}", self.scale.label()), cx);
+        self.show_controls(cx);
+    }
+
+    fn flash(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FLASH_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.flash = None;
+                cx.notify();
+            });
+        });
+        self.flash = Some((text.into(), timer));
+        cx.notify();
+    }
+
+    /// Turns the subtitles off, or the ones from before back on.
+    fn toggle_subtitles(&mut self, cx: &mut Context<Self>) {
+        let mut tracks = self.snapshot.tracks.iter();
+        let selected = tracks.find(|track| track.kind == TrackKind::Sub && track.selected);
+        if let Some(track) = selected {
+            self.last_subtitle = Some(Choice::Track(Some(track.id)));
+            self.choose(TrackKind::Sub, &Choice::Track(None), cx);
+            self.flash("Subtitles off", cx);
+        } else if let Some(choice) = self.last_subtitle.clone() {
+            self.choose(TrackKind::Sub, &choice, cx);
+            self.flash("Subtitles on", cx);
+        } else {
+            // Nothing to go back to.
+            self.toggle_menu(Menu::Subtitles, cx);
         }
     }
 
@@ -839,12 +990,12 @@ impl PlayerView {
         &self,
         slider: Slider,
         fraction: f32,
-        size: (f32, f32),
+        look: Look,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let this = cx.entity();
         let dragging = self.dragging == Some(slider);
-        slider::slider(dragging, fraction, size, move |fraction, done, cx| {
+        slider::slider(dragging, fraction, look, move |fraction, done, cx| {
             this.update(cx, |this, cx| this.drag(slider, fraction, done, cx));
         })
     }
@@ -855,21 +1006,32 @@ impl PlayerView {
         } else {
             "maximize"
         };
+        let fullscreen_label = if window.is_fullscreen() {
+            "Exit fullscreen"
+        } else {
+            "Fullscreen"
+        };
         let back = cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx));
+        let zoom = zoom(window);
         top_row()
             .child(heading(
                 self.title.clone(),
                 describe(&self.snapshot).into(),
                 back,
+                zoom,
             ))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * zoom))
                     .children(self.drawer.as_ref().map(|drawer| {
                         let count = drawer.queue.read(cx).items().len();
-                        control_with("queue", false, queue_icon(count, 20., theme::zinc_100()))
+                        let size = SMALL * zoom;
+                        let shadow = icon("list-video", px(size));
+                        control_with(shadow, queue_icon(count, size, theme::zinc_100()), zoom)
+                            .id("queue")
+                            .tooltip(tip("Queue"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let open = if this.drawer_open() {
                                     DrawerOpen::Closed
@@ -886,15 +1048,17 @@ impl PlayerView {
                         } else {
                             theme::zinc_100()
                         };
-                        control_with(
-                            "watch-together",
-                            false,
-                            icon("users-round", px(20.)).text_color(color),
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::WatchTogether)))
+                        control("users-round", SMALL, color, zoom)
+                            .id("watch-together")
+                            .tooltip(tip("Watch together"))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::WatchTogether)),
+                            )
                     }))
                     .child(
-                        control(fullscreen, false)
+                        control(fullscreen, SMALL, theme::zinc_100(), zoom)
+                            .id("fullscreen")
+                            .tooltip(tip(fullscreen_label))
                             .on_click(|_, window, _| window.toggle_fullscreen()),
                     ),
             )
@@ -990,86 +1154,200 @@ impl PlayerView {
         Some(place.child(handle).child(columns).into_any_element())
     }
 
-    fn bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn bottom_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let Snapshot {
             duration,
+            buffered,
             volume,
+            rate,
             paused,
             ..
         } = self.snapshot;
+        let zoom = zoom(window);
+        let size = |length: f32| px(length * zoom);
         let up_next = self.prompt.read(cx).up_next().is_some();
         let position = self.seek_target.unwrap_or(self.snapshot.position);
-        let progress = if duration > 0. {
-            (position / duration) as f32
-        } else {
-            0.
+        let part = |seconds: f64| {
+            if duration > 0. {
+                (seconds / duration) as f32
+            } else {
+                0.
+            }
         };
-        let time = |seconds: f64| {
+        let volume_look = Look {
+            track: 4. * zoom,
+            thumb: 12. * zoom,
+            color: theme::zinc_100(),
+            buffered: 0.,
+            ring: false,
+        };
+        let seek_look = Look {
+            track: 5. * zoom,
+            thumb: 15. * zoom,
+            color: theme::amber_400(),
+            buffered: part(buffered),
+            ring: false,
+        };
+        let fraction = (volume / 100.) as f32;
+        let volume_slider = self.slider(Slider::Volume, fraction, volume_look, cx);
+        let seek_slider = self.slider(Slider::Seek, part(position), seek_look, cx);
+        let time = |text: String| {
             div()
-                .min_w(px(64.))
-                .text_size(px(18.))
-                .text_color(theme::zinc_200())
-                .child(format_time(seconds))
+                .min_w(size(52.))
+                .text_size(size(15.))
+                .line_height(size(24.))
+                .text_color(theme::zinc_100())
+                .child(text)
         };
-        let menu_button = |name, menu| {
-            control(name, true)
-                .when(self.menus.open == Some(menu), |button| {
-                    button.bg(alpha(theme::white(), 0.25))
+        let end = if self.remaining {
+            format!("-{}", format_time(duration - position))
+        } else {
+            format_time(duration)
+        };
+        let end = time(end)
+            .id("end-time")
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.remaining = !this.remaining;
+                this.show_controls(cx);
+                cx.notify();
+            }));
+        let button = |id: &'static str, glyph, label: &'static str| {
+            let large = matches!(glyph, "play-filled" | "pause");
+            let icon_size = if large { LARGE } else { MEDIUM };
+            control(glyph, icon_size, theme::zinc_100(), zoom)
+                .id(id)
+                // A menu has the name in its heading.
+                .when(self.menus.open.is_none(), |button| {
+                    button.tooltip(tip(label))
                 })
+        };
+        let open = self.menus.open;
+        let menu_button = |id: &'static str, glyph, label, menu| {
+            button(id, glyph, label)
+                .when(open == Some(menu), |button| button.bg(active_fill()))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(menu, cx)))
+        };
+        let normal = rate == 1.;
+        let speed_color = if normal {
+            theme::zinc_100()
+        } else {
+            theme::amber_300()
+        };
+        let speed = control("gauge", MEDIUM, speed_color, zoom)
+            .id("speed")
+            .when(open.is_none(), |button| {
+                button.tooltip(tip("Playback speed"))
+            })
+            .when(open == Some(Menu::Speed), |button| button.bg(active_fill()))
+            .when(!normal, |button| {
+                button.w_auto().px(size(12.)).gap(size(7.)).child(
+                    div()
+                        .text_size(size(15.))
+                        .font_weight(theme::MEDIUM)
+                        .text_color(speed_color)
+                        .child(format!("{rate}×")),
+                )
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.is_led(cx) {
+                    this.toggle_menu(Menu::Speed, cx);
+                }
+            }));
+        let (play_icon, play_label) = if paused {
+            ("play-filled", "Play")
+        } else {
+            ("pause", "Pause")
+        };
+        let (volume_icon, volume_label) = if volume == 0. {
+            ("volume-x", "Unmute")
+        } else {
+            ("volume-2", "Mute")
         };
         let buttons = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(size(BUTTON_GAP))
             .child(
-                control(if paused { "play" } else { "pause" }, true)
+                button("play", play_icon, play_label)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx))),
             )
             .when(up_next, |buttons| {
                 buttons.child(
-                    control("skip-forward", true)
+                    button("next", "skip-forward", "Play next")
                         .on_click(cx.listener(|this, _, _, cx| this.go_next(cx))),
                 )
             })
             .child(
-                control(if volume == 0. { "volume-x" } else { "volume-2" }, true)
+                button("mute", volume_icon, volume_label)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             )
+            .child(div().w(size(104.)).pl(size(4.)).child(volume_slider))
             .child(div().flex_1())
-            .child(menu_button("languages", Menu::Audio))
-            .child(menu_button("captions", Menu::Subtitles));
-        let volume_slider = self.slider(Slider::Volume, (volume / 100.) as f32, (4., 13.), cx);
-        let seek_slider = self.slider(Slider::Seek, progress, (7., 19.), cx);
+            .child(speed)
+            .child(menu_button("audio", "languages", "Audio", Menu::Audio))
+            .child(menu_button(
+                "subtitles",
+                "captions",
+                "Subtitles",
+                Menu::Subtitles,
+            ))
+            .child(
+                button("scale", "scaling", "Video scale")
+                    .on_click(cx.listener(|this, _, _, cx| this.change_scale(cx))),
+            );
         div()
+            .id("bottom-bar")
             .absolute()
             .bottom_0()
             .left_0()
             .right_0()
-            .px(px(20.))
-            .pb(px(20.))
+            .px(size(SIDE))
+            .pb(size(14.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(size(8.))
+            // A near miss does not pause the video.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
+                    .px(size(6.))
                     .flex()
                     .items_center()
-                    .gap(px(16.))
-                    .child(time(position).text_right())
+                    .gap(size(12.))
+                    .child(time(format_time(position)).text_right())
                     .child(div().flex_1().child(seek_slider))
-                    .child(time(duration)),
+                    .child(end),
             )
-            .child(
-                div().relative().child(buttons).child(
-                    div()
-                        .absolute()
-                        .left(px(if up_next { 186. } else { 124. }))
-                        .top(px(18.))
-                        .w(px(128.))
-                        .child(volume_slider),
-                ),
-            )
+            .child(buttons)
+    }
+
+    fn flash_view(&self) -> Option<impl IntoElement + use<>> {
+        let text = match (&self.hold, &self.flash) {
+            (Hold::Fast(_), _) => format!("» {HOLD_RATE}×").into(),
+            (_, Some((text, _))) => text.clone(),
+            _ => return None,
+        };
+        let bubble = div()
+            .px(px(14.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .bg(alpha(theme::black(), 0.72))
+            .text_size(px(16.))
+            .line_height(px(22.))
+            .font_weight(theme::SEMIBOLD)
+            .text_color(theme::white())
+            .child(text);
+        Some(
+            div()
+                .absolute()
+                .top(px(24.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(bubble),
+        )
     }
 
     /// What covers the video: an error, the loading page or the spinner.
@@ -1130,14 +1408,24 @@ impl Focusable for PlayerView {
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
-        // GPUI gradients have two stops, so these fall off faster than the
-        // three-stop web ones.
-        let scrim = |angle, strength| {
-            linear_gradient(
-                angle,
-                linear_color_stop(alpha(theme::black(), strength), 0.),
-                linear_color_stop(alpha(theme::black(), 0.), 1.),
-            )
+        let zoom = zoom(window);
+        // The icons have no backing of their own. GPUI gradients have two stops,
+        // so several of them make one soft edge.
+        let scrim = |angle, layers: &[(f32, f32)]| {
+            let layers = layers.iter().map(|(height, strength)| {
+                let edge = div().absolute().left_0().right_0().h(px(height * zoom));
+                let edge = if angle == 0. {
+                    edge.bottom_0()
+                } else {
+                    edge.top_0()
+                };
+                edge.bg(linear_gradient(
+                    angle,
+                    linear_color_stop(alpha(theme::black(), *strength), 0.),
+                    linear_color_stop(alpha(theme::black(), 0.), 1.),
+                ))
+            });
+            layers.collect::<Vec<_>>()
         };
         div()
             .id("player")
@@ -1149,19 +1437,24 @@ impl Render for PlayerView {
             .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| this.toggle_playback(cx)))
             .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.seek_by(-10, cx)))
             .on_action(cx.listener(|this, _: &SeekForward, _, cx| this.seek_by(10, cx)))
-            .on_action(cx.listener(|this, _: &VolumeUp, _, cx| {
-                this.set_volume(this.snapshot.volume + 5., cx)
+            .on_action(cx.listener(|this, _: &SeekFarBack, _, cx| this.seek_by(-30, cx)))
+            .on_action(cx.listener(|this, _: &SeekFarForward, _, cx| this.seek_by(30, cx)))
+            .on_action(cx.listener(|this, _: &VolumeUp, _, cx| this.step_volume(5., cx)))
+            .on_action(cx.listener(|this, _: &VolumeDown, _, cx| this.step_volume(-5., cx)))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
+                this.toggle_mute(cx);
+                let muted = this.snapshot.volume == 0.;
+                this.flash(if muted { "Muted" } else { "Unmuted" }, cx);
             }))
-            .on_action(cx.listener(|this, _: &VolumeDown, _, cx| {
-                this.set_volume(this.snapshot.volume - 5., cx)
-            }))
-            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
+            .on_action(cx.listener(|this, _: &Slower, _, cx| this.step_rate(-RATE_STEP, cx)))
+            .on_action(cx.listener(|this, _: &Faster, _, cx| this.step_rate(RATE_STEP, cx)))
+            .on_action(cx.listener(|this, _: &PlayNext, _, cx| this.go_next(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
+            .on_action(cx.listener(|this, _: &ToggleSubtitles, _, cx| this.toggle_subtitles(cx)))
             .on_action(
-                cx.listener(|this, _: &ToggleSubtitles, _, cx| {
-                    this.toggle_menu(Menu::Subtitles, cx)
-                }),
+                cx.listener(|this, _: &SubtitleMenu, _, cx| this.toggle_menu(Menu::Subtitles, cx)),
             )
+            .on_action(cx.listener(|this, _: &AudioMenu, _, cx| this.toggle_menu(Menu::Audio, cx)))
             .on_action(cx.listener(|this, _: &Back, window, cx| {
                 if this.menus.close() {
                     cx.notify();
@@ -1174,8 +1467,22 @@ impl Render for PlayerView {
                 }
             }))
             .on_mouse_move(cx.listener(|this, _, _, cx| this.show_controls(cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.press(cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.release(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.release(cx)),
+            )
             .on_click(cx.listener(|this, _, _, cx| {
-                if this.menus.close() {
+                if matches!(this.hold, Hold::Fast(_) | Hold::Released) {
+                    // It was held to play faster.
+                } else if this.menus.close() {
                     cx.notify();
                 } else if this.drawer_open() {
                     this.set_drawer(DrawerOpen::Closed, cx);
@@ -1197,15 +1504,14 @@ impl Render for PlayerView {
             )
             .children(self.message(window, cx))
             .when(self.controls_shown(), |page| {
-                let edge = || div().absolute().left_0().right_0().h(px(176.));
-                page.child(edge().top_0().bg(scrim(180., 0.85)))
-                    .child(edge().bottom_0().bg(scrim(0., 0.95)))
+                page.children(scrim(180., &[(150., 0.65), (90., 0.4)]))
+                    .children(scrim(0., &[(260., 0.5), (170., 0.5), (90., 0.4)]))
                     .child(self.top_bar(window, cx))
-                    .child(self.bottom_bar(cx))
+                    .child(self.bottom_bar(window, cx))
             })
             .children(self.track_menu(window, cx))
             .when(!self.drawer_open(), |page| {
-                let corner = || div().absolute().bottom(px(144.));
+                let corner = || div().absolute().bottom(px(132. * zoom));
                 let skip = self.skip_button.clone();
                 let left = preferences::get().skip_button_placement == Side::Left;
                 let right = corner()
@@ -1223,6 +1529,7 @@ impl Render for PlayerView {
             })
             .children(self.sync_card(cx))
             .children(self.drawer_view(window, cx))
+            .children(self.flash_view())
     }
 }
 
@@ -1303,20 +1610,26 @@ pub fn heading(
     title: SharedString,
     detail: SharedString,
     back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    zoom: f32,
 ) -> Div {
     let line = |text, size, height| {
         div()
             .truncate()
-            .text_size(px(size))
-            .line_height(px(height))
+            .text_size(px(size * zoom))
+            .line_height(px(height * zoom))
             .child(text)
     };
     div()
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(12.))
-        .child(control("chevron-left", false).on_click(back))
+        .gap(px(12. * zoom))
+        .child(
+            control("chevron-left", MEDIUM, theme::zinc_100(), zoom)
+                .id("back")
+                .tooltip(tip("Back"))
+                .on_click(back),
+        )
         .child(
             div()
                 .min_w_0()
@@ -1329,31 +1642,84 @@ pub fn heading(
         )
 }
 
-/// A square icon button over the video.
-fn control(name: &'static str, large: bool) -> gpui::Stateful<gpui::Div> {
-    let glyph = icon(name, px(if large { 27. } else { 20. }));
-    control_with(name, large, glyph.text_color(theme::zinc_100()))
+/// Icon sizes, and the button around them.
+const SMALL: f32 = 20.;
+const MEDIUM: f32 = 22.;
+const LARGE: f32 = 25.;
+const BUTTON: f32 = 44.;
+/// Between the buttons at the bottom, and beside them.
+const BUTTON_GAP: f32 = 6.;
+const SIDE: f32 = 20.;
+
+/// The controls grow with the window, as on the web.
+pub fn zoom(window: &Window) -> f32 {
+    let size = window.viewport_size();
+    let spacious = size.width >= px(1200.) && size.height >= px(700.);
+    if window.is_fullscreen() || spacious {
+        1.2
+    } else {
+        1.
+    }
 }
 
-fn control_with(
-    name: &'static str,
-    large: bool,
-    glyph: impl IntoElement,
-) -> gpui::Stateful<gpui::Div> {
-    let size = if large { 50. } else { 40. };
+fn active_fill() -> Rgba {
+    alpha(theme::white(), 0.18)
+}
+
+/// A round icon button over the video.
+fn control(name: &'static str, size: f32, color: Rgba, zoom: f32) -> Div {
+    let glyph = || icon(name, px(size * zoom));
+    control_with(glyph(), glyph().text_color(color), zoom)
+}
+
+/// `shadow` is drawn below the icon, for edges that show on a bright picture.
+fn control_with(shadow: Svg, glyph: impl IntoElement, zoom: f32) -> Div {
     div()
-        .id(name)
         .occlude()
         .flex_none()
-        .size(px(size))
+        .size(px(BUTTON * zoom))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
-        .bg(alpha(theme::black(), 0.4))
+        .rounded_full()
         .cursor_pointer()
-        .hover(|button| button.bg(alpha(theme::white(), 0.15)))
-        .child(glyph)
+        .hover(|button| button.bg(alpha(theme::white(), 0.16)))
+        .child(
+            div()
+                .relative()
+                .child(
+                    shadow
+                        .absolute()
+                        .top(px(1.))
+                        .left_0()
+                        .text_color(alpha(theme::black(), 0.45)),
+                )
+                .child(glyph),
+        )
+}
+
+struct Tip(&'static str);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .font(theme::ui_font())
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme::zinc_800())
+            .bg(theme::zinc_950())
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(theme::zinc_200())
+            .child(self.0)
+    }
+}
+
+/// Names a button that only has an icon.
+fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |_, cx| cx.new(|_| Tip(text)).into()
 }
 
 /// mpv also calls it the end when a source stops sending.

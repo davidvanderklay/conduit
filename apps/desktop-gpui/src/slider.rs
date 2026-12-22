@@ -3,20 +3,47 @@
 use crate::theme::{self, alpha};
 use gpui::{
     App, Bounds, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, canvas, div, prelude::*, px, relative,
+    MouseUpEvent, Pixels, Rgba, canvas, div, prelude::*, px, relative,
 };
 use std::rc::Rc;
+
+pub struct Look {
+    /// The height of the track, and the size of the thumb.
+    pub track: f32,
+    pub thumb: f32,
+    pub color: Rgba,
+    /// A second, paler part of the track, from 0 to 1.
+    pub buffered: f32,
+    /// A dark edge around the thumb.
+    pub ring: bool,
+}
 
 /// `drag` gets the place from 0 to 1, and whether the mouse was let go. Its
 /// owner keeps `dragging`.
 pub fn slider(
     dragging: bool,
     fraction: f32,
-    (track, thumb): (f32, f32),
+    look: Look,
     drag: impl Fn(f32, bool, &mut App) + 'static,
 ) -> impl IntoElement {
     let drag = Rc::new(drag);
     let fraction = fraction.clamp(0., 1.);
+    let Look {
+        track,
+        thumb,
+        color,
+        buffered,
+        ring,
+    } = look;
+    let part = |width: f32, color: Rgba| {
+        div()
+            .absolute()
+            .left_0()
+            .h_full()
+            .w(relative(width.clamp(0., 1.)))
+            .rounded_full()
+            .bg(color)
+    };
     div()
         .relative()
         .w_full()
@@ -26,17 +53,13 @@ pub fn slider(
         .cursor_pointer()
         .child(
             div()
+                .relative()
                 .w_full()
                 .h(px(track))
                 .rounded_full()
                 .bg(alpha(theme::white(), 0.28))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(fraction))
-                        .rounded_full()
-                        .bg(theme::amber_400()),
-                ),
+                .child(part(buffered, alpha(theme::white(), 0.4)))
+                .child(part(fraction, color)),
         )
         .child(
             div()
@@ -45,9 +68,10 @@ pub fn slider(
                 .ml(px(-thumb * fraction))
                 .size(px(thumb))
                 .rounded_full()
-                .border_2()
-                .border_color(theme::zinc_900())
-                .bg(theme::amber_400()),
+                .when(ring, |thumb| {
+                    thumb.border_2().border_color(theme::zinc_900())
+                })
+                .bg(color),
         )
         .child(
             canvas(

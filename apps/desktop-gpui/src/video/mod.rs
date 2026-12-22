@@ -41,6 +41,46 @@ pub struct Source {
     pub subtitle_delay: f64,
     /// 0 to 100. Full volume when not given.
     pub volume: Option<f64>,
+    /// Normal speed when not given.
+    pub rate: Option<f64>,
+    pub scale: Scale,
+}
+
+/// How the video fills a window of another shape.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Scale {
+    #[default]
+    Fit,
+    Crop,
+    Stretch,
+}
+
+impl Scale {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Fit => Self::Crop,
+            Self::Crop => Self::Stretch,
+            Self::Stretch => Self::Fit,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fit => "Fit",
+            Self::Crop => "Crop",
+            Self::Stretch => "Stretch",
+        }
+    }
+
+    pub fn mpv_options(self) -> [(&'static str, &'static str); 2] {
+        [
+            (
+                "keepaspect",
+                if self == Self::Stretch { "no" } else { "yes" },
+            ),
+            ("panscan", if self == Self::Crop { "1" } else { "0" }),
+        ]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -81,6 +121,8 @@ pub struct Snapshot {
     pub first_frame: bool,
     pub position: f64,
     pub duration: f64,
+    /// How far the video is downloaded, in seconds from its start.
+    pub buffered: f64,
     /// 1 is normal speed.
     pub rate: f64,
     pub volume: f64,
@@ -311,6 +353,12 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
         if let Some(language) = &source.audio_language {
             init.set_option("alang", language.as_str())?;
         }
+        for (name, value) in source.scale.mpv_options() {
+            init.set_option(name, value)?;
+        }
+        if let Some(rate) = source.rate {
+            init.set_option("speed", rate.to_string().as_str())?;
+        }
         if let Some(volume) = source.volume {
             init.set_option("volume", format!("{volume:.0}").as_str())?;
         }
@@ -417,6 +465,7 @@ fn read_snapshot(mpv: &Mpv) -> Snapshot {
         first_frame: text("video-frame-info/picture-type").is_some(),
         position: number("time-pos").max(0.0),
         duration: number("duration"),
+        buffered: number("demuxer-cache-time"),
         rate: number("speed"),
         volume: number("volume"),
         tracks: text("track-list")

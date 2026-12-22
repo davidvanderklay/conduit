@@ -745,7 +745,7 @@ impl Conduit {
     ) {
         // The next video replaces this one in place.
         if let Some(previous) = self.player.take() {
-            source.volume = Some(previous.read(cx).volume());
+            previous.read(cx).hand_over(&mut source, cx);
             previous.update(cx, |player, _| player.stop());
         }
         self.queue_panel = None;

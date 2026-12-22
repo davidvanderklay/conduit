@@ -67,6 +67,7 @@ pub fn finding_source(
         title.to_owned().into(),
         "Loading saved stream…".into(),
         back,
+        player::zoom(window),
     )))
 }
 

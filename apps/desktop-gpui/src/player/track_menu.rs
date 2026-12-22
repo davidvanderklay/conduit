@@ -2,7 +2,7 @@
 //! `electron-player-overlay.tsx` and `subtitle-sync-by-ear.tsx` in
 //! `apps/web/src/components`.
 
-use super::{Choice, PlayerView};
+use super::{BUTTON, BUTTON_GAP, Choice, PlayerView, SIDE, zoom};
 use crate::{
     api::Subtitle,
     languages::Choices,
@@ -28,7 +28,8 @@ const HEIGHT: f32 = 320.;
 const PADDING: f32 = 8.;
 const GAP: f32 = 12.;
 /// How far the menus stay from the bottom of the window, above the seek bar.
-const BOTTOM: f32 = 116.;
+const BOTTOM: f32 = 104.;
+const SPEEDS: [f64; 6] = [2., 1.5, 1.25, 1., 0.75, 0.5];
 /// The group of subtitles in an unknown language.
 const UNKNOWN: &str = "und";
 
@@ -36,6 +37,7 @@ const UNKNOWN: &str = "und";
 pub enum Menu {
     Audio,
     Subtitles,
+    Speed,
 }
 
 pub struct AddonSubtitle {
@@ -106,6 +108,10 @@ impl TrackMenus {
             auto_sync: AutoSync::Idle,
             by_ear: None,
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some() || self.by_ear.is_some()
     }
 
     /// Closes the menu or the card. Tells whether one was open.
@@ -299,15 +305,20 @@ impl PlayerView {
     pub fn track_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menus.open?;
         let viewport = window.viewport_size();
-        let width = WIDTH.min(f32::from(viewport.width) - 32.);
+        let zoom = zoom(window);
+        let bottom = BOTTOM * zoom;
         let height = f32::from(viewport.height);
-        let max_height = (height * 0.7).min(height - BOTTOM - 24.);
-        let (title, right): (_, f32) = match menu {
-            // Each menu ends where its button does.
-            Menu::Audio => ("Audio", 82.),
-            Menu::Subtitles => ("Subtitles", 20.),
+        let max_height = (height * 0.7).min(height - bottom - 24.);
+        let (title, width, buttons_after) = match menu {
+            Menu::Subtitles => ("Subtitles", WIDTH, 1.),
+            Menu::Audio => ("Audio", WIDTH, 2.),
+            Menu::Speed => ("Playback speed", 200., 3.),
         };
+        let width = width.min(f32::from(viewport.width) - 32.);
+        // Each menu ends where its button does.
+        let right = (SIDE + buttons_after * (BUTTON + BUTTON_GAP)) * zoom;
         let content = match menu {
+            Menu::Speed => self.speeds(cx).into_any_element(),
             Menu::Audio => self.audio_tracks(window, cx).into_any_element(),
             Menu::Subtitles => {
                 let height = HEIGHT.min(max_height - 50.);
@@ -332,7 +343,7 @@ impl PlayerView {
             );
         let panel = panel("track-menu")
             .right(px(right.min(f32::from(viewport.width) - width - 12.)))
-            .bottom(px(BOTTOM))
+            .bottom(px(bottom))
             .w(px(width))
             .max_h(px(max_height))
             .p(px(PADDING))
@@ -342,6 +353,21 @@ impl PlayerView {
             .child(header)
             .child(content);
         Some(panel.into_any_element())
+    }
+
+    fn speeds(&self, cx: &mut Context<Self>) -> Div {
+        div().children(SPEEDS.map(|rate| {
+            row(self.snapshot.rate == rate)
+                .id(SharedString::from(format!("{rate}×")))
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .font_weight(theme::MEDIUM)
+                .child(format!("{rate}×"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.menus.close();
+                    this.choose_rate(rate, cx);
+                }))
+        }))
     }
 
     fn audio_tracks(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
