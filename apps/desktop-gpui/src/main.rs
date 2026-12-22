@@ -18,6 +18,7 @@ mod input;
 mod languages;
 mod library;
 mod library_page;
+mod media_session;
 mod menu;
 mod meta;
 mod opening;

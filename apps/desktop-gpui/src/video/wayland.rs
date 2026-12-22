@@ -21,6 +21,7 @@ use rustix::{
     fd::OwnedFd,
 };
 use std::{
+    cell::RefCell,
     ffi::{CStr, c_char, c_void},
     sync::{
         Arc,
@@ -40,6 +41,10 @@ use wayland_client::{
 };
 use wayland_egl::WlEglSurface;
 use wayland_protocols::wp::{
+    idle_inhibit::zv1::client::{
+        zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+        zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+    },
     presentation_time::client::{
         wp_presentation::WpPresentation,
         wp_presentation_feedback::{self, WpPresentationFeedback},
@@ -64,6 +69,16 @@ pub struct Surface {
     connection: Connection,
     video: Layer,
     backdrop: Layer,
+    awake: Awake,
+}
+
+/// Keeps the screen on while the window can be seen.
+struct Awake {
+    /// Not every compositor has it.
+    manager: Option<ZwpIdleInhibitManagerV1>,
+    window: WlSurface,
+    queue: QueueHandle<State>,
+    inhibitor: RefCell<Option<ZwpIdleInhibitorV1>>,
 }
 
 /// A surface below the window, with its position and size.
@@ -168,6 +183,13 @@ impl Surface {
         let black = pixels.create_u32_rgba_buffer(0, 0, 0, u32::MAX, &qh, ());
         backdrop.surface.attach(Some(&black), 0, 0);
 
+        let awake = Awake {
+            manager: globals.bind(&qh, 1..=1, ()).ok(),
+            window: parent.clone(),
+            queue: qh.clone(),
+            inhibitor: RefCell::new(None),
+        };
+
         let shared = Arc::new(Shared {
             geometry: Mutex::new(None),
             drawn: Mutex::new(None),
@@ -199,7 +221,30 @@ impl Surface {
             connection,
             video,
             backdrop,
+            awake,
         })
+    }
+
+    pub fn keep_awake(&self, on: bool) {
+        let Awake {
+            manager,
+            window,
+            queue,
+            inhibitor,
+        } = &self.awake;
+        let mut inhibitor = inhibitor.borrow_mut();
+        if on == inhibitor.is_some() {
+            return;
+        }
+        match inhibitor.take() {
+            Some(inhibitor) => inhibitor.destroy(),
+            None => {
+                *inhibitor = manager
+                    .as_ref()
+                    .map(|manager| manager.create_inhibitor(window, queue, ()));
+            }
+        }
+        let _ = self.connection.flush();
     }
 
     pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
@@ -257,6 +302,10 @@ impl Drop for Surface {
         self.shared.wake();
         if let Some(renderer) = self.renderer.take() {
             let _ = renderer.join();
+        }
+        self.keep_awake(false);
+        if let Some(manager) = &self.awake.manager {
+            manager.destroy();
         }
         self.video.destroy();
         self.backdrop.destroy();
@@ -707,6 +756,8 @@ delegate_noop!(State: WlSubsurface);
 delegate_noop!(State: WpViewporter);
 delegate_noop!(State: WpViewport);
 delegate_noop!(State: WpSinglePixelBufferManagerV1);
+delegate_noop!(State: ZwpIdleInhibitManagerV1);
+delegate_noop!(State: ZwpIdleInhibitorV1);
 delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore wayland_client::protocol::wl_region::WlRegion);

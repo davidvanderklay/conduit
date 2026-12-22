@@ -193,6 +193,11 @@ impl Player {
         self.surface.place(bounds, window);
     }
 
+    /// Keeps the screen from turning off.
+    pub fn keep_awake(&self, awake: bool) {
+        self.surface.keep_awake(awake);
+    }
+
     /// Stops playback. Use this instead of dropping the player.
     pub fn close(self) {
         // While mpv shuts down it destroys its window, and Windows involves the

@@ -6,6 +6,7 @@ use crate::{
     api::Subtitle,
     episodes::{EpisodeList, Picked},
     languages::{self, Candidate, Choices, Languages, Pick},
+    media_session::{MediaControlEvent, MediaSession, SeekDirection},
     opening::{self, Artwork},
     party::{Command, Party, PartyEvent, Playback},
     preferences::{self, Side},
@@ -85,6 +86,7 @@ const FLASH_FOR: Duration = Duration::from_millis(900);
 /// What the keyboard can set, and in which steps.
 const RATES: std::ops::RangeInclusive<f64> = 0.25..=2.;
 const RATE_STEP: f64 = 0.25;
+const SEEK_SECONDS: i32 = 10;
 /// How often a party's players compare notes, and how far apart they may be.
 const PARTY_EVERY: Duration = Duration::from_secs(1);
 const PARTY_DRIFT: f64 = 0.75;
@@ -180,6 +182,7 @@ pub struct PlayerView {
     player: Option<Player>,
     /// Where the video comes from when it is a torrent.
     torrent: Option<Torrent>,
+    media_session: Option<(MediaSession, Task<()>)>,
     snapshot: Snapshot,
     /// When `snapshot` was taken.
     snapshot_at: Instant,
@@ -232,6 +235,13 @@ pub struct PlayerView {
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
 
+fn toward(direction: SeekDirection, seconds: i32) -> i32 {
+    match direction {
+        SeekDirection::Forward => seconds,
+        SeekDirection::Backward => -seconds,
+    }
+}
+
 /// Closing the window drops the view without calling `PlayerView::close`.
 impl Drop for PlayerView {
     fn drop(&mut self) {
@@ -281,6 +291,7 @@ impl PlayerView {
             url: String::new(),
             player: None,
             torrent: None,
+            media_session: None,
             snapshot: Snapshot {
                 volume: source.volume.unwrap_or(preferences.volume.into()),
                 rate: source.rate.unwrap_or(1.),
@@ -373,8 +384,58 @@ impl PlayerView {
                     }
                 }));
                 self.player = Some(player);
+                self.media_session = self.start_media_session(window, cx);
             }
             Err(error) => self.fail(format!("{error:#}").into(), cx),
+        }
+    }
+
+    fn start_media_session(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(MediaSession, Task<()>)> {
+        let poster = self.artwork.poster.clone();
+        let (session, events) = MediaSession::new(&self.title, poster, window)?;
+        let listen = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let handled = this.update_in(cx, |this, window, cx| {
+                    this.media_event(event, window, cx);
+                });
+                if handled.is_err() {
+                    break;
+                }
+            }
+        });
+        Some((session, listen))
+    }
+
+    fn media_event(
+        &mut self,
+        event: MediaControlEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.leaving || !self.snapshot.first_frame {
+            return;
+        }
+        let paused = self.snapshot.paused;
+        match event {
+            MediaControlEvent::Play if paused => self.toggle_playback(cx),
+            MediaControlEvent::Pause | MediaControlEvent::Stop if !paused => {
+                self.toggle_playback(cx)
+            }
+            MediaControlEvent::Toggle => self.toggle_playback(cx),
+            MediaControlEvent::Next => self.go_next(cx),
+            MediaControlEvent::Seek(direction) => self.seek_by(toward(direction, SEEK_SECONDS), cx),
+            MediaControlEvent::SeekBy(direction, by) => {
+                self.seek_by(toward(direction, by.as_secs() as i32), cx)
+            }
+            MediaControlEvent::SetPosition(position) if !self.is_led(cx) => {
+                self.seek_to(position.0.as_secs_f64(), cx)
+            }
+            MediaControlEvent::Raise => window.activate_window(),
+            _ => {}
         }
     }
 
@@ -564,6 +625,21 @@ impl PlayerView {
         self.snapshot_at = Instant::now();
         if started {
             self.start_limit = None;
+        }
+        let Snapshot {
+            paused,
+            ended,
+            first_frame,
+            position,
+            duration,
+            ..
+        } = self.snapshot;
+        let playing = first_frame && !paused && !ended;
+        player.keep_awake(playing);
+        if let Some((session, _)) = &mut self.media_session
+            && first_frame
+        {
+            session.update(playing, position, duration);
         }
         if let Some(error) = self.snapshot.error.clone() {
             self.fail(error.into(), cx);
@@ -954,6 +1030,7 @@ impl PlayerView {
         if let Some(player) = self.player.take() {
             player.close();
         }
+        self.media_session = None;
         self.torrent = None;
     }
 
@@ -1435,8 +1512,8 @@ impl Render for PlayerView {
             .relative()
             .overflow_hidden()
             .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| this.toggle_playback(cx)))
-            .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.seek_by(-10, cx)))
-            .on_action(cx.listener(|this, _: &SeekForward, _, cx| this.seek_by(10, cx)))
+            .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.seek_by(-SEEK_SECONDS, cx)))
+            .on_action(cx.listener(|this, _: &SeekForward, _, cx| this.seek_by(SEEK_SECONDS, cx)))
             .on_action(cx.listener(|this, _: &SeekFarBack, _, cx| this.seek_by(-30, cx)))
             .on_action(cx.listener(|this, _: &SeekFarForward, _, cx| this.seek_by(30, cx)))
             .on_action(cx.listener(|this, _: &VolumeUp, _, cx| this.step_volume(5., cx)))

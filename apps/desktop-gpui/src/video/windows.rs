@@ -102,6 +102,9 @@ impl Surface {
         }
     }
 
+    /// mpv does this for its own window.
+    pub fn keep_awake(&self, _: bool) {}
+
     /// Hides the video at once. The returned window must be destroyed after mpv.
     pub fn hide(&self) -> Host {
         self.host.hide();
