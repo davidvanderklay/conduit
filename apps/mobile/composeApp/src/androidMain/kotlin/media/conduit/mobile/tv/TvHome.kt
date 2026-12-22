@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -124,6 +125,8 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
         listState,
         rowKeys = listOf(continueWatching.isEmpty(), sync.offline, sync.issue != null, catalogError) + catalogs.map { it.key },
     )
+    val continueRowState = rememberLazyListState()
+    KeepHomeAtTop(continueRowState, rowKeys = continueWatching.map { progressTitleUiKey(it.progress) })
     // Enrich the hero after focus settles so fast scrolling does not fan out requests.
     LaunchedEffect(hero?.item?.id) {
         val focused = hero?.item ?: return@LaunchedEffect
@@ -147,7 +150,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
                 if (continueWatching.isNotEmpty()) {
                     val index = rowIndex++
                     item(key = "continue") {
-                        TvRow("Continue Watching", tileSpec) {
+                        TvRow("Continue Watching", tileSpec, continueRowState) {
                             items(continueWatching, key = { progressTitleUiKey(it.progress) }) { entry ->
                                 TvContinueCard(
                                     entry = entry,
@@ -273,6 +276,7 @@ private fun TvContinueCard(
 internal fun TvRow(
     title: String,
     tileSpec: BringIntoViewSpec,
+    state: LazyListState = rememberLazyListState(),
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -280,6 +284,7 @@ internal fun TvRow(
         // Tiles keep the platform's horizontal pivot; only the row list pins to the top.
         CompositionLocalProvider(LocalBringIntoViewSpec provides tileSpec) {
             LazyRow(
+                state = state,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(end = TvSpacing.Edge),
                 content = content,
