@@ -81,6 +81,9 @@ const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
 /// `desktop-player.tsx`.
 const START_WITHIN: Duration = Duration::from_secs(8);
 const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
+/// The same for a switch to another source, as in `PlaybackEngine.kt`. mpv keeps
+/// trying a server that accepts connections but never answers.
+const SWITCH_WITHIN: Duration = Duration::from_secs(30);
 /// Holding the mouse this long plays faster until it is let go.
 const HOLD_AFTER: Duration = Duration::from_millis(450);
 const HOLD_RATE: f64 = 2.;
@@ -356,11 +359,11 @@ impl PlayerView {
         source.audio_language = Some(self.languages.audio.clone());
         source.subtitle_delay = self.menus.delay as f64 / 1000.;
         let torrent = torrent::is_magnet(&source.url);
-        if self.automatic {
-            let limit = if torrent {
-                START_TORRENT_WITHIN
-            } else {
-                START_WITHIN
+        if self.automatic || self.fallback {
+            let limit = match (torrent, self.automatic) {
+                (true, _) => START_TORRENT_WITHIN,
+                (false, true) => START_WITHIN,
+                (false, false) => SWITCH_WITHIN,
             };
             self.start_limit = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(limit).await;
