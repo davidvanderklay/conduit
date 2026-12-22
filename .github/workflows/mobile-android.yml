@@ -59,6 +59,8 @@ jobs:
           java-version: 17
           cache: gradle
           cache-dependency-path: apps/mobile/**/*.gradle*
+          # Copies saved by PRs evict the ones on main that every branch can read.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
@@ -76,6 +78,7 @@ jobs:
           workspaces: .
           # release-android.yml restores the P2P cache saved here.
           shared-key: android-p2p-${{ matrix.p2p }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install pinned Rust Android packager
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
