@@ -9,6 +9,7 @@ use crate::{
     meta::{Video, display_date, is_released, season_label, seasons},
     queue::{self, Queue, QueueItem},
     scrollbar::scrollbar,
+    select::select,
     theme::{self, alpha, icon},
 };
 use conduit_core::{
@@ -21,6 +22,8 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use std::sync::Arc;
+
+const SEASON_ROW: f32 = 36.;
 
 pub struct EpisodeList {
     /// The series, for queueing its episodes.
@@ -259,6 +262,7 @@ impl EpisodeList {
                     .child(
                         div()
                             .line_clamp(2)
+                            .text_ellipsis()
                             .text_size(px(14.))
                             .line_height(px(20.))
                             .font_weight(theme::MEDIUM)
@@ -290,21 +294,83 @@ impl EpisodeList {
     }
 }
 
+impl EpisodeList {
+    fn set_season(&mut self, season: i32, cx: &mut Context<Self>) {
+        self.season = season;
+        self.scroll = ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// The season, between buttons for the ones around it. One line, however
+    /// many there are.
+    fn season_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let seasons = seasons(&self.videos);
+        let place = seasons.iter().position(|season| *season == self.season);
+        let previous = place.and_then(|place| seasons.get(place.checked_sub(1)?).copied());
+        let next = place.and_then(|place| seasons.get(place + 1).copied());
+        let step = |id: &'static str, to: Option<i32>, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .h(px(SEASON_ROW))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .font_weight(theme::MEDIUM)
+                .text_color(theme::zinc_300())
+                .map(|button| match to {
+                    Some(season) => button
+                        .cursor_pointer()
+                        .hover(|button| button.text_color(theme::white()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_season(season, cx))),
+                    None => button.opacity(0.35),
+                })
+        };
+        let arrow = |name| icon(name, px(15.)).text_color(theme::zinc_300());
+        let labels = seasons.iter().map(|season| season_label(*season).into());
+        let labels = labels.collect();
+        let list = cx.weak_entity();
+        let choice = select("season", labels, place.unwrap_or(0), false, {
+            move |index, _, cx| {
+                let season = seasons[index];
+                let _ = list.update(cx, |list, cx| list.set_season(season, cx));
+            }
+        });
+        // Equal sides keep the season in the middle.
+        let side = || div().flex_1().flex();
+        div()
+            .mt(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                side().child(
+                    step("previous-season", previous, cx)
+                        .child(arrow("chevron-left"))
+                        .child("Prev"),
+                ),
+            )
+            .child(
+                choice
+                    .flex_none()
+                    .w(px(128.))
+                    .h(px(SEASON_ROW))
+                    .text_size(px(12.))
+                    .font_weight(theme::MEDIUM),
+            )
+            .child(
+                side().justify_end().child(
+                    step("next-season", next, cx)
+                        .child("Next")
+                        .child(arrow("chevron-right")),
+                ),
+            )
+    }
+}
+
 impl Render for EpisodeList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown();
-        let tabs = seasons(&self.videos).into_iter().map(|season| {
-            pill(
-                ("season", season as usize),
-                season_label(season),
-                season == self.season,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.season = season;
-                this.scroll = ScrollHandle::new();
-                cx.notify();
-            }))
-        });
         let count = format!("{} episodes in {}", shown.len(), season_label(self.season));
         let header = div()
             .p(px(24.))
@@ -324,14 +390,7 @@ impl Render for EpisodeList {
                     .text_color(theme::zinc_400())
                     .child(count),
             )
-            .child(
-                div()
-                    .mt(px(16.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children(tabs),
-            );
+            .child(self.season_row(cx));
         let rows = shown
             .into_iter()
             .map(|(index, video)| self.row(index, video, cx));

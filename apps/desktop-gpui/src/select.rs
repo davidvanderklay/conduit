@@ -11,6 +11,8 @@ use std::{cell::Cell, rc::Rc};
 
 pub const HEIGHT: f32 = 40.;
 const WIDTH: f32 = 240.;
+/// The list may be wider than a small field.
+const LIST_WIDTH: f32 = 176.;
 
 /// Shows the chosen one of `options` and lists all of them when pressed.
 /// `change` gets the place of the new one.
@@ -36,7 +38,8 @@ pub fn select(
         });
         let place = place.get();
         let at = point(place.left(), place.bottom() + px(4.));
-        menu::open_list(at, place.size.width, items.collect(), chosen, window, cx);
+        let width = place.size.width.max(px(LIST_WIDTH));
+        menu::open_list(at, width, items.collect(), chosen, window, cx);
     };
     let muted = if disabled {
         theme::zinc_500()
