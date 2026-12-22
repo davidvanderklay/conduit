@@ -52,7 +52,8 @@ jobs:
           CACHE_HIT: ${{ steps.apt.outputs.cache-hit }}
         run: |
           if [ "$CACHE_HIT" = true ]; then
-            sudo dpkg --install "$HOME"/apt-packages/*.deb
+            # Not dpkg: only apt removes the preinstalled pkgconf, which conflicts.
+            sudo apt-get install -y "$HOME"/apt-packages/*.deb
           else
             mkdir -p "$HOME/apt-packages/partial"
             sudo apt-get update
