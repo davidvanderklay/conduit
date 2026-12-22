@@ -1309,8 +1309,9 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
 
     /**
      * Loads the profile's visible home rows and emits the rows so far, in saved order, each time one
-     * answers. The last value is the complete result. Hidden rows are not requested. A row that has not
-     * answered yet keeps its copy from [previous], so a reload never blanks rows already on screen.
+     * answers, starting when there is a title to show. The last value is the complete result. Hidden rows
+     * are not requested. A row that has not answered yet keeps its copy from [previous], so a reload never
+     * blanks rows already on screen.
      */
     fun loadHomeCatalogs(
         addons: List<InstalledAddonSummary>,
@@ -1325,17 +1326,15 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             .merge()
             .collect { (key, answer) ->
                 answers[key] = answer
-                emit(
-                    HomeCatalogResult(
-                        catalogs = rows.mapNotNull { row ->
-                            when (val loaded = answers[row.key]) {
-                                null -> earlier[row.key]?.copy(title = row.title)
-                                else -> loaded.getOrNull()
-                            }
-                        },
-                        failedRequests = answers.values.count { it.isFailure },
-                    ),
-                )
+                val catalogs = rows.mapNotNull { row ->
+                    when (val loaded = answers[row.key]) {
+                        null -> earlier[row.key]?.copy(title = row.title)
+                        else -> loaded.getOrNull()
+                    }
+                }
+                if (answers.size == rows.size || catalogs.any { it.items.isNotEmpty() }) {
+                    emit(HomeCatalogResult(catalogs, failedRequests = answers.values.count { it.isFailure }))
+                }
             }
     }.flowOn(Dispatchers.Default)
 

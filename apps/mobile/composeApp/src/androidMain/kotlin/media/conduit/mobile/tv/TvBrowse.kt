@@ -66,7 +66,6 @@ import media.conduit.mobile.RichProgressCard
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.HomeCatalog
-import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.asCatalogItem
@@ -450,8 +449,12 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
             coroutineScope { filtered.forEach { item -> launch { metadataCache.load(item.asCatalogItem()) } } }
             preparedStatusKey = statusKey
         }
-        val ordered = orderLibraryItems(filtered, snapshot?.progressIndex ?: ProgressIndex(emptyList()), sort) { item ->
-            completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
+        val loadingStatus = statusKey != null && preparedStatusKey != statusKey
+        // Ordered in place, not in the background, so the grid exists when focus returns to a tile.
+        val ordered = remember(snapshot, filter, sort, loadingStatus, if (statusSort) metadataCache.loaded else null) {
+            if (snapshot == null || loadingStatus) emptyList() else orderLibraryItems(filtered, snapshot.progressIndex, sort) { item ->
+                completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
+            }
         }
         val posterWatches = rememberPosterWatches(ordered.map { it.asCatalogItem() }, snapshot, metadataCache)
         TvPage("Library", controls = {
@@ -476,7 +479,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
         }) {
             when {
                 snapshot == null -> TvEmptyState("Loading…")
-                statusKey != null && preparedStatusKey != statusKey -> TvEmptyState("Loading…")
+                loadingStatus -> TvEmptyState("Loading…")
                 ordered.isEmpty() -> TvEmptyState("Nothing saved here yet.")
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(PosterColumns),

@@ -2,11 +2,12 @@ package media.conduit.mobile
 
 import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.account.ProgressIndex
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 internal enum class LibrarySort(val label: String) {
     LastWatched("By last watched"),
@@ -17,9 +18,9 @@ internal enum class LibrarySort(val label: String) {
 }
 
 /**
- * Orders the library for display. Rust gets only the newest row of each saved title: it refuses messages
- * over 1 MiB, which a long history passes. The watched sorts are the last-watched order split by whether
- * each title is complete.
+ * Orders the library for display. Rust refuses messages over 1 MiB, which a long history passes, so it
+ * gets only the newest row of each saved title and only the fields it orders by. The watched sorts are
+ * the last-watched order split by whether each title is complete.
  */
 internal fun orderLibraryItems(
     items: List<LibraryItemSummary>,
@@ -34,8 +35,29 @@ internal fun orderLibraryItems(
     }
     val ordered = coreValue(buildJsonObject {
         put("type", "orderLibrary")
-        put("items", ProtocolJson.encodeToJsonElement(items))
-        put("progress", ProtocolJson.encodeToJsonElement(items.mapNotNull { latestProgress(history.forTitle(it.type, it.id)) }))
+        putJsonArray("items") {
+            items.forEach { item ->
+                addJsonObject {
+                    put("id", item.id)
+                    put("type", item.type)
+                    put("name", item.name)
+                    put("updatedAt", item.updatedAt)
+                }
+            }
+        }
+        putJsonArray("progress") {
+            items.mapNotNull { latestProgress(history.forTitle(it.type, it.id)) }.forEach { row ->
+                addJsonObject {
+                    put("videoId", row.videoId)
+                    put("mediaType", row.mediaType)
+                    put("mediaId", row.mediaId)
+                    put("positionMs", row.positionMs)
+                    put("durationMs", row.durationMs)
+                    put("watched", row.watched)
+                    put("updatedAt", row.updatedAt)
+                }
+            }
+        }
         put("sort", coreSort)
     }).jsonArray.mapNotNull { index -> items.getOrNull(index.jsonPrimitive.content.toInt()) }
     val complete = { item: LibraryItemSummary ->

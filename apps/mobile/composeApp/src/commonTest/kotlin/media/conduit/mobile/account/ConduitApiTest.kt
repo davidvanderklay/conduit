@@ -433,6 +433,38 @@ class ConduitApiTest {
     }
 
     @Test
+    fun aFailedHomeCatalogIsNotShownAsAnEmptyHomeWhileOthersLoad() = runTest {
+        val slow = CompletableDeferred<Unit>()
+        val api = ConduitApi(HttpClient(MockEngine { request ->
+            if (request.url.encodedPath.contains("slow")) {
+                slow.await()
+                respond(
+                    """{"metas":[{"id":"tt1","type":"movie","name":"New"}]}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            } else {
+                slow.complete(Unit)
+                respond("{}", HttpStatusCode.InternalServerError)
+            }
+        }) { install(ContentNegotiation) { json() } })
+        val addon = InstalledAddonSummary(
+            id = "a1",
+            manifestId = "fixture",
+            manifestUrl = "https://addon.example/manifest.json",
+            manifest = Json.parseToJsonElement(
+                """{"name":"Fixture","catalogs":[{"id":"broken","type":"movie"},{"id":"slow","type":"movie"}]}""",
+            ).jsonObject,
+            position = 0,
+            enabled = true,
+        )
+
+        val result = api.loadHomeCatalogs(listOf(addon)).toList().single()
+        assertEquals(listOf("slow"), result.catalogs.map { it.catalogId })
+        assertEquals(1, result.failedRequests)
+    }
+
+    @Test
     fun discoverCatalogsExposeFiltersAndCatalogRequestsEncodeExtras() = runTest {
         var requestedPath = ""
         val engine = MockEngine { request ->

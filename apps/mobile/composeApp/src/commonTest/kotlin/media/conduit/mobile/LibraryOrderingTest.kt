@@ -66,6 +66,8 @@ class LibraryOrderingTest {
         assertTrue(ProtocolJson.encodeToString(others).length > 1024 * 1024)
         val history = ProgressIndex(others + progress)
         assertEquals(listOf("movie", "complete", "partial", "untouched"), orderLibraryItems(items, history, LibrarySort.LastWatched).map { it.id })
+        val saved = (1..3_000).map { item("$it", "movie", "Movie $it").copy(description = "d".repeat(400)) }
+        assertEquals(3_000, orderLibraryItems(saved, history, LibrarySort.Name).size)
         assertEquals(
             listOf("partial", "untouched", "movie", "complete"),
             orderLibraryItems(items, history, LibrarySort.NotWatched) { episodeIds[it.id].orEmpty() }.map { it.id },
