@@ -76,7 +76,7 @@ describe("AddonsView", () => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <AddonsView profile={profile} addons={installed} onRefresh={() => {}} />
+          <AddonsView profile={profile} profiles={[profile]} addons={installed} onRefresh={() => {}} />
         </QueryClientProvider>,
       )
     })

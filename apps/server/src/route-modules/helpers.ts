@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto"
 import { fromNodeHeaders } from "better-auth/node"
-import { and, asc, eq, lt, ne, sql } from "drizzle-orm"
+import { and, eq, lt, ne, sql } from "drizzle-orm"
 import type { FastifyReply, FastifyRequest } from "fastify"
 import type { Auth } from "../auth.js"
 import { decryptSecret, stableSecretHash } from "../crypto.js"
@@ -139,20 +139,18 @@ export async function canAccessProfile(
   return Boolean(row)
 }
 
-export async function resolveAddonProfileId(db: Database, profileId: string): Promise<string> {
-  const [profile] = await db
-    .select({ householdId: profiles.householdId, usesPrimaryAddons: profiles.usesPrimaryAddons })
-    .from(profiles)
-    .where(eq(profiles.id, profileId))
-    .limit(1)
-  if (!profile?.usesPrimaryAddons) return profileId
-  const [primary] = await db
-    .select({ id: profiles.id })
-    .from(profiles)
-    .where(eq(profiles.householdId, profile.householdId))
-    .orderBy(asc(profiles.createdAt))
-    .limit(1)
-  return primary?.id ?? profileId
+export function toProfileSummary(profile: typeof profiles.$inferSelect) {
+  return {
+    id: profile.id,
+    name: profile.name,
+    isKids: profile.isKids,
+    addonSourceProfileId: profile.addonSourceProfileId,
+    // Apps from before addonSourceProfileId treat this as "add-ons are managed elsewhere".
+    usesPrimaryAddons: profile.addonSourceProfileId !== null,
+    avatarColor: profile.avatarColor,
+    avatarUrl: profile.avatarUrl,
+    homeRows: profile.homeRows,
+  }
 }
 
 export function normalizeManifestUrl(value: string): string {

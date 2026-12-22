@@ -58,6 +58,8 @@ import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import type { AppSection } from "./app-sidebar"
 import { MigrateSettings } from "./migrate-settings"
+import { AddonSourceRow } from "./addon-source"
+import { addonSource, newProfileAddonFields, type AddonChoice } from "../lib/addon-sharing"
 import { PROFILE_COLORS, ProfileAvatar, ProfileColorPicker, avatarGradient } from "./profile-switcher"
 import { PageHeader, pageClassName } from "./ui/page"
 import { SwitchIndicator } from "./ui/switch"
@@ -397,8 +399,8 @@ function ProfileSettings({
                 <span className="mt-1 block text-xs text-zinc-400">
                   {candidate.isKids
                     ? "Kids profile"
-                    : candidate.usesPrimaryAddons
-                      ? "Uses primary add-ons"
+                    : addonSource(candidate, profiles)
+                      ? `Uses ${addonSource(candidate, profiles)!.name}'s add-ons`
                       : "Personal profile"}
                 </span>
               </span>
@@ -421,7 +423,7 @@ function ProfileSettings({
       </Section>
       <ProfileEditorForm
         key={editing?.id ?? "new"}
-        editing={editing}
+        editing={editing && (profiles.find(({ id }) => id === editing.id) ?? editing)}
         profiles={profiles}
         householdId={householdId}
         onSelectProfile={onSelectProfile}
@@ -444,7 +446,7 @@ function ProfileEditorForm({
   const queryClient = useQueryClient()
   const [name, setName] = useState(editing?.name ?? "")
   const [isKids, setIsKids] = useState(editing?.isKids ?? false)
-  const [usesPrimaryAddons, setUsesPrimaryAddons] = useState(editing?.usesPrimaryAddons ?? false)
+  const [newAddons, setNewAddons] = useState<AddonChoice>(null)
   // Null keeps the profile's generated gradient, so an unedited profile previews as it appears elsewhere.
   const [avatarColor, setAvatarColor] = useState<string | null>(
     editing ? (editing.avatarColor ?? null) : PROFILE_COLORS[0]!,
@@ -455,13 +457,10 @@ function ProfileEditorForm({
   )
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
-  const primary = profiles[0]
-  const canUsePrimary = !editing || editing.id !== primary?.id
   const preview: Profile = {
     id: editing?.id ?? "new",
     name: name.trim() || "New profile",
     isKids,
-    usesPrimaryAddons,
     avatarColor: avatarMode === "color" ? avatarColor : null,
     avatarUrl: avatarMode === "image" ? avatarUrl.trim() || null : null,
   }
@@ -479,7 +478,6 @@ function ProfileEditorForm({
       const body = {
         name: name.trim(),
         isKids,
-        usesPrimaryAddons: canUsePrimary && usesPrimaryAddons,
         avatarColor: avatarMode === "color" ? avatarColor : null,
         avatarUrl: cleanUrl || null,
       }
@@ -492,6 +490,7 @@ function ProfileEditorForm({
             method: "POST",
             body: JSON.stringify({
               ...body,
+              ...newProfileAddonFields(newAddons, profiles),
               // Create rejects null; omitting the color keeps the generated gradient.
               avatarColor: avatarMode === "color" ? (avatarColor ?? undefined) : undefined,
               avatarUrl: cleanUrl || undefined,
@@ -530,19 +529,21 @@ function ProfileEditorForm({
               required
             />
           </label>
-          <div className={`grid gap-3 ${canUsePrimary ? "xl:grid-cols-2" : ""}`}>
+          <div className="grid gap-3">
             <ProfileOptionCard
               title="Kids profile"
               description="Use a child-friendly viewing profile."
               checked={isKids}
               onChange={setIsKids}
             />
-            {canUsePrimary && (
-              <ProfileOptionCard
-                title="Use primary add-ons"
-                description={`Share ${primary?.name ?? "the primary profile"}'s live add-on setup.`}
-                checked={usesPrimaryAddons}
-                onChange={setUsesPrimaryAddons}
+            {editing ? (
+              <AddonSourceRow target={editing} profiles={profiles} />
+            ) : (
+              <AddonSourceRow
+                target={null}
+                profiles={profiles}
+                choice={newAddons}
+                onChoose={setNewAddons}
               />
             )}
           </div>

@@ -26,7 +26,20 @@ import {
   type PortableProfileData,
 } from "../portable-data.js"
 import type { RouteContext } from "./context.js"
-import { canAccessProfile, normalizeManifestUrl, requireUser, toProgressItem } from "./helpers.js"
+import {
+  addonLinkColumns,
+  copyAddons,
+  requestedAddonLink,
+  setAddonLink,
+  type AddonLinkRequest,
+} from "../addon-sharing.js"
+import {
+  canAccessProfile,
+  normalizeManifestUrl,
+  requireUser,
+  toProfileSummary,
+  toProgressItem,
+} from "./helpers.js"
 import { CONTINUE_WATCHING_ENTRY_POSITION_MS } from "./progress-routes.js"
 
 const HomeRowsBody = Type.Array(
@@ -39,6 +52,10 @@ const HomeRowsBody = Type.Array(
     { additionalProperties: false },
   ),
   { maxItems: 1000 },
+)
+
+const AddonSourceBody = Type.Optional(
+  Type.Union([Type.String({ format: "uuid" }), Type.Null()]),
 )
 
 export function registerProfileRoutes(app: FastifyInstance, context: RouteContext) {
@@ -94,6 +111,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         body: Type.Object({
           name: Type.String({ minLength: 1, maxLength: 80, pattern: "\\S" }),
           isKids: Type.Optional(Type.Boolean()),
+          addonSourceProfileId: AddonSourceBody,
           usesPrimaryAddons: Type.Optional(Type.Boolean()),
           avatarColor: Type.Optional(Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" })),
           avatarUrl: Type.Optional(Type.String({ maxLength: 2048, pattern: "^https?://" })),
@@ -105,10 +123,9 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       const user = await requireUser(request, reply, auth)
       if (!user) return
       const { householdId } = request.params as { householdId: string }
-      const body = request.body as {
+      const body = request.body as AddonLinkRequest & {
         name: string
         isKids?: boolean
-        usesPrimaryAddons?: boolean
         avatarColor?: string
         avatarUrl?: string
         copyAddonsFromProfileId?: string
@@ -123,23 +140,6 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         .limit(1)
       if (!membership) return reply.forbidden()
 
-      let sourceAddons: Array<typeof addonInstallations.$inferSelect> = []
-      if (body.copyAddonsFromProfileId) {
-        const [sourceProfile] = await db
-          .select({ householdId: profiles.householdId })
-          .from(profiles)
-          .where(eq(profiles.id, body.copyAddonsFromProfileId))
-          .limit(1)
-        if (!sourceProfile || sourceProfile.householdId !== householdId) {
-          return reply.forbidden()
-        }
-        sourceAddons = await db
-          .select()
-          .from(addonInstallations)
-          .where(eq(addonInstallations.profileId, body.copyAddonsFromProfileId))
-          .orderBy(asc(addonInstallations.position))
-      }
-
       const profile = await db.transaction(async (tx) => {
         const [created] = await tx
           .insert(profiles)
@@ -147,35 +147,17 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             householdId,
             name: body.name.trim(),
             isKids: body.isKids ?? false,
-            usesPrimaryAddons: body.usesPrimaryAddons ?? false,
             avatarColor: body.avatarColor,
             avatarUrl: body.avatarUrl,
           })
-          .returning({
-            id: profiles.id,
-            name: profiles.name,
-            isKids: profiles.isKids,
-            usesPrimaryAddons: profiles.usesPrimaryAddons,
-            avatarColor: profiles.avatarColor,
-            avatarUrl: profiles.avatarUrl,
-            homeRows: profiles.homeRows,
-          })
-
-        if (body.usesPrimaryAddons) {
-          return created!
-        } else if (body.copyAddonsFromProfileId) {
-          if (sourceAddons.length === 0) return created!
-          await tx.insert(addonInstallations).values(
-            sourceAddons.map((addon) => ({
-              profileId: created!.id,
-              manifestId: addon.manifestId,
-              manifestUrlEncrypted: addon.manifestUrlEncrypted,
-              manifestUrlHash: addon.manifestUrlHash,
-              manifest: addon.manifest,
-              position: addon.position,
-              enabled: addon.enabled,
-            })),
-          )
+          .returning()
+        const link = await requestedAddonLink(tx, created!, body)
+        if (link) {
+          await setAddonLink(tx, created!, link)
+          return { ...created!, ...addonLinkColumns(link) }
+        }
+        if (body.copyAddonsFromProfileId) {
+          await copyAddons(tx, created!, body.copyAddonsFromProfileId, "merge")
         } else {
           await tx
             .insert(addonInstallations)
@@ -184,7 +166,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         return created!
       })
 
-      return reply.code(201).send({ profile })
+      return reply.code(201).send({ profile: toProfileSummary(profile) })
     },
   )
 
@@ -197,6 +179,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           {
             name: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
             isKids: Type.Optional(Type.Boolean()),
+            addonSourceProfileId: AddonSourceBody,
             usesPrimaryAddons: Type.Optional(Type.Boolean()),
             avatarColor: Type.Optional(
               Type.Union([Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" }), Type.Null()]),
@@ -214,40 +197,34 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       const user = await requireUser(request, reply, auth)
       if (!user) return
       const { profileId } = request.params as { profileId: string }
-      const body = request.body as {
+      const body = request.body as AddonLinkRequest & {
         name?: string
         isKids?: boolean
-        usesPrimaryAddons?: boolean
         avatarColor?: string | null
         avatarUrl?: string | null
         homeRows?: HomeRowSetting[]
       }
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
 
-      const [profile] = await db
-        .update(profiles)
-        .set({
-          ...(body.name !== undefined ? { name: body.name.trim() } : {}),
-          ...(body.isKids !== undefined ? { isKids: body.isKids } : {}),
-          ...(body.usesPrimaryAddons !== undefined
-            ? { usesPrimaryAddons: body.usesPrimaryAddons }
-            : {}),
-          ...(body.avatarColor !== undefined ? { avatarColor: body.avatarColor } : {}),
-          ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}),
-          ...(body.homeRows !== undefined ? { homeRows: body.homeRows } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(profiles.id, profileId))
-        .returning({
-          id: profiles.id,
-          name: profiles.name,
-          isKids: profiles.isKids,
-          usesPrimaryAddons: profiles.usesPrimaryAddons,
-          avatarColor: profiles.avatarColor,
-          avatarUrl: profiles.avatarUrl,
-          homeRows: profiles.homeRows,
-        })
-      return { profile }
+      const profile = await db.transaction(async (tx) => {
+        const [current] = await tx.select().from(profiles).where(eq(profiles.id, profileId))
+        const link = await requestedAddonLink(tx, current!, body)
+        if (link !== undefined) await setAddonLink(tx, current!, link)
+        const [updated] = await tx
+          .update(profiles)
+          .set({
+            ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+            ...(body.isKids !== undefined ? { isKids: body.isKids } : {}),
+            ...(body.avatarColor !== undefined ? { avatarColor: body.avatarColor } : {}),
+            ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}),
+            ...(body.homeRows !== undefined ? { homeRows: body.homeRows } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(profiles.id, profileId))
+          .returning()
+        return updated!
+      })
+      return { profile: toProfileSummary(profile) }
     },
   )
 
