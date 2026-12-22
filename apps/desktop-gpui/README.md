@@ -65,7 +65,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Resuming the saved source | `stream-selection.ts` | `PlaybackResume.kt` | reduced |
 | Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | reduced, no subtitle delay |
 | Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full, but the languages cannot be changed yet |
-| Skip intro and credits | `skip-segments.ts` | `SkipSegments.kt` | none |
+| Skip intro and credits | `skip-segments.ts` | `SkipSegments.kt` | full, always on |
 | Track names | `track-display.ts` | `AudioTrackDisplay.kt` | reduced |
 | Search across add-ons | `search.ts` | not compared | full |
 | Queue | `queue.ts`, `use-queue.ts` | `PlaybackQueue.kt` | full |

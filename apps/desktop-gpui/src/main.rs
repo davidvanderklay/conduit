@@ -22,6 +22,7 @@ mod queue_panel;
 mod scrollbar;
 mod search;
 mod sign_in;
+mod skip;
 mod store;
 mod theme;
 mod up_next;
@@ -251,6 +252,7 @@ impl Conduit {
                 this.play(source.clone(), Some((title, extras)), window, cx);
                 this.update_up_next(cx);
                 this.load_subtitles(watching, cx);
+                this.load_segments(watching, cx);
             }
         })
         .detach();
@@ -397,6 +399,24 @@ impl Conduit {
                 .filter(|subtitle| is_playable_stream_url(Some(&subtitle.url)))
                 .collect();
             let _ = player.update(cx, |player, cx| player.offer_subtitles(subtitles, cx));
+        })
+        .detach();
+    }
+
+    /// Finds out what can be skipped. Most titles have nothing.
+    fn load_segments(&self, watching: &Watching, cx: &mut Context<Self>) {
+        let (Page::Home(_, account), Some(player)) = (&self.page, &self.player) else {
+            return;
+        };
+        let Some(query) = skip::query(&watching.media_id, watching.season, watching.episode) else {
+            return;
+        };
+        let (api, player) = (account.api.clone(), player.downgrade());
+        cx.spawn(async move |_, cx| match api.skip_segments(&query).await {
+            Ok(segments) => {
+                let _ = player.update(cx, |player, cx| player.set_segments(segments, cx));
+            }
+            Err(error) => eprintln!("could not look up what can be skipped: {error:#}"),
         })
         .detach();
     }

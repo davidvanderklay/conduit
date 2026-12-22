@@ -7,6 +7,7 @@
 use crate::{
     meta::{Meta, normalize_meta},
     queue::QueueItem,
+    skip::{self, Segment},
     store,
 };
 use anyhow::{Context as _, Result, bail};
@@ -282,6 +283,12 @@ impl Api {
         let request = self.request(Method::PUT, &path);
         let request = request.json(&json!({ "items": items }));
         on_runtime(async move { check(request.send().await?).await.map(drop) }).await
+    }
+
+    /// Where an episode's intro, recap and outro are.
+    pub async fn skip_segments(&self, query: &str) -> Result<Vec<Segment>> {
+        let path = format!("/v1/playback/skip-segments?{query}");
+        Ok(skip::parse(&self.get(path).await?))
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {

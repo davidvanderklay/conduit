@@ -7,8 +7,9 @@ use crate::{
     queue::{Queue, QueueItem, UpNext},
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
     scrollbar::scrollbar,
+    skip::{self, Segment, Skip, SkipButton},
     theme::{self, alpha, icon},
-    up_next::{Prompt, PromptEvent, is_near_end},
+    up_next::{Prompt, PromptEvent},
     video::{Player, Snapshot, Source, Track, TrackKind},
 };
 use conduit_core::{
@@ -155,6 +156,9 @@ pub struct PlayerView {
     updates_without_subtitles: u32,
     updates: Option<Task<()>>,
     prompt: Entity<Prompt>,
+    /// Known once the server has answered, and only for some episodes.
+    segments: Vec<Segment>,
+    skip_button: Entity<SkipButton>,
     drawer: Option<Drawer>,
     /// Another video was asked for, and this one waits to be replaced.
     leaving: bool,
@@ -184,6 +188,11 @@ impl PlayerView {
         cx.subscribe_in(&prompt, window, |this, _, event, _, cx| match event {
             PromptEvent::WatchNow => this.go_next(cx),
             PromptEvent::Dismissed => this.show_controls(cx),
+        })
+        .detach();
+        let skip_button = cx.new(|_| SkipButton::default());
+        cx.subscribe(&skip_button, |this, _, Skip(end), cx| {
+            this.seek_to(*end, cx)
         })
         .detach();
         let languages = languages::for_title(Languages::default(), title_key.as_deref());
@@ -235,6 +244,8 @@ impl PlayerView {
             updates_without_subtitles: 0,
             updates,
             prompt,
+            segments: Vec::new(),
+            skip_button,
             drawer,
             leaving: false,
         }
@@ -248,6 +259,11 @@ impl PlayerView {
         self.prompt
             .update(cx, |prompt, cx| prompt.set_up_next(up_next, cx));
         cx.notify();
+    }
+
+    pub fn set_segments(&mut self, segments: Vec<Segment>, cx: &mut Context<Self>) {
+        self.segments = segments;
+        self.follow_playback(cx);
     }
 
     fn go_next(&mut self, cx: &mut Context<Self>) {
@@ -272,7 +288,12 @@ impl PlayerView {
         let Snapshot {
             position, duration, ..
         } = self.snapshot;
-        let due = !self.leaving && !self.drawer_open() && is_near_end(position, duration);
+        let free = self.snapshot.first_frame && !self.leaving && !self.drawer_open();
+        let segment = skip::active(position, &self.segments).filter(|_| free);
+        let controls = self.controls_shown();
+        self.skip_button
+            .update(cx, |button, cx| button.follow(segment, controls, cx));
+        let due = free && skip::is_up_next_due(position, duration, &self.segments);
         let paused = self.snapshot.paused;
         self.prompt
             .update(cx, |prompt, cx| prompt.follow(due, paused, cx));
@@ -512,6 +533,11 @@ impl PlayerView {
         self.show_controls(cx);
     }
 
+    fn seek_to(&mut self, position: f64, cx: &mut Context<Self>) {
+        self.command("seek", &[&format!("{position:.2}"), "absolute+exact"]);
+        self.show_controls(cx);
+    }
+
     fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
         self.snapshot.volume = volume.clamp(0.0, 100.0).round();
         self.set("volume", &self.snapshot.volume.to_string());
@@ -580,7 +606,7 @@ impl PlayerView {
                 self.seek_target = (!done).then_some(target);
                 if done {
                     self.snapshot.position = target;
-                    self.command("seek", &[&format!("{target:.2}"), "absolute+exact"]);
+                    self.seek_to(target, cx);
                 }
                 self.show_controls(cx);
                 cx.notify();
@@ -1166,13 +1192,9 @@ impl Render for PlayerView {
             })
             .children(self.menu.map(|menu| self.track_menu(menu, window, cx)))
             .when(!self.drawer_open(), |page| {
-                page.child(
-                    div()
-                        .absolute()
-                        .right(px(24.))
-                        .bottom(px(144.))
-                        .child(self.prompt.clone()),
-                )
+                let corner = || div().absolute().bottom(px(144.));
+                page.child(corner().left(px(24.)).child(self.skip_button.clone()))
+                    .child(corner().right(px(24.)).child(self.prompt.clone()))
             })
             .children(self.drawer_view(window, cx))
     }

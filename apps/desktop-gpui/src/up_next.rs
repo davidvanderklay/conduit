@@ -11,14 +11,7 @@ use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelud
 use std::time::Duration;
 
 const COUNTDOWN: u32 = 15;
-/// The prompt shows this many seconds before the end.
-const WINDOW: f64 = 30.;
 const WIDTH: f32 = 380.;
-
-pub fn is_near_end(position: f64, duration: f64) -> bool {
-    let left = duration - position;
-    duration > 0. && left > 0. && left <= WINDOW
-}
 
 pub enum PromptEvent {
     WatchNow,
@@ -213,18 +206,5 @@ impl Render for Prompt {
             )
             .child(close)
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_prompt_belongs_to_the_last_thirty_seconds() {
-        assert!(!is_near_end(69., 100.));
-        assert!(is_near_end(70., 100.));
-        assert!(!is_near_end(100., 100.));
-        assert!(!is_near_end(0., 0.));
     }
 }
