@@ -3,7 +3,8 @@
 //! GPUI hands out its `wl_display` and `wl_surface` through raw-window-handle,
 //! so this needs no change to GPUI. Two surfaces sit below the window:
 //!
-//! - `video`: mpv's OpenGL output. It commits on its own schedule.
+//! - `video`: mpv's OpenGL output. It commits on its own schedule, except while
+//!   the window resizes: then each frame waits for the window's commit.
 //! - `backdrop`: one black pixel stretched over the video area. It resizes in
 //!   the same commit as the window, so the desktop never shows through while
 //!   the video catches up.
@@ -13,7 +14,7 @@ use gpui::{Bounds, Pixels, Window};
 use khronos_egl as egl;
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use rustix::{
     event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll},
@@ -51,6 +52,9 @@ use wayland_protocols::wp::{
 /// hidden. mpv then skips drawing but keeps time.
 const HIDDEN_AFTER: Duration = Duration::from_millis(150);
 
+/// How long a resize may hold up GPUI while mpv draws at the new size.
+const RESIZE_WAIT: Duration = Duration::from_millis(30);
+
 pub struct Surface {
     shared: Arc<Shared>,
     renderer: Option<JoinHandle<()>>,
@@ -83,6 +87,9 @@ struct Geometry {
 /// Written by the GPUI thread and mpv, read by the render thread.
 struct Shared {
     geometry: Mutex<Option<Geometry>>,
+    /// The size of the last frame drawn.
+    drawn: Mutex<Option<Geometry>>,
+    drawn_changed: Condvar,
     frame_ready: AtomicBool,
     stop: AtomicBool,
     wake: OwnedFd,
@@ -160,6 +167,8 @@ impl Surface {
 
         let shared = Arc::new(Shared {
             geometry: Mutex::new(None),
+            drawn: Mutex::new(None),
+            drawn_changed: Condvar::new(),
             frame_ready: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             wake: eventfd(0, EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC)?,
@@ -209,7 +218,8 @@ impl Surface {
                 .subsurface
                 .set_position(x.round() as i32, y.round() as i32);
         }
-        if self.shared.geometry.lock().replace(geometry) == Some(geometry) {
+        let previous = self.shared.geometry.lock().replace(geometry);
+        if previous == Some(geometry) {
             return;
         }
         self.backdrop
@@ -219,7 +229,22 @@ impl Surface {
             .surface
             .damage_buffer(0, 0, i32::MAX, i32::MAX);
         self.backdrop.surface.commit();
+        if previous.is_none() {
+            return self.shared.wake();
+        }
+
+        // Hold the video at the new size until GPUI commits this frame, so both
+        // change together.
+        self.video.subsurface.set_sync();
         self.shared.wake();
+        let mut drawn = self.shared.drawn.lock();
+        self.shared.drawn_changed.wait_while_for(
+            &mut drawn,
+            |drawn| *drawn != Some(geometry),
+            RESIZE_WAIT,
+        );
+        let subsurface = self.video.subsurface.clone();
+        window.on_next_frame(move |_, _| subsurface.set_desync());
     }
 }
 
@@ -395,8 +420,8 @@ impl Renderer {
                 self.viewport
                     .set_destination(geometry.logical.0, geometry.logical.1);
             }
-            // Blocks until the frame is due.
-            render.draw(geometry.physical);
+            // Blocks until the frame is due, unless a resize is waiting for it.
+            render.draw(geometry.physical, !resized);
 
             // Both requests attach to the commit inside swap_buffers.
             let qh = queue.handle();
@@ -409,6 +434,10 @@ impl Renderer {
             state.awaiting_frame = true;
             last_swap = Instant::now();
             dirty = false;
+            if resized {
+                *self.shared.drawn.lock() = Some(geometry);
+                self.shared.drawn_changed.notify_one();
+            }
         }
     }
 
@@ -543,7 +572,7 @@ impl RenderContext {
         flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0
     }
 
-    fn draw(&self, (width, height): (i32, i32)) {
+    fn draw(&self, (width, height): (i32, i32), wait: bool) {
         let mut fbo = sys::mpv_opengl_fbo {
             fbo: 0,
             w: width,
@@ -551,6 +580,7 @@ impl RenderContext {
             internal_format: 0,
         };
         let mut flip = 1i32;
+        let mut wait = i32::from(wait);
         self.render(&mut [
             param(
                 sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_FBO,
@@ -559,6 +589,10 @@ impl RenderContext {
             param(
                 sys::mpv_render_param_type_MPV_RENDER_PARAM_FLIP_Y,
                 &mut flip,
+            ),
+            param(
+                sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                &mut wait,
             ),
             END,
         ]);

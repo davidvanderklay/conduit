@@ -14,6 +14,25 @@ use player::{PlayerEvent, PlayerView};
 /// Plays one file. Used to test the player without a server.
 struct PlayOnly(Entity<PlayerView>);
 
+fn open(
+    source: video::Source,
+    window: &mut Window,
+    cx: &mut Context<PlayOnly>,
+) -> Entity<PlayerView> {
+    let player = cx.new(|cx| PlayerView::new(source, window, cx));
+    cx.subscribe_in(
+        &player,
+        window,
+        move |_: &mut PlayOnly, _, event, window, cx| {
+            if matches!(event, PlayerEvent::Closed) {
+                window.remove_window();
+            }
+        },
+    )
+    .detach();
+    player
+}
+
 impl Render for PlayOnly {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         chrome::frame("Conduit".into(), self.0.clone(), window)
@@ -51,20 +70,7 @@ fn main() {
                         url: path,
                         ..Default::default()
                     };
-                    let player = cx.new(|cx| PlayerView::new(source, window, cx));
-                    cx.new(|cx| {
-                        cx.subscribe_in(
-                            &player,
-                            window,
-                            |_: &mut PlayOnly, _, event, window, _| {
-                                if matches!(event, PlayerEvent::Closed) {
-                                    window.remove_window();
-                                }
-                            },
-                        )
-                        .detach();
-                        PlayOnly(player)
-                    })
+                    cx.new(|cx| PlayOnly(open(source, window, cx)))
                 },
             )
             .detach_and_log_err(cx);
