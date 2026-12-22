@@ -4,13 +4,14 @@
 use crate::{
     api::{Addon, WatchProgress, Watching, load_meta},
     episodes::{EpisodeList, Picked, pill, rail},
+    external_player,
     images::artwork,
     library::{self, Library},
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
     opening::{self, Artwork},
     player::format_time,
     posters::{OpenTitle, Start},
-    preferences,
+    preferences::{self, ResumeBehavior},
     queue::{self, Action, Queue, QueueItem, UpNext},
     theme::{self, alpha, icon},
     torrent,
@@ -20,8 +21,8 @@ use conduit_core::{
     CatalogItem, PlaybackSource, Stream, StreamCandidate,
     media::continue_watching,
     playback::{
-        playback_source, rank_streams_with_p2p, select_saved_stream_with_p2p,
-        select_single_stream_with_p2p,
+        is_playable_stream_url, playback_source, rank_streams_with_p2p,
+        select_saved_stream_with_p2p, select_single_stream_with_p2p,
     },
 };
 use futures::{StreamExt as _, stream::FuturesUnordered};
@@ -45,11 +46,23 @@ pub enum DetailsEvent {
     Closed,
 }
 
+#[derive(Clone)]
 pub struct Playback {
     pub source: Source,
     pub watching: Watching,
     /// Nobody picked this source, so `source_failed` tries another one.
     pub automatic: bool,
+    /// Whether to go on from `source.start` is still to be asked.
+    pub asks: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StartedBy {
+    Click,
+    /// The next video, or one from the queue.
+    Autoplay,
+    /// The saved source, or the one that takes its place.
+    Resume,
 }
 
 /// How far resuming on the saved source has come.
@@ -288,7 +301,7 @@ impl Details {
                 let best = ranked.first().map(|index| streams[*index].clone());
                 this.streams = Some(streams);
                 match best {
-                    Some(source) => this.play(&source, false, cx),
+                    Some(source) => this.play(&source, StartedBy::Autoplay, cx),
                     None => this.ask_for_source(
                         "No automatic source was available. Choose a source below.",
                         cx,
@@ -383,7 +396,7 @@ impl Details {
             stream: source.stream.clone(),
             saved,
         };
-        self.play(source, true, cx);
+        self.play(source, StartedBy::Resume, cx);
     }
 
     /// Whether a video is about to start by itself.
@@ -480,7 +493,16 @@ impl Details {
             .map(|(_, source)| source)
     }
 
+    /// "Resume" was picked in Continue Watching, so there is nothing to ask.
+    fn continues(&self) -> bool {
+        self.open.start == Start::Saved
+    }
+
+    /// Where a video starts, unless the answer to the question is another one.
     fn resume_seconds(&self) -> f64 {
+        if preferences::get().resume_behavior == ResumeBehavior::Restart && !self.continues() {
+            return 0.;
+        }
         self.progress_for(self.video_id())
             .filter(|row| !row.core.watched)
             .map_or(0., |row| {
@@ -496,6 +518,7 @@ impl Details {
         self.episode = index;
         self.resume = Resume::Off;
         self.open.video_id = None;
+        self.open.start = Start::Browse;
         if index.is_some() {
             self.load_streams(cx);
         }
@@ -528,7 +551,7 @@ impl Details {
         .detach();
     }
 
-    fn play(&mut self, candidate: &StreamCandidate, automatic: bool, cx: &mut Context<Self>) {
+    fn play(&mut self, candidate: &StreamCandidate, by: StartedBy, cx: &mut Context<Self>) {
         let Some(url) = torrent::playback_url(&candidate.stream) else {
             return;
         };
@@ -538,14 +561,10 @@ impl Details {
         let video = self.video();
         let current = video.map(|video| video.core.id.clone());
         let name = self.name().to_owned();
-        let title = match video {
-            Some(video) => format!("{name} · {} · {}", video.label(), video.title),
-            None => name.clone(),
-        };
         let playback = Playback {
             source: Source {
                 url,
-                title,
+                title: self.full_title(),
                 start: self.resume_seconds(),
                 ..Default::default()
             },
@@ -565,11 +584,40 @@ impl Details {
                 episode: video.and_then(|video| video.core.episode),
                 source: Some(source),
             },
-            automatic,
+            automatic: by == StartedBy::Resume,
+            asks: by == StartedBy::Click
+                && !self.continues()
+                && preferences::get().resume_behavior == ResumeBehavior::Ask,
         };
         self.episodes
             .update(cx, |list, cx| list.set_current(current, cx));
         cx.emit(DetailsEvent::Play(Box::new(playback)));
+    }
+
+    /// Passes the source to another app. Conduit then no longer knows how far
+    /// the video was watched.
+    fn open_externally(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.message = None;
+        let opened = external_player::open(url, &self.full_title(), cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = opened.await {
+                eprintln!("could not open another player: {error:#}");
+                let _ = this.update(cx, |this, cx| {
+                    this.message = Some("No external player could open this source.");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn full_title(&self) -> String {
+        let name = self.name();
+        match self.video() {
+            Some(video) => format!("{name} · {} · {}", video.label(), video.title),
+            None => name.to_owned(),
+        }
     }
 
     fn name(&self) -> &str {
@@ -818,14 +866,14 @@ impl Details {
             None => body.child(message("Finding sources…")),
             Some(streams) if streams.is_empty() => body.child(message("No sources found.")),
             Some(streams) => body.children(streams.iter().enumerate().map(|(index, candidate)| {
-                self.source_row(index, candidate).when(
+                self.source_row(index, candidate, cx).when(
                     torrent::playback_url(&candidate.stream).is_some(),
                     |row| {
                         let candidate = candidate.clone();
                         row.hover(|row| row.bg(alpha(theme::white(), 0.065)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.play(&candidate, false, cx);
+                                this.play(&candidate, StartedBy::Click, cx);
                             }))
                     },
                 )
@@ -836,7 +884,12 @@ impl Details {
         rail("sources", header, body, &self.sources_scroll, window, cx)
     }
 
-    fn source_row(&self, index: usize, candidate: &StreamCandidate) -> Stateful<Div> {
+    fn source_row(
+        &self,
+        index: usize,
+        candidate: &StreamCandidate,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let stream = &candidate.stream;
         let addon = &candidate.addon_name;
         let title = stream
@@ -851,6 +904,27 @@ impl Details {
             .or(stream.title.as_ref())
             .cloned();
         let playable = torrent::playback_url(stream).is_some();
+        let url = stream.url.clone();
+        let external = url.filter(|url| is_playable_stream_url(Some(url)));
+        let external = external.map(|url| {
+            let glyph = icon("monitor-play", px(16.)).text_color(theme::zinc_100());
+            div()
+                .id(("open-externally", index))
+                .size(px(36.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(theme::zinc_800())
+                .hover(|button| button.bg(theme::zinc_700()))
+                .tooltip(theme::tip("Open in external player"))
+                .child(glyph)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_externally(&url, cx);
+                }))
+        });
         div()
             .id(("source", index))
             .p(px(14.))
@@ -889,6 +963,7 @@ impl Details {
                             .child(addon.clone()),
                     ),
             )
+            .children(external)
             .child(if playable {
                 div()
                     .size(px(36.))

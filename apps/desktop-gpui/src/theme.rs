@@ -4,9 +4,9 @@
 use crate::preferences;
 use anyhow::Result;
 use gpui::{
-    App, AssetSource, Div, ElementId, Font, FontFeatures, FontWeight, Image, ImageFormat,
-    IntoElement, LineCap, PathBuilder, PathStyle, Pixels, Rgba, SharedString, Stateful,
-    StrokeOptions, Svg, canvas, div, font, img, point, prelude::*, px, rgb, svg,
+    AnyView, App, AssetSource, Context, Div, ElementId, Font, FontFeatures, FontWeight, Image,
+    ImageFormat, IntoElement, LineCap, PathBuilder, PathStyle, Pixels, Render, Rgba, SharedString,
+    Stateful, StrokeOptions, Svg, Window, canvas, div, font, img, point, prelude::*, px, rgb, svg,
 };
 use std::{
     borrow::Cow,
@@ -126,6 +126,30 @@ pub fn destructive_button(id: impl Into<ElementId>, label: impl IntoElement) -> 
     filled_button(id, red_950(), red_900())
         .text_color(red_200())
         .child(label)
+}
+
+struct Tip(&'static str);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .font(ui_font())
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(zinc_800())
+            .bg(zinc_950())
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(zinc_200())
+            .child(self.0)
+    }
+}
+
+/// Names a button that only has an icon.
+pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |_, cx| cx.new(|_| Tip(text)).into()
 }
 
 /// Makes one of the buttons above smaller.
@@ -279,6 +303,7 @@ icons![
     "maximize",
     "minimize",
     "minus",
+    "monitor-play",
     "palette",
     "pause",
     "pencil",

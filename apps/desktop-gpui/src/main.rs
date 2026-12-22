@@ -11,6 +11,7 @@ mod chrome;
 mod details;
 mod discover;
 mod episodes;
+mod external_player;
 mod home;
 mod household;
 mod images;
@@ -59,8 +60,8 @@ use discover::Discover;
 use futures::future::join_all;
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, IntoElement,
-    MouseButton, Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, deferred, div, prelude::*, px, size,
+    MouseButton, PromptLevel, Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowOptions, deferred, div, prelude::*, px, size,
 };
 use home::Home;
 use household::{HouseholdEvent, HouseholdSetup};
@@ -686,53 +687,83 @@ impl Conduit {
                     player.update(cx, |player, cx| player.close(window, cx));
                 }
             }
-            DetailsEvent::Play(playback) => {
-                let Playback {
-                    source,
-                    watching,
-                    automatic,
-                } = &**playback;
-                this.checkpoints = Some(Checkpoints {
-                    watching: watching.clone(),
-                    session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),
-                    sequence: 0,
-                    saved_at: Instant::now(),
-                    latest: None,
-                });
-                let (Page::Home(_, account), Some(details)) = (&this.page, &this.details) else {
-                    return;
-                };
-                let title = format!("{}:{}", account.profile.id, watching.media_id);
-                let extras = Extras {
-                    queue: account.queue.clone(),
-                    episodes: details.read(cx).episode_list(),
-                    artwork: details.read(cx).artwork(),
-                    automatic: *automatic,
-                    party: account.party.clone(),
-                    video_id: watching.video_id.clone(),
-                };
-                account.party.update(cx, |party, _| {
-                    party.set_playing(Some(Media::new(watching)));
-                });
-                let mut source = source.clone();
-                let party = account.party.read(cx);
-                if party.is_led(&watching.video_id) {
-                    // Not where this profile stopped, but where the host is.
-                    let target = party.target(&watching.video_id);
-                    source.start = target.map_or(0., |target| target.position);
-                }
-                account.queue.update(cx, |queue, cx| {
-                    queue.started(&watching.media_id, &watching.video_id, cx)
-                });
-                this.play(source, Some((title, extras)), window, cx);
-                this.update_up_next(cx);
-                this.load_subtitles(watching, cx);
-                this.load_segments(watching, cx);
-            }
+            DetailsEvent::Play(playback) => this.play_title(playback, window, cx),
         })
         .detach();
         self.details = Some(details);
         cx.notify();
+    }
+
+    fn play_title(&mut self, playback: &Playback, window: &mut Window, cx: &mut Context<Self>) {
+        let (Page::Home(_, account), Some(details)) = (&self.page, self.details.clone()) else {
+            return;
+        };
+        let start = playback.source.start;
+        // A guest starts where the host is.
+        let led = account.party.read(cx).is_led(&playback.watching.video_id);
+        if playback.asks && start >= 1. && !led {
+            let answer = window.prompt(
+                PromptLevel::Info,
+                &format!("Continue from {}?", player::format_time(start)),
+                None,
+                &["Resume", "Start over", "Cancel"],
+                cx,
+            );
+            let mut playback = playback.clone();
+            playback.asks = false;
+            cx.spawn_in(window, async move |this, cx| {
+                let answer = answer.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    match answer {
+                        Ok(0) => {}
+                        Ok(1) => playback.source.start = 0.,
+                        _ => return details.update(cx, |details, cx| details.player_closed(cx)),
+                    }
+                    this.play_title(&playback, window, cx);
+                });
+            })
+            .detach();
+            return;
+        }
+        let Playback {
+            source,
+            watching,
+            automatic,
+            ..
+        } = playback;
+        self.checkpoints = Some(Checkpoints {
+            watching: watching.clone(),
+            session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),
+            sequence: 0,
+            saved_at: Instant::now(),
+            latest: None,
+        });
+        let title = format!("{}:{}", account.profile.id, watching.media_id);
+        let extras = Extras {
+            queue: account.queue.clone(),
+            episodes: details.read(cx).episode_list(),
+            artwork: details.read(cx).artwork(),
+            automatic: *automatic,
+            party: account.party.clone(),
+            video_id: watching.video_id.clone(),
+        };
+        account.party.update(cx, |party, _| {
+            party.set_playing(Some(Media::new(watching)));
+        });
+        let mut source = source.clone();
+        let party = account.party.read(cx);
+        if party.is_led(&watching.video_id) {
+            // Not where this profile stopped, but where the host is.
+            let target = party.target(&watching.video_id);
+            source.start = target.map_or(0., |target| target.position);
+        }
+        account.queue.update(cx, |queue, cx| {
+            queue.started(&watching.media_id, &watching.video_id, cx)
+        });
+        self.play(source, Some((title, extras)), window, cx);
+        self.update_up_next(cx);
+        self.load_subtitles(watching, cx);
+        self.load_segments(watching, cx);
     }
 
     /// `title` is the key that audio and subtitle languages are remembered

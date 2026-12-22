@@ -12,7 +12,10 @@ use crate::{
     api::{Accounts, Addon, Api, Profile},
     input::{Kind, TextField},
     page::{self, PADDING, card, section},
-    preferences::{self, Preferences, READ_AHEAD, SUBTITLE_POSITION, SUBTITLE_SIZE, Side, VOLUME},
+    preferences::{
+        self, Preferences, READ_AHEAD, ResumeBehavior, SUBTITLE_POSITION, SUBTITLE_SIZE, Side,
+        VOLUME,
+    },
     scrollbar::scrollbar,
     select::select,
     slider::{Look, slider},
@@ -33,6 +36,12 @@ use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 const REPOSITORY: &str = "https://github.com/davidvanderklay/conduit";
 /// The space between columns and between sections.
 const GAP: f32 = 28.;
+
+const RESUME: [(ResumeBehavior, &str); 3] = [
+    (ResumeBehavior::Ask, "Ask every time"),
+    (ResumeBehavior::Always, "Always resume"),
+    (ResumeBehavior::Restart, "Start over"),
+];
 
 pub enum SettingsEvent {
     /// Profiles changed on the server.
@@ -441,6 +450,21 @@ impl SettingsPage {
         let player = titled(
             "Player",
             [
+                self.choice(
+                    (
+                        "circle-play",
+                        "Resume behavior",
+                        "What to do when opening something partially watched",
+                    ),
+                    RESUME.map(|(_, label)| label.into()).to_vec(),
+                    RESUME
+                        .iter()
+                        .position(|(behavior, _)| *behavior == now.resume_behavior)
+                        .unwrap_or_default(),
+                    |preferences, index| preferences.resume_behavior = RESUME[index].0,
+                    cx,
+                )
+                .into_any_element(),
                 self.toggle(
                     "Auto-select saved streams",
                     "Reuse the last selected stream when it is available.",

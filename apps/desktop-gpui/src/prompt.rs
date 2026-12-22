@@ -65,8 +65,10 @@ impl Render for Prompt {
                 theme::ghost_button(("answer", index), label.clone())
             } else if self.destructive {
                 theme::destructive_button(("answer", index), label.clone())
-            } else {
+            } else if index == 0 {
                 theme::button(("answer", index), label.clone())
+            } else {
+                theme::secondary_button(("answer", index), label.clone())
             };
             button.on_click(cx.listener(move |this, _, window, cx| this.answer(index, window, cx)))
         });

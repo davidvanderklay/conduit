@@ -24,6 +24,15 @@ pub enum Side {
     Right,
 }
 
+/// What a click on a source does when the video was left partway.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResumeBehavior {
+    Ask,
+    Always,
+    Restart,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -34,6 +43,7 @@ pub struct Preferences {
     pub subtitle_outline: bool,
     pub subtitle_size: u32,
     pub subtitle_position: u32,
+    pub resume_behavior: ResumeBehavior,
     pub auto_select_saved_streams: bool,
     pub skip_segments: bool,
     pub skip_button_placement: Side,
@@ -56,6 +66,7 @@ impl Default for Preferences {
             subtitle_outline: true,
             subtitle_size: 100,
             subtitle_position: 90,
+            resume_behavior: ResumeBehavior::Ask,
             auto_select_saved_streams: false,
             skip_segments: true,
             skip_button_placement: Side::Left,

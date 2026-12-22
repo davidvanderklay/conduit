@@ -20,8 +20,8 @@ use crate::{
     video::{Player, Scale, Snapshot, Source, TrackKind},
 };
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyBinding, MouseButton, Render, Rgba, SharedString, Svg, Task, Window,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyBinding, MouseButton, Render, Rgba, SharedString, Svg, Task, Window,
     WindowBackgroundAppearance, actions, canvas, div, linear_color_stop, linear_gradient,
     prelude::*, px,
 };
@@ -1108,7 +1108,7 @@ impl PlayerView {
                         let shadow = icon("list-video", px(size));
                         control_with(shadow, queue_icon(count, size, theme::zinc_100()), zoom)
                             .id("queue")
-                            .tooltip(tip("Queue"))
+                            .tooltip(theme::tip("Queue"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let open = if this.drawer_open() {
                                     DrawerOpen::Closed
@@ -1127,7 +1127,7 @@ impl PlayerView {
                         };
                         control("users-round", SMALL, color, zoom)
                             .id("watch-together")
-                            .tooltip(tip("Watch together"))
+                            .tooltip(theme::tip("Watch together"))
                             .on_click(
                                 cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::WatchTogether)),
                             )
@@ -1135,7 +1135,7 @@ impl PlayerView {
                     .child(
                         control(fullscreen, SMALL, theme::zinc_100(), zoom)
                             .id("fullscreen")
-                            .tooltip(tip(fullscreen_label))
+                            .tooltip(theme::tip(fullscreen_label))
                             .on_click(|_, window, _| window.toggle_fullscreen()),
                     ),
             )
@@ -1296,7 +1296,7 @@ impl PlayerView {
                 .id(id)
                 // A menu has the name in its heading.
                 .when(self.menus.open.is_none(), |button| {
-                    button.tooltip(tip(label))
+                    button.tooltip(theme::tip(label))
                 })
         };
         let open = self.menus.open;
@@ -1314,7 +1314,7 @@ impl PlayerView {
         let speed = control("gauge", MEDIUM, speed_color, zoom)
             .id("speed")
             .when(open.is_none(), |button| {
-                button.tooltip(tip("Playback speed"))
+                button.tooltip(theme::tip("Playback speed"))
             })
             .when(open == Some(Menu::Speed), |button| button.bg(active_fill()))
             .when(!normal, |button| {
@@ -1704,7 +1704,7 @@ pub fn heading(
         .child(
             control("chevron-left", MEDIUM, theme::zinc_100(), zoom)
                 .id("back")
-                .tooltip(tip("Back"))
+                .tooltip(theme::tip("Back"))
                 .on_click(back),
         )
         .child(
@@ -1773,30 +1773,6 @@ fn control_with(shadow: Svg, glyph: impl IntoElement, zoom: f32) -> Div {
                 )
                 .child(glyph),
         )
-}
-
-struct Tip(&'static str);
-
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .font(theme::ui_font())
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme::zinc_800())
-            .bg(theme::zinc_950())
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .text_color(theme::zinc_200())
-            .child(self.0)
-    }
-}
-
-/// Names a button that only has an icon.
-fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, cx| cx.new(|_| Tip(text)).into()
 }
 
 /// mpv also calls it the end when a source stops sending.
