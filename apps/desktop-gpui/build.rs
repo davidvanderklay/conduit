@@ -1,5 +1,6 @@
-//! On Windows, links the pinned libmpv, puts its DLL next to the binary, and
-//! gives the binary its icon. Elsewhere the linker finds the system's libmpv.
+//! Links the pinned libmpv on Windows and macOS. On Windows it also puts the DLL
+//! next to the binary and gives the binary its icon. On Linux the linker finds
+//! the system's libmpv.
 
 use std::{
     env, fs,
@@ -8,10 +9,32 @@ use std::{
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
     let desktop = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../desktop");
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => windows(&desktop),
+        Ok("macos") => macos(&desktop),
+        _ => {}
+    }
+}
+
+/// The libraries stay where they are. A packaged app has its own copy, which
+/// comes first.
+fn macos(desktop: &Path) {
+    let libmpv = desktop.join("libmpv");
+    let library = libmpv.join("libmpv.2.dylib");
+    assert!(
+        library.exists(),
+        "libmpv is missing; run apps/desktop/scripts/setup-macos.sh"
+    );
+    let libmpv = libmpv.canonicalize().unwrap();
+    println!("cargo:rustc-link-search=native={}", libmpv.display());
+    for path in ["@executable_path/../Frameworks", libmpv.to_str().unwrap()] {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{path}");
+    }
+    println!("cargo:rerun-if-changed={}", library.display());
+}
+
+fn windows(desktop: &Path) {
     embed_details(&desktop.join("icons/icon.ico"));
     let libmpv = desktop.join("libmpv");
     let dll = libmpv.join("libmpv-2.dll");

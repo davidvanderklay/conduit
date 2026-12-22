@@ -17,7 +17,8 @@ base64 = "0.23"
 conduit-core = { path = "../../packages/core" }
 futures = "0.3"
 gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
-gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+# On macOS there is no text without `font-kit`.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 jiff = "0.2"
 libmpv2 = { version = "7", features = ["render"] }
