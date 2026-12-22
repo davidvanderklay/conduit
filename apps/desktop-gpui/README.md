@@ -116,7 +116,9 @@ the controls over it. A new video frame never makes GPUI redraw. X11 is the exce
 - **Windows** (`src/video/windows.rs`): mpv presents with Direct3D 11 into a child window. The child window is
   disabled, so the mouse goes to GPUI. mpv shuts down on its own thread: it destroys its window then, and
   Windows involves the thread that owns the parent, so waiting for it on the UI thread would deadlock.
-- **macOS**: not built. It needs its own version of that file.
+- **macOS** (`src/video/macos.rs`): mpv's OpenGL render API draws into a layer whose view sits below GPUI's, as in the
+  Electron app. GPUI's view covers it, so the mouse goes to GPUI. HDR video is shown brighter than SDR white when the
+  screen can do that. It does not use GPUI's `NativeView`, which takes the mouse and has to be an element of the player.
 
 GPUI normally draws below child windows on Windows. `vendor/gpui_renderer_d3d11` is the 0.3.0 crate with one
 change: `CreateTargetForHwnd(hwnd, true)`. Linux does not compile it. Drop it once GPUI has
@@ -166,4 +168,4 @@ item makes the whole list fail to parse, so this crate parses items one by one.
 
 - `CONDUIT_GPUI_MPV="name=value,..."` sets mpv options.
 - `CONDUIT_GPUI_STATS=1` prints frame counts when a player closes: presented and discarded on Wayland, drawn and
-  skipped on X11, dropped on Windows.
+  skipped on X11, dropped on Windows and macOS.

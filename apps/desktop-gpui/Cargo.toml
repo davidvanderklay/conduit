@@ -56,6 +56,40 @@ rustix = { version = "1", features = ["event", "fs"] }
 x11rb = { version = "0.13", features = ["screensaver"] }
 zbus = "5"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["objc2", "std"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSGraphics",
+    "NSResponder",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+    "std",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "std"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGColorSpace", "std"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["CVBase", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSGeometry",
+    "NSProcessInfo",
+    "NSString",
+    "std",
+] }
+objc2-open-gl = { version = "0.3", default-features = false, features = ["CGLCurrent", "CGLTypes", "std"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "CALayer",
+    "CAOpenGLLayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-video",
+    "objc2-open-gl",
+    "std",
+] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",

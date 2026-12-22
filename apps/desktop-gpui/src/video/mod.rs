@@ -7,7 +7,7 @@
 //! - Linux with Wayland: a subsurface (`wayland.rs`).
 //! - Linux with X11: no surface of its own. GPUI paints each frame (`x11.rs`).
 //! - Windows: a child window that mpv presents into (`windows.rs`).
-//! - macOS: not built. GPUI's `NativeView` is the matching hook.
+//! - macOS: a view with an OpenGL layer (`macos.rs`).
 
 use crate::preferences;
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -27,6 +27,9 @@ use std::{
 mod platform;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
+mod platform;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
 mod platform;
 use platform::Surface;
 
@@ -214,13 +217,17 @@ impl Player {
                 host.destroy();
             }
         });
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("CONDUIT_GPUI_STATS").is_some() {
+            self.print_stats();
+        }
         #[cfg(not(target_os = "windows"))]
         drop(self);
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         return_memory();
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "linux"))]
     fn print_stats(&self) {
         for name in [
             "hwdec-current",
@@ -237,52 +244,56 @@ impl Player {
     /// Runs an mpv command without waiting for it. Some take as long as a
     /// download, so the UI thread must never wait. Failures are logged.
     pub fn command(&self, name: &str, args: &[&str]) {
-        self.send(0, name, args);
+        send(&self.client, 0, name, args);
     }
 
     /// Downloads and selects a subtitle. `request` must be new and not 0. The
     /// track list or `Snapshot::failed_subtitle` tells how it went.
     pub fn add_subtitle(&self, request: u64, url: &str, title: &str, lang: &str) {
-        self.send(request, "sub-add", &[url, "select", title, lang]);
+        send(
+            &self.client,
+            request,
+            "sub-add",
+            &[url, "select", title, lang],
+        );
     }
 
     /// Stops a subtitle download, so it cannot replace a newer choice.
     pub fn cancel_subtitle(&self, request: u64) {
         unsafe { libmpv2_sys::mpv_abort_async_command(self.client.ctx.as_ptr(), request) };
     }
-
-    fn send(&self, request: u64, name: &str, args: &[&str]) {
-        // mpv copies the arguments, so they only need to live for this call. A
-        // string with a NUL inside cannot be sent.
-        let Ok(words) = std::iter::once(&name)
-            .chain(args)
-            .map(|word| CString::new(*word))
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            return;
-        };
-        let mut words: Vec<_> = words.iter().map(|word| word.as_ptr()).collect();
-        words.push(std::ptr::null());
-        let status = unsafe {
-            libmpv2_sys::mpv_command_async(
-                self.client.ctx.as_ptr(),
-                request,
-                words.as_mut_ptr().cast(),
-            )
-        };
-        if status < 0 {
-            eprintln!("mpv did not accept {name}: {}", error_text(status));
-        }
-    }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.surface.stop();
         // Ends the event thread and unblocks the renderer.
         self.command("quit", &[]);
         if let Some(events) = self.events.take() {
             let _ = events.join();
         }
+    }
+}
+
+/// `request` comes back with mpv's reply.
+fn send(client: &Mpv, request: u64, name: &str, args: &[&str]) {
+    // mpv copies the arguments, so they only need to live for this call. A
+    // string with a NUL inside cannot be sent.
+    let Ok(words) = std::iter::once(&name)
+        .chain(args)
+        .map(|word| CString::new(*word))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return;
+    };
+    let mut words: Vec<_> = words.iter().map(|word| word.as_ptr()).collect();
+    words.push(std::ptr::null());
+    let status = unsafe {
+        libmpv2_sys::mpv_command_async(client.ctx.as_ptr(), request, words.as_mut_ptr().cast())
+    };
+    if status < 0 {
+        eprintln!("mpv did not accept {name}: {}", error_text(status));
     }
 }
 
