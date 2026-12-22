@@ -179,12 +179,12 @@ internal fun MobileLibraryScreen(
     }
     val gridColumns = mediaGridColumns(windowWidthDp)
 
-    Column(modifier.statusBarsPadding()) {
-        Spacer(Modifier.height(mainTopBarHeight(LocalDensity.current.fontScale) + 8.dp))
-        Box(Modifier.fillMaxSize()) {
+    val filtersTop = headerBottom() + 6.dp
+    val gridTop = filtersTop + 50.dp
+    Box(modifier.fillMaxSize()) {
         // Same header pattern as Discover: each filter starts on a grid column, page tools end on the gutter.
-        // It floats above the grid so posters scroll under the glass filters.
-        BoxWithConstraints(Modifier.zIndex(1f).padding(start = PageGutter, end = PageGutter, top = 4.dp, bottom = 6.dp)) {
+        // It floats above the grid so posters scroll under the glass filters and the app header.
+        BoxWithConstraints(Modifier.zIndex(1f).padding(start = PageGutter, end = PageGutter, top = filtersTop)) {
             // Phone grids are three columns with 10dp gutters, so column two starts one column plus a gutter in.
             val columnStart = (maxWidth - 20.dp) / 3 + 10.dp
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -218,22 +218,23 @@ internal fun MobileLibraryScreen(
         }
         // When the sync notice shows it sits under the filters and the grid starts below it.
         val syncNoticeVisible = syncState.issue != null || syncState.offline
+        val emptyTop = if (syncNoticeVisible) 0.dp else filtersTop
         Column(Modifier.fillMaxSize()) {
-        SyncStatusRow(syncState, onRetry, Modifier.padding(top = 54.dp))
+        SyncStatusRow(syncState, onRetry, Modifier.padding(top = gridTop))
         val ordered = items
         if (snapshot == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(Res.string.sync_loading)) }
+            Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { Text(stringResource(Res.string.sync_loading)) }
         } else if (loadingStatus || ordered == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
+            Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { LoadingIndicator() }
         } else if (ordered.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(top = emptyTop).padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.library_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyVerticalGrid(
                 state = gridState,
                 columns = gridColumns,
-                contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = if (syncNoticeVisible) 4.dp else 54.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = if (syncNoticeVisible) 4.dp else gridTop, bottom = 112.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -254,7 +255,6 @@ internal fun MobileLibraryScreen(
                     )
                 }
             }
-        }
         }
         }
     }
@@ -509,12 +509,12 @@ internal fun SearchDiscoverScreen(
         gridState.scrollToItem(0)
     }
 
-    Column(modifier.fillMaxSize().statusBarsPadding()) {
-        Spacer(Modifier.height(mainTopBarHeight(LocalDensity.current.fontScale) + 8.dp))
-        if (query.isBlank()) Box(Modifier.fillMaxSize()) {
-            // The filters float above the grid so posters scroll under the glass.
+    val filtersTop = headerBottom() + 8.dp
+    Box(modifier.fillMaxSize()) {
+        if (query.isBlank()) {
+            // The filters float above the grid so posters scroll under the glass and the app header.
             Row(
-                Modifier.zIndex(1f).fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 2.dp),
+                Modifier.zIndex(1f).fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = filtersTop),
                 // Three equal slots with the grid's 10dp gutter, so each filter sits over a column.
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -552,15 +552,15 @@ internal fun SearchDiscoverScreen(
                 )
             }
             when {
-                discoverLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
-                selected == null -> EmptyBrowseState("No discover catalogs available.")
-                discoverError != null -> EmptyBrowseState(discoverError!!)
-                discoverItems.isEmpty() -> EmptyBrowseState("This catalog returned no titles.")
+                discoverLoading -> Box(Modifier.fillMaxSize().padding(top = filtersTop), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                selected == null -> EmptyBrowseState("No discover catalogs available.", Modifier.padding(top = filtersTop))
+                discoverError != null -> EmptyBrowseState(discoverError!!, Modifier.padding(top = filtersTop))
+                discoverItems.isEmpty() -> EmptyBrowseState("This catalog returned no titles.", Modifier.padding(top = filtersTop))
                 else -> LazyVerticalGrid(
                     state = gridState,
                     columns = if (windowWidth >= 600.dp) GridCells.Adaptive(150.dp) else EqualColumns(3),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = 58.dp, bottom = 112.dp),
+                    contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = filtersTop + 52.dp, bottom = 112.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -600,7 +600,7 @@ internal fun SearchDiscoverScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 // The first group header sits where Home's first shelf title does.
-                contentPadding = PaddingValues(top = 22.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(top = headerBottom() + 24.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 if (searchLoading) item {
@@ -708,15 +708,13 @@ private fun RowScope.CompactFilterMenu(
     }
 }
 
-// Glass surfaces shared by the browse filters; the fill and edge match the floating bottom bar.
+// The browse filters use the same glass fill and edge as the floating bottom bar.
 private val GlassPillShape = RoundedCornerShape(20.dp)
-private val GlassFill = Color(0xDD202023)
 private val GlassMenuFill = Color(0xF2242428)
-private val GlassEdge = Color.White.copy(alpha = .12f)
 
 @Composable
-private fun EmptyBrowseState(message: String) {
-    Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+private fun EmptyBrowseState(message: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

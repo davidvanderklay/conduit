@@ -1,6 +1,7 @@
 package media.conduit.mobile
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 
 /**
  * Filled pill search field used by the catalog top bar and settings search. It is Material's field decoration
  * with no vertical content padding, so the text stays centered at [mainTopBarHeight], where the stock 56dp
- * OutlinedTextField would clip it. Size it through [modifier].
+ * OutlinedTextField would clip it. Size it through [modifier]. [shortPlaceholder] replaces a hint that does not fit,
+ * and [quietColor] is for the hint and icons.
  */
 @Composable
 internal fun PillSearchField(
@@ -32,14 +35,22 @@ internal fun PillSearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    shortPlaceholder: String = placeholder,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    quietColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val container = MaterialTheme.colorScheme.surfaceContainer
     val colors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = container,
-        unfocusedContainerColor = container,
+        focusedContainerColor = containerColor,
+        unfocusedContainerColor = containerColor,
         focusedBorderColor = Color.Transparent,
         unfocusedBorderColor = Color.Transparent,
+        focusedPlaceholderColor = quietColor,
+        unfocusedPlaceholderColor = quietColor,
+        focusedLeadingIconColor = quietColor,
+        unfocusedLeadingIconColor = quietColor,
+        focusedTrailingIconColor = quietColor,
+        unfocusedTrailingIconColor = quietColor,
     )
     BasicTextField(
         value = value,
@@ -58,7 +69,14 @@ internal fun PillSearchField(
                 visualTransformation = VisualTransformation.None,
                 interactionSource = interaction,
                 // The hint is a step quieter than an entered query.
-                placeholder = { Text(placeholder, maxLines = 1, style = MaterialTheme.typography.bodyMedium) },
+                placeholder = {
+                    val style = MaterialTheme.typography.bodyMedium
+                    val measurer = rememberTextMeasurer(cacheSize = 1)
+                    BoxWithConstraints {
+                        val fits = measurer.measure(placeholder, style, maxLines = 1).size.width <= constraints.maxWidth
+                        Text(if (fits) placeholder else shortPlaceholder, maxLines = 1, style = style)
+                    }
+                },
                 // Nudged 2dp so the glyph lines up with the 16dp-inset row icons in settings cards below.
                 leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.offset(x = 2.dp).size(20.dp)) },
                 trailingIcon = if (value.isNotBlank()) {{
