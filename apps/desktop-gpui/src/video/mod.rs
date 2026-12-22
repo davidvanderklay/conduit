@@ -161,6 +161,10 @@ impl Player {
                 host.destroy();
             }
         });
+        #[cfg(not(target_os = "windows"))]
+        drop(self);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        return_memory();
     }
 
     #[cfg(target_os = "windows")]
@@ -298,6 +302,16 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
     })
     .map_err(mpv_error)
     .context("could not start libmpv")
+}
+
+/// Gives freed memory back to the system. glibc keeps what mpv's threads freed,
+/// which is about a gigabyte after a few videos.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn return_memory() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    std::thread::spawn(|| unsafe { malloc_trim(0) });
 }
 
 fn use_c_numeric_locale() {
