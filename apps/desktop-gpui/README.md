@@ -1,7 +1,7 @@
 # Conduit desktop in GPUI (experiment)
 
-A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux with
-Wayland and on Windows. It has its own workspace, lockfile and dev shell, so no existing build includes it.
+A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux and
+on Windows. It has its own workspace, lockfile and dev shell, so no existing build includes it.
 
 ## Running it
 
@@ -14,7 +14,8 @@ nix develop ./apps/desktop-gpui -c cargo run --release --manifest-path apps/desk
 ```
 
 Run it from a terminal on your desktop. Elsewhere, such as the T3 Code terminal, put
-`WAYLAND_DISPLAY=wayland-0` before the command. The app needs it to find your desktop.
+`WAYLAND_DISPLAY=wayland-0` before the command. The app needs it to find your desktop. Under X11 it is
+`DISPLAY=:0`.
 
 ### Windows
 
@@ -64,9 +65,12 @@ video closes. It is a separate program so that this app does not have to build a
 ## How video works
 
 mpv draws on its own thread into a surface that sits below the transparent GPUI window, and the system blends
-the controls over it. A new video frame never makes GPUI redraw.
+the controls over it. A new video frame never makes GPUI redraw. X11 is the exception.
 
-- **Linux** (`src/video/wayland.rs`): mpv's OpenGL render API draws into a Wayland subsurface.
+- **Linux with Wayland** (`src/video/wayland.rs`): mpv's OpenGL render API draws into a subsurface.
+- **Linux with X11** (`src/video/x11.rs`): GPUI uses this when there is no Wayland. mpv draws off screen, and
+  GPUI paints every frame. Blending two windows would need a compositor, which many window managers do not have.
+  1080p60 costs about a fifth of a CPU core. 4K60 in a 4K window costs a whole one and drops a few frames.
 - **Windows** (`src/video/windows.rs`): mpv presents with Direct3D 11 into a child window. The child window is
   disabled, so the mouse goes to GPUI. mpv shuts down on its own thread: it destroys its window then, and
   Windows involves the thread that owns the parent, so waiting for it on the UI thread would deadlock.
@@ -118,5 +122,5 @@ item makes the whole list fail to parse, so this crate parses items one by one.
 ## Test hooks
 
 - `CONDUIT_GPUI_MPV="name=value,..."` sets mpv options.
-- `CONDUIT_GPUI_STATS=1` prints frame counts when a player closes: presented and discarded on Linux, dropped on
-  Windows.
+- `CONDUIT_GPUI_STATS=1` prints frame counts when a player closes: presented and discarded on Wayland, drawn and
+  skipped on X11, dropped on Windows.

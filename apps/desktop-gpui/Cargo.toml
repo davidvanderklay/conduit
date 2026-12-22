@@ -41,12 +41,15 @@ uuid = { version = "1", features = ["v4"] }
 gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+glow = "0.18"
 khronos-egl = { version = "6", features = ["static"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-egl = "0.32"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 rustix = { version = "1", features = ["event", "fs"] }
+x11rb = { version = "0.13", features = ["screensaver"] }
+zbus = "5"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

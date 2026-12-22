@@ -5,7 +5,7 @@
 //! the controls stay on top. That needs the patched renderer in `vendor`.
 
 use anyhow::{Context as _, Result, bail};
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Window};
 use libmpv2::Mpv;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
@@ -66,7 +66,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn new(mpv: Arc<Mpv>, window: &Window) -> Result<Self> {
+    pub fn new(mpv: Arc<Mpv>, window: &Window, _: &mut App) -> Result<Self> {
         let RawWindowHandle::Win32(parent) = HasWindowHandle::window_handle(window)?.as_raw()
         else {
             bail!("video needs a Win32 window");
@@ -83,7 +83,7 @@ impl Surface {
         })
     }
 
-    pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+    pub fn place(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let scale = window.scale_factor();
         let pixels = |length: Pixels| (f32::from(length) * scale).round() as i32;
         let next = [

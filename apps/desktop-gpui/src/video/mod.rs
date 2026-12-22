@@ -1,16 +1,17 @@
-//! libmpv playback in a surface below a transparent GPUI window.
+//! libmpv playback, mostly in a surface below a transparent GPUI window.
 //!
 //! GPUI draws the controls and leaves the video area transparent. mpv draws on
 //! its own thread into its own native surface, so a new video frame never makes
 //! GPUI redraw. Each platform supplies one `Surface`:
 //!
-//! - Linux: a Wayland subsurface (`wayland.rs`).
+//! - Linux with Wayland: a subsurface (`wayland.rs`).
+//! - Linux with X11: no surface of its own. GPUI paints each frame (`x11.rs`).
 //! - Windows: a child window that mpv presents into (`windows.rs`).
 //! - macOS: not built. GPUI's `NativeView` is the matching hook.
 
 use crate::preferences;
 use anyhow::{Context as _, Result, anyhow, bail};
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Window};
 use libmpv2::Mpv;
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -22,7 +23,7 @@ use std::{
 };
 
 #[cfg(target_os = "linux")]
-#[path = "wayland.rs"]
+#[path = "linux.rs"]
 mod platform;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
@@ -148,9 +149,9 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn open(source: &Source, window: &Window) -> Result<Self> {
+    pub fn open(source: &Source, window: &Window, cx: &mut App) -> Result<Self> {
         let mpv = Arc::new(create_mpv(source)?);
-        let surface = Surface::new(mpv.clone(), window)?;
+        let surface = Surface::new(mpv.clone(), window, cx)?;
 
         let snapshot = Arc::new(Mutex::new(Snapshot {
             volume: source.volume.unwrap_or(100.0),
@@ -189,7 +190,7 @@ impl Player {
 
     /// Moves the video to `bounds`. Call this while painting: the new position
     /// takes effect with the GPUI frame being drawn.
-    pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+    pub fn place(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         self.surface.place(bounds, window);
     }
 

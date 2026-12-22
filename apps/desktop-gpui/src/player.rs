@@ -370,7 +370,7 @@ impl PlayerView {
 
     fn open(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
         self.url = source.url.clone();
-        match Player::open(source, window) {
+        match Player::open(source, window, cx) {
             Ok(player) => {
                 let changes = player.changes();
                 self.updates = Some(cx.spawn_in(window, async move |this, cx| {
@@ -1569,12 +1569,12 @@ impl Render for PlayerView {
             }))
             .child(
                 canvas(
-                    move |bounds, window, cx| {
+                    |_, _, _| {},
+                    move |bounds, _, window, cx| {
                         if let Some(player) = &this.read(cx).player {
                             player.place(bounds, window);
                         }
                     },
-                    |_, _, _, _| {},
                 )
                 .absolute()
                 .inset_0(),

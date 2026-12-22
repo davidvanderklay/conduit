@@ -1004,6 +1004,7 @@ dependencies = [
  "base64 0.23.1",
  "conduit-core",
  "futures",
+ "glow",
  "gpui",
  "gpui_platform",
  "image",
@@ -1030,6 +1031,8 @@ dependencies = [
  "wayland-egl",
  "wayland-protocols",
  "windows 0.62.2",
+ "x11rb",
+ "zbus 5.19.0",
 ]
 
 [[package]]
