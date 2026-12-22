@@ -3,6 +3,7 @@
 //! `conduit-gpui` signs in to a server. `conduit-gpui <file or URL>` only plays
 //! that file.
 
+mod addons_page;
 mod api;
 mod browser_sign_in;
 mod calendar;
@@ -22,6 +23,7 @@ mod page;
 mod player;
 mod posters;
 mod profiles;
+mod prompt;
 mod queue;
 mod queue_panel;
 mod scrollbar;
@@ -34,6 +36,7 @@ mod theme;
 mod up_next;
 mod video;
 
+use addons_page::{AddonsPage, Installed};
 use anyhow::{Context as _, Result};
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
 use calendar::Calendar;
@@ -81,6 +84,8 @@ struct Conduit {
     create_profile: Option<Entity<CreateProfile>>,
     /// Opens a profile. Replacing it cancels the previous one.
     connecting: Task<()>,
+    /// Home and Discover show add-ons that have changed since.
+    outdated: bool,
     /// The sidebar entry under the mouse, which shows its label.
     hovered: Option<&'static str>,
 }
@@ -98,24 +103,30 @@ enum Section {
     Discover,
     Library(Entity<LibraryPage>),
     Calendar(Entity<Calendar>),
+    Addons(Entity<AddonsPage>),
 }
 
 /// The sidebar's entries: icon and label.
-const SECTIONS: [(&str, &str); 4] = [
+const SECTIONS: [(&str, &str); 5] = [
     ("house", "Home"),
     ("compass", "Discover"),
     ("library", "Library"),
     ("calendar-days", "Calendar"),
+    ("puzzle", "Add-ons"),
 ];
+/// Places in `SECTIONS` that other pages open.
+const DISCOVER: usize = 1;
+const ADDONS: usize = 4;
 
 impl Section {
     /// Its place in `SECTIONS`.
     fn index(&self) -> usize {
         match self {
             Self::Home => 0,
-            Self::Discover => 1,
+            Self::Discover => DISCOVER,
             Self::Library(_) => 2,
             Self::Calendar(_) => 3,
+            Self::Addons(_) => ADDONS,
         }
     }
 }
@@ -128,6 +139,8 @@ struct Account {
     api: Api,
     accounts: Arc<Accounts>,
     profile: Arc<Profile>,
+    /// Also those that are turned off.
+    addons: Arc<[Addon]>,
     queue: Entity<Queue>,
     library: Entity<Library>,
     search: Entity<Search>,
@@ -154,6 +167,7 @@ impl Conduit {
             profile_menu: None,
             create_profile: None,
             connecting: Task::ready(()),
+            outdated: false,
             hovered: None,
         };
         menu::observe(cx);
@@ -274,6 +288,10 @@ impl Conduit {
                 this.close_profile_menu(cx);
                 this.open_create_profile(window, cx);
             }
+            MenuEvent::AddOns => {
+                this.close_profile_menu(cx);
+                this.navigate(ADDONS, window, cx);
+            }
             MenuEvent::SignOut => this.sign_out(window, cx),
             MenuEvent::Close => this.close_profile_menu(cx),
         })
@@ -342,6 +360,8 @@ impl Conduit {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let installed = addons;
+        let addons = enabled(&installed);
         let queue = cx.new(|cx| Queue::new(api.clone(), profile.clone(), cx));
         cx.observe(&queue, |this, _, cx| {
             this.update_up_next(cx);
@@ -372,33 +392,73 @@ impl Conduit {
             api,
             accounts,
             profile,
+            addons: installed,
             queue,
             library,
             search,
         };
         self.page = Page::Home(home, account);
+        self.outdated = false;
         self.profile_menu = None;
         self.create_profile = None;
         // Its page belongs to the previous profile.
         self.navigate(self.section.index(), window, cx);
     }
 
+    fn set_addons(&mut self, installed: Arc<[Addon]>, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &mut self.page else {
+            return;
+        };
+        let (old, new) = (enabled(&account.addons), enabled(&installed));
+        account.addons = installed;
+        if old == new {
+            return;
+        }
+        let account = account.clone();
+        account
+            .library
+            .update(cx, |library, cx| library.set_addons(new.clone(), cx));
+        account
+            .search
+            .update(cx, |search, cx| search.set_addons(new, cx));
+        self.outdated = true;
+        // One can leave before the change is through.
+        if !matches!(self.section, Section::Addons(_)) {
+            self.rebuild(cx);
+        }
+    }
+
+    /// Loads Home and Discover again if add-ons have changed.
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.outdated) {
+            return;
+        }
+        let Page::Home(home, account) = &mut self.page else {
+            return;
+        };
+        let (library, posters) = (&account.library, &account.posters);
+        *home = cx.new(|cx| Home::new(&account.profile, library.clone(), posters.clone(), cx));
+        account.discover = cx.new(|cx| Discover::new(library, posters.clone(), cx));
+        cx.notify();
+    }
+
     /// Opens one of `SECTIONS`, also from search results.
     fn navigate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.rebuild(cx);
         let Page::Home(_, account) = &self.page else {
             return;
         };
         let account = account.clone();
         account.search.update(cx, |search, cx| search.close(cx));
         self.section = match index {
-            1 => Section::Discover,
+            DISCOVER => Section::Discover,
             2 => {
                 let Account {
                     library, posters, ..
                 } = account;
                 let page = cx.new(|cx| LibraryPage::new(library, posters, cx));
                 cx.subscribe_in(&page, window, |this, _, _: &Browse, window, cx| {
-                    this.navigate(1, window, cx);
+                    this.navigate(DISCOVER, window, cx);
                 })
                 .detach();
                 Section::Library(page)
@@ -408,6 +468,24 @@ impl Conduit {
                     library, posters, ..
                 } = account;
                 Section::Calendar(cx.new(|cx| Calendar::new(library, posters, cx)))
+            }
+            ADDONS => {
+                let Account {
+                    api,
+                    profile,
+                    addons,
+                    ..
+                } = account;
+                let id = profile.id.clone();
+                let page = cx.new(|cx| AddonsPage::new(api, profile, addons, cx));
+                cx.subscribe(&page, move |this, _, Installed(addons), cx| {
+                    // A late answer may be for the previous profile.
+                    if matches!(&this.page, Page::Home(_, account) if account.profile.id == id) {
+                        this.set_addons(addons.clone(), cx);
+                    }
+                })
+                .detach();
+                Section::Addons(page)
             }
             _ => Section::Home,
         };
@@ -837,6 +915,7 @@ impl Conduit {
                         Section::Discover => page.child(account.discover.clone()),
                         Section::Library(library) => page.child(library.clone()),
                         Section::Calendar(calendar) => page.child(calendar.clone()),
+                        Section::Addons(addons) => page.child(addons.clone()),
                     }
                 }));
         let drawer = self.queue_panel.clone().map(|panel| {
@@ -945,6 +1024,11 @@ impl Render for Conduit {
     }
 }
 
+fn enabled(addons: &[Addon]) -> Arc<[Addon]> {
+    let enabled = addons.iter().filter(|addon| addon.enabled);
+    enabled.cloned().collect()
+}
+
 /// Checks for a display and undoes the dev shell's library path.
 #[cfg(target_os = "linux")]
 fn prepare_linux() {
@@ -980,6 +1064,7 @@ fn main() {
             details::bind_keys(cx);
             queue_panel::bind_keys(cx);
             menu::bind_keys(cx);
+            prompt::install(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()

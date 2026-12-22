@@ -87,6 +87,57 @@ pub fn header(
         .child(div().flex_none().child(actions))
 }
 
+/// A titled block of a page: the title and `actions` are above the content.
+pub fn section(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    actions: impl IntoElement,
+    content: impl IntoElement,
+) -> Div {
+    let description = description.into();
+    let title = div()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .font_weight(theme::SEMIBOLD)
+                .text_color(theme::zinc_100())
+                .child(title.into()),
+        )
+        .when(!description.is_empty(), |title| {
+            title.child(
+                div()
+                    .mt(px(2.))
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .text_color(theme::zinc_400())
+                    .child(description),
+            )
+        });
+    div()
+        .child(
+            div()
+                .mb(px(8.))
+                .flex()
+                .items_end()
+                .justify_between()
+                .gap(px(16.))
+                .child(title)
+                .child(actions),
+        )
+        .child(content)
+}
+
+/// The box around a section's content.
+pub fn card() -> Div {
+    div()
+        .rounded(px(16.))
+        .border_1()
+        .border_color(theme::zinc_800())
+        .bg(theme::zinc_900())
+}
+
 /// Says why a page has nothing to show.
 pub fn message(
     name: &'static str,

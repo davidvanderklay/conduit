@@ -74,6 +74,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Discover | `discover-view.tsx` in `components` | not compared | full |
 | Calendar | `calendar.ts` | not compared | full |
 | Switching and adding profiles | `profile-preference.ts` | not compared | full, a color of your own is typed instead of picked |
+| Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |

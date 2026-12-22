@@ -65,6 +65,12 @@ impl Search {
         }
     }
 
+    pub fn set_addons(&mut self, addons: Arc<[Addon]>, cx: &mut Context<Self>) {
+        self.addons = addons;
+        // The same search may find something else now.
+        self.start(self.query.clone(), cx);
+    }
+
     pub fn is_open(&self, cx: &gpui::App) -> bool {
         !self.field.read(cx).text().is_empty()
     }

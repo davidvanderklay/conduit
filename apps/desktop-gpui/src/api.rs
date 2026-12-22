@@ -16,6 +16,7 @@ use conduit_core::{
     AddonManifest, CatalogItem, ExtraArg, PlaybackSource, ResourceRequest, Stream,
     home::HomeRowSetting,
     media::{self, Progress},
+    parse_manifest_json,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -115,7 +116,7 @@ pub struct ProfileValues {
     pub copy_addons_from_profile_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Addon {
     pub id: String,
@@ -333,17 +334,50 @@ impl Api {
         Ok(self.receive::<Created>(request).await?.profile.id)
     }
 
+    /// All of a profile's add-ons, also those that are turned off.
     pub async fn addons(&self, profile: &str) -> Result<Vec<Addon>> {
         #[derive(Deserialize)]
         struct Addons {
             addons: Vec<Addon>,
         }
         let addons: Addons = self.get(format!("/v1/profiles/{profile}/addons")).await?;
-        Ok(addons
-            .addons
-            .into_iter()
-            .filter(|addon| addon.enabled)
-            .collect())
+        Ok(addons.addons)
+    }
+
+    /// Reads the add-on's manifest and installs it for a profile.
+    pub async fn install_addon(&self, profile: &str, url: String) -> Result<()> {
+        if Url::parse(&url).is_err() {
+            bail!("Enter a complete URL, such as https://addon.example/manifest.json.");
+        }
+        let request = HTTP.get(&url);
+        let manifest = on_runtime(async move {
+            let response = request.send().await.context("Could not reach the add-on")?;
+            if !response.status().is_success() {
+                bail!(
+                    "The add-on responded with status {}.",
+                    response.status().as_u16()
+                );
+            }
+            Ok(parse_manifest_json(&response.text().await?)?)
+        })
+        .await?;
+        let manifest = without_nulls(serde_json::to_value(manifest)?);
+        let path = format!("/v1/profiles/{profile}/addons");
+        let request = self.request(Method::POST, &path);
+        self.send(request.json(&json!({ "manifestUrl": url, "manifest": manifest })))
+            .await
+    }
+
+    /// Changes `enabled` or `position`.
+    pub async fn update_addon(&self, profile: &str, addon: &str, values: Value) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/addons/{addon}");
+        self.send(self.request(Method::PATCH, &path).json(&values))
+            .await
+    }
+
+    pub async fn uninstall_addon(&self, profile: &str, addon: &str) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/addons/{addon}");
+        self.send(self.request(Method::DELETE, &path)).await
     }
 
     /// `view` is `continue` or `status`.

@@ -88,6 +88,7 @@ impl Home {
             error: None,
         };
         home.load_rows(cx);
+        home.update_continue_cards(cx);
         home
     }
 

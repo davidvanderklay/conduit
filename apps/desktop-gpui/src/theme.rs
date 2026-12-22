@@ -3,9 +3,9 @@
 
 use anyhow::Result;
 use gpui::{
-    App, AssetSource, Div, Font, FontFeatures, FontWeight, Image, ImageFormat, IntoElement,
-    LineCap, PathBuilder, PathStyle, Pixels, Rgba, SharedString, Stateful, StrokeOptions, Svg,
-    canvas, div, font, img, point, prelude::*, px, rgb, svg,
+    App, AssetSource, Div, ElementId, Font, FontFeatures, FontWeight, Image, ImageFormat,
+    IntoElement, LineCap, PathBuilder, PathStyle, Pixels, Rgba, SharedString, Stateful,
+    StrokeOptions, Svg, canvas, div, font, img, point, prelude::*, px, rgb, svg,
 };
 use std::{
     borrow::Cow,
@@ -40,7 +40,9 @@ colors! {
     emerald_950 = 0x002c22,
     red_200 = 0xffc9c9,
     red_300 = 0xffa2a2,
+    red_400 = 0xff6467,
     red_500 = 0xfb2c36,
+    red_900 = 0x82181a,
     red_950 = 0x460809,
     // Chromium's dark scrollbar on Windows.
     scrollbar = 0x9f9f9f,
@@ -88,22 +90,62 @@ pub fn google_mark(size: impl Into<Pixels>) -> impl IntoElement {
 }
 
 /// The amber button.
-pub fn button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
     filled_button(id, amber_400(), amber_300()).child(label)
 }
 
 /// The grey button.
-pub fn secondary_button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+pub fn secondary_button(id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
     filled_button(id, zinc_800(), zinc_700())
         .text_color(zinc_100())
         .child(label)
 }
 
 /// The button without a fill.
-pub fn ghost_button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+pub fn ghost_button(id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
     filled_button(id, alpha(zinc_800(), 0.), zinc_800())
         .text_color(zinc_300())
         .child(label)
+}
+
+/// The red button.
+pub fn destructive_button(id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
+    filled_button(id, red_950(), red_900())
+        .text_color(red_200())
+        .child(label)
+}
+
+/// Makes one of the buttons above smaller.
+pub fn small(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .h(px(32.))
+        .px(px(12.))
+        .rounded(px(6.))
+        .text_size(px(12.))
+}
+
+/// A square button that only has an icon.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: impl IntoElement,
+    enabled: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .map(|button| {
+            if enabled {
+                button.cursor_pointer().hover(|b| b.bg(zinc_800()))
+            } else {
+                button.opacity(0.5)
+            }
+        })
+        .child(icon)
 }
 
 /// Shows whether a setting is on. The row around it takes the click.
@@ -129,7 +171,7 @@ pub fn light_button(id: &'static str) -> Stateful<Div> {
     filled_button(id, white(), zinc_100())
 }
 
-fn filled_button(id: &'static str, fill: Rgba, hovered: Rgba) -> Stateful<Div> {
+fn filled_button(id: impl Into<ElementId>, fill: Rgba, hovered: Rgba) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(40.))
@@ -159,6 +201,8 @@ macro_rules! icons {
 }
 
 icons![
+    "arrow-down",
+    "arrow-up",
     "baby",
     "bookmark",
     "calendar-days",
@@ -194,6 +238,8 @@ icons![
     "play",
     "play-filled",
     "plus",
+    "puzzle",
+    "refresh-cw",
     "rotate-ccw",
     "search",
     "skip-forward",

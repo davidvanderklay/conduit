@@ -106,6 +106,13 @@ impl Library {
         self.addons.clone()
     }
 
+    /// Titles that no add-on knew are looked up again.
+    pub fn set_addons(&mut self, addons: Arc<[Addon]>, cx: &mut Context<Self>) {
+        self.addons = addons;
+        self.metas.retain(|_, known| known.meta.is_some());
+        cx.notify();
+    }
+
     pub fn items(&self) -> Option<&[LibraryItem]> {
         self.items.as_deref()
     }
@@ -193,15 +200,16 @@ impl Library {
             return;
         }
         self.lookups += 1;
-        let addons = self.addons.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 let next = this.update(cx, |this, _| {
                     let next = this.wanted.pop_front();
                     this.lookups -= usize::from(next.is_none());
-                    next
+                    Some((next?, this.addons.clone()))
                 });
-                let Ok(Some(item)) = next else { return };
+                let Ok(Some((item, addons))) = next else {
+                    return;
+                };
                 let meta = load_meta(&addons, &item).await;
                 let _ = this.update(cx, |this, cx| {
                     let key = self::key(&item);

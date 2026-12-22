@@ -71,7 +71,7 @@ pub fn avatar(profile: &Profile, size: f32, text: f32) -> Div {
         .child(initial(&profile.name))
 }
 
-fn initial(name: &str) -> String {
+pub fn initial(name: &str) -> String {
     let first = name.trim().chars().next();
     first.map_or("?".into(), |letter| letter.to_uppercase().to_string())
 }
@@ -137,6 +137,7 @@ pub fn trigger(profile: &Profile, open: bool) -> Stateful<Div> {
 pub enum MenuEvent {
     Select(String),
     Create,
+    AddOns,
     SignOut,
     Close,
 }
@@ -281,7 +282,7 @@ impl Render for ProfileMenu {
             short
         };
         // Leaves room for the rest of the menu in a short window.
-        let room = f32::from(window.viewport_size().height) - 380.;
+        let room = f32::from(window.viewport_size().height) - 420.;
         let height = (listed.len() as f32 * ROW).min(room.clamp(ROW, 320.));
         let rows: Vec<_> = listed.iter().map(|p| self.row(p, cx)).collect();
         let rows = div()
@@ -339,7 +340,7 @@ impl Render for ProfileMenu {
             .rounded(px(16.))
             .p(px(9.))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(MenuEvent::Create)));
-        let action = |id: &'static str, label: &'static str| {
+        let action = |id: &'static str, label: &'static str, event: fn() -> MenuEvent| {
             div()
                 .id(id)
                 .group("action")
@@ -360,6 +361,7 @@ impl Render for ProfileMenu {
                         .group_hover("action", |icon| icon.text_color(theme::white())),
                 )
                 .child(label)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
         };
         div()
             .key_context("Menu")
@@ -401,10 +403,8 @@ impl Render for ProfileMenu {
                             .text_color(theme::zinc_500())
                             .child(self.accounts.email.clone()),
                     )
-                    .child(
-                        action("log-out", "Log out")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(MenuEvent::SignOut))),
-                    ),
+                    .child(action("puzzle", "Add-ons", || MenuEvent::AddOns))
+                    .child(action("log-out", "Log out", || MenuEvent::SignOut)),
             )
     }
 }
