@@ -5,7 +5,7 @@ use gpui::{
     App, Bounds, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Rgba, canvas, div, prelude::*, px, relative,
 };
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 pub struct Look {
     /// The height of the track, and the size of the thumb.
@@ -93,13 +93,18 @@ pub fn slider(
                         return;
                     }
                     let follow = drag.clone();
+                    // These listeners stay until the next frame. A move that comes
+                    // before it, but after the mouse was let go, is not a drag.
+                    let ended = Rc::new(Cell::new(false));
+                    let over = ended.clone();
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                        if phase.capture() {
+                        if phase.capture() && !over.get() {
                             follow(at(event.position.x), false, cx);
                         }
                     });
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                         if phase.capture() {
+                            ended.set(true);
                             drag(at(event.position.x), true, cx);
                         }
                     });
