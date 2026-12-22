@@ -65,7 +65,7 @@ pub fn finding_source(
 ) -> Div {
     page(artwork, title, window, cx).child(player::top_row().child(player::heading(
         title.to_owned().into(),
-        "Loading saved stream…".into(),
+        player::detail("Loading saved stream…", player::zoom(window)),
         back,
         player::zoom(window),
     )))

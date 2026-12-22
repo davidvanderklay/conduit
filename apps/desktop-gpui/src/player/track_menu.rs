@@ -2,7 +2,7 @@
 //! `electron-player-overlay.tsx` and `subtitle-sync-by-ear.tsx` in
 //! `apps/web/src/components`.
 
-use super::{BUTTON, BUTTON_GAP, Choice, PlayerView, SIDE, zoom};
+use super::{BUTTON, BUTTON_GAP, Choice, PlayerView, SIDE, SOURCE_BUTTON, zoom};
 use crate::{
     api::Subtitle,
     languages::Choices,
@@ -23,6 +23,7 @@ use gpui::{
 use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 736.;
+const SOURCES_WIDTH: f32 = 400.;
 /// Of the columns in the subtitle menu.
 const HEIGHT: f32 = 320.;
 const PADDING: f32 = 8.;
@@ -38,6 +39,7 @@ pub enum Menu {
     Audio,
     Subtitles,
     Speed,
+    Sources,
 }
 
 pub struct AddonSubtitle {
@@ -313,12 +315,14 @@ impl PlayerView {
             Menu::Subtitles => ("Subtitles", WIDTH, 1.),
             Menu::Audio => ("Audio", WIDTH, 2.),
             Menu::Speed => ("Playback speed", 200., 3.),
+            Menu::Sources => return self.source_menu(window),
         };
         let width = width.min(f32::from(viewport.width) - 32.);
         // Each menu ends where its button does.
         let right = (SIDE + buttons_after * (BUTTON + BUTTON_GAP)) * zoom;
         let content = match menu {
             Menu::Speed => self.speeds(cx).into_any_element(),
+            Menu::Sources => return None,
             Menu::Audio => self.audio_tracks(window, cx).into_any_element(),
             Menu::Subtitles => {
                 let height = HEIGHT.min(max_height - 50.);
@@ -352,6 +356,27 @@ impl PlayerView {
             .overflow_hidden()
             .child(header)
             .child(content);
+        Some(panel.into_any_element())
+    }
+
+    /// Below the button with the source's name.
+    fn source_menu(&self, window: &Window) -> Option<AnyElement> {
+        let sources = self.drawer.as_ref()?.sources.clone();
+        let viewport = window.viewport_size();
+        let zoom = zoom(window);
+        let left = SIDE + (BUTTON + 12.) * zoom;
+        let top = 16. + (28. + SOURCE_BUTTON + 6.) * zoom;
+        // The seek bar's time on the left stays readable.
+        let height = f32::from(viewport.height) - top - (BOTTOM + 24.) * zoom;
+        let panel = panel("source-menu")
+            .left(px(left))
+            .top(px(top))
+            .w(px(SOURCES_WIDTH.min(f32::from(viewport.width) - left - 12.)))
+            .max_h(px(height))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(sources);
         Some(panel.into_any_element())
     }
 

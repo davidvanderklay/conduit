@@ -818,6 +818,12 @@ impl Conduit {
                     details.update(cx, |details, cx| details.switch_source(source, works, cx));
                 }
             }
+            PlayerEvent::PlayEpisode(picked) => {
+                this.leave_video(cx);
+                if let Some(details) = this.details.clone() {
+                    details.update(cx, |details, cx| details.play_episode(picked, cx));
+                }
+            }
             PlayerEvent::Failed => {
                 // After a failed switch, the position reached before it stays.
                 this.checkpoints.take_if(|it| it.latest.is_none());

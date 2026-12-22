@@ -13,7 +13,7 @@ use crate::{
     posters::{OpenTitle, Start},
     preferences::{self, ResumeBehavior},
     queue::{self, Action, Queue, QueueItem, UpNext},
-    sources,
+    sources::{self, EpisodeSource},
     theme::{self, alpha, icon},
     torrent,
     video::Source,
@@ -66,7 +66,7 @@ pub struct Playback {
 #[derive(Clone, Copy, PartialEq)]
 enum StartedBy {
     Click,
-    /// The next video, or one from the queue.
+    /// The next video, one from the queue, or one picked in the player.
     Autoplay,
     /// The saved source, or the one that takes its place.
     Resume,
@@ -149,7 +149,10 @@ impl Details {
         let episodes =
             cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), library.clone(), cx));
         cx.subscribe(&episodes, |this, _, Picked(index), cx| {
-            this.choose_episode(Some(*index), cx)
+            // The player over this page lists the sources itself.
+            if this.playing.is_none() {
+                this.choose_episode(Some(*index), cx)
+            }
         })
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
@@ -355,6 +358,18 @@ impl Details {
         let playing = self.playing.clone().filter(|_| works);
         self.resume = std::mem::take(&mut self.resume).switching(playing, source);
         self.play(source, StartedBy::Switch, cx);
+    }
+
+    /// Plays another episode on a source picked in the player.
+    pub fn play_episode(&mut self, picked: &EpisodeSource, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.starting = false;
+        self.resume = Resume::Off;
+        self.episode = Some(picked.episode);
+        self.streams = Some(picked.streams.clone());
+        self.sources_scroll = ScrollHandle::new();
+        self.play(&picked.source, StartedBy::Autoplay, cx);
+        cx.notify();
     }
 
     /// The source of a `Playback` with a fallback did not start.
@@ -675,6 +690,31 @@ impl Details {
 
     pub fn playing(&self) -> Option<&StreamCandidate> {
         self.playing.as_ref()
+    }
+
+    /// The current episode, as an index into the series' list.
+    pub fn episode(&self) -> Option<usize> {
+        self.episode
+    }
+
+    /// Such as "S1 E6", and the title.
+    pub fn episode_name(&self, index: usize) -> Option<(String, &str)> {
+        let video = self.meta.as_ref()?.videos.get(index)?;
+        Some((video.label(), &video.title))
+    }
+
+    pub fn find_episode_streams(
+        &self,
+        index: usize,
+    ) -> impl Future<Output = Vec<StreamCandidate>> + use<> {
+        let video = self.meta.as_ref().and_then(|meta| meta.videos.get(index));
+        let video_id = video.map(|video| video.core.id.clone());
+        find_streams(
+            self.addons.clone(),
+            self.open.item.media_type.clone(),
+            video_id.unwrap_or_default(),
+            |_| {},
+        )
     }
 
     pub fn video_title(&self) -> &str {

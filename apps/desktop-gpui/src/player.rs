@@ -14,7 +14,7 @@ use crate::{
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
     skip::{self, Segment, Skip, SkipButton},
     slider::{self, Look},
-    sources::{self, SourceList},
+    sources::{EpisodeSource, SourceEvent, SourceList},
     theme::{self, alpha, icon},
     torrent::{self, Torrent},
     up_next::{self, Prompt, PromptEvent, Then},
@@ -102,6 +102,7 @@ pub enum PlayerEvent {
     PlayQueued(QueueItem),
     /// Go on with another source for the same video.
     Switch(StreamCandidate),
+    PlayEpisode(Box<EpisodeSource>),
     /// Open the party dialog.
     WatchTogether,
     /// A source with a fallback did not start. The loading page stays until
@@ -148,6 +149,7 @@ enum DrawerOpen {
     Episodes,
     /// Always with the queue.
     Queue,
+    /// Of the current video, or of an episode picked in the list.
     Sources,
 }
 
@@ -279,7 +281,7 @@ impl PlayerView {
         let automatic = extras.as_ref().is_some_and(|extras| extras.automatic);
         let fallback = extras.as_ref().is_some_and(|extras| extras.fallback);
         let shared = extras.as_ref().map(|extras| Shared::new(extras, cx));
-        let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
+        let drawer = extras.map(|extras| Drawer::new(extras, cx));
         let prompt = cx.new(|_| Prompt::default());
         cx.subscribe_in(&prompt, window, |this, _, event, _, cx| match event {
             PromptEvent::WatchNow => this.go_next(cx),
@@ -635,12 +637,49 @@ impl PlayerView {
         {
             episodes.update(cx, |list, cx| list.show_current(cx));
         }
-        if open == DrawerOpen::Sources {
-            drawer.sources.update(cx, |list, cx| list.show_current(cx));
-        }
         drawer.open = open;
         self.menus.close();
         cx.notify();
+    }
+
+    /// Lists the sources of the current video in the drawer.
+    fn open_sources(&mut self, cx: &mut Context<Self>) {
+        if let Some(drawer) = &self.drawer {
+            let sources = &drawer.sources;
+            sources.update(cx, |list, cx| list.show_current(false, cx));
+        }
+        self.set_drawer(DrawerOpen::Sources, cx);
+    }
+
+    /// Lists them below the title.
+    fn toggle_source_menu(&mut self, cx: &mut Context<Self>) {
+        let open = self.menus.open == Some(Menu::Sources);
+        self.set_drawer(DrawerOpen::Closed, cx);
+        if let Some(drawer) = self.drawer.as_ref().filter(|_| !open) {
+            let sources = &drawer.sources;
+            sources.update(cx, |list, cx| list.show_current(true, cx));
+            self.toggle_menu(Menu::Sources, cx);
+        }
+    }
+
+    fn source_event(&mut self, event: &SourceEvent, cx: &mut Context<Self>) {
+        match event {
+            SourceEvent::Back => self.set_drawer(DrawerOpen::Episodes, cx),
+            SourceEvent::PlayEpisode(picked) => {
+                self.leave(PlayerEvent::PlayEpisode(picked.clone()), cx);
+            }
+            SourceEvent::Switch(source) => {
+                let drawer = self.drawer.as_ref();
+                let current =
+                    drawer.is_some_and(|drawer| drawer.sources.read(cx).is_current(source, cx));
+                // Picking a source that failed tries it again.
+                if current && self.error.is_none() {
+                    self.set_drawer(DrawerOpen::Closed, cx);
+                } else {
+                    self.leave(PlayerEvent::Switch(source.as_ref().clone()), cx);
+                }
+            }
+        }
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1125,6 +1164,41 @@ impl PlayerView {
         })
     }
 
+    /// The name of the source, which opens the menu with the others.
+    fn source_button(&self, zoom: f32, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let name = self.drawer.as_ref()?.sources.read(cx).current_name(cx)?;
+        let open = self.menus.open == Some(Menu::Sources);
+        let button = div()
+            .id("source")
+            .occlude()
+            .flex_none()
+            .h(px(SOURCE_BUTTON * zoom))
+            .max_w(px(260. * zoom))
+            .px(px(8. * zoom))
+            .flex()
+            .items_center()
+            .gap(px(4. * zoom))
+            .rounded(px(7. * zoom))
+            .bg(alpha(theme::white(), if open { 0.28 } else { 0.16 }))
+            .hover(|button| button.bg(alpha(theme::white(), 0.28)))
+            .cursor_pointer()
+            .text_size(px(12. * zoom))
+            .font_weight(theme::SEMIBOLD)
+            .text_color(theme::white())
+            .child(div().min_w_0().truncate().child(name))
+            .child(
+                icon("chevron-down", px(14. * zoom))
+                    .flex_none()
+                    .text_color(theme::white()),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_source_menu(cx)));
+        Some(if open {
+            button
+        } else {
+            button.tooltip(theme::tip("Change source"))
+        })
+    }
+
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let fullscreen = if window.is_fullscreen() {
             "minimize"
@@ -1141,7 +1215,12 @@ impl PlayerView {
         top_row()
             .child(heading(
                 self.title.clone(),
-                describe(&self.snapshot).into(),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8. * zoom))
+                    .children(self.source_button(zoom, cx))
+                    .child(detail(describe(&self.snapshot), zoom)),
                 back,
                 zoom,
             ))
@@ -1189,46 +1268,62 @@ impl PlayerView {
             )
     }
 
-    /// The drawer, or the handles that open it. Movies have no episodes.
+    /// The drawer, or the handle that opens it: on the episodes of a series,
+    /// or on the sources of a movie.
     fn drawer_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let drawer = self.drawer.as_ref()?;
         let open = drawer.open != DrawerOpen::Closed;
-        // The handles would cover an open menu.
-        let handles_shown = self.controls_shown() && self.menus.open.is_none();
-        if !open && !handles_shown {
+        // The handle would cover an open menu.
+        let handle_shown = self.controls_shown() && self.menus.open.is_none();
+        if !open && !handle_shown {
             return None;
         }
         let surface = alpha(theme::zinc_950(), 0.95);
-        let handle = |glyph, opens: DrawerOpen, cx: &mut Context<Self>| {
-            div()
-                .id(("drawer-handle", opens as usize))
-                .occlude()
-                .flex_none()
-                .w(px(44.))
-                .h(px(112.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_l(px(44.))
-                .border_1()
-                .border_r_0()
-                .border_color(alpha(theme::white(), 0.1))
-                // Beside the open drawer it is part of it.
-                .bg(if open {
-                    surface
+        let series = drawer.episodes.is_some();
+        let handle = div()
+            .id("drawer-handle")
+            .occlude()
+            .flex_none()
+            .w(px(44.))
+            .h(px(112.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_l(px(44.))
+            .border_1()
+            .border_r_0()
+            .border_color(alpha(theme::white(), 0.1))
+            // Beside the open drawer it is part of it.
+            .bg(if open {
+                surface
+            } else {
+                alpha(theme::zinc_950(), 0.55)
+            })
+            .when(!open, |handle| {
+                handle.hover(|handle| handle.bg(alpha(theme::zinc_950(), 0.8)))
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if open {
+                    this.set_drawer(DrawerOpen::Closed, cx);
+                } else if series {
+                    this.set_drawer(DrawerOpen::Episodes, cx);
                 } else {
-                    alpha(theme::zinc_950(), 0.55)
-                })
-                .when(!open, |handle| {
-                    handle.hover(|handle| handle.bg(alpha(theme::zinc_950(), 0.8)))
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.set_drawer(opens, cx);
-                }))
-                .child(icon(glyph, px(26.)).text_color(theme::zinc_100()))
-        };
+                    this.open_sources(cx);
+                }
+            }))
+            .child(
+                icon(
+                    if open {
+                        "chevron-right"
+                    } else {
+                        "chevron-left"
+                    },
+                    px(26.),
+                )
+                .text_color(theme::zinc_100()),
+            );
         let place = div()
             .absolute()
             .top_0()
@@ -1237,27 +1332,14 @@ impl PlayerView {
             .flex()
             .items_center();
         if !open {
-            let episodes = drawer.episodes.as_ref().map(|_| {
-                handle("chevron-left", DrawerOpen::Episodes, cx).tooltip(theme::tip("Episodes"))
-            });
-            let sources = handle("layers", DrawerOpen::Sources, cx).tooltip(theme::tip("Sources"));
-            return Some(
-                place
-                    .flex_col()
-                    .justify_center()
-                    .items_end()
-                    .gap(px(10.))
-                    .children(episodes)
-                    .child(sources)
-                    .into_any_element(),
-            );
+            let label = if series { "Episodes" } else { "Sources" };
+            let handle = handle.tooltip(theme::tip(label));
+            return Some(place.child(handle).into_any_element());
         }
-        let handle = handle("chevron-right", DrawerOpen::Closed, cx);
         let width = f32::from(window.viewport_size().width);
-        let series = drawer.episodes.is_some();
-        let queue_shown = drawer.open == DrawerOpen::Queue
-            || !series
-            || !drawer.queue.read(cx).items().is_empty();
+        let sources = drawer.open == DrawerOpen::Sources;
+        let queued = !drawer.queue.read(cx).items().is_empty();
+        let queue_shown = drawer.open == DrawerOpen::Queue || series && queued;
         let column = |width: f32| {
             div()
                 .w(px(width))
@@ -1272,18 +1354,7 @@ impl PlayerView {
             .occlude()
             .on_click(|_, _, cx| cx.stop_propagation())
             .h_full()
-            .flex();
-        let main_width = (width * 0.3).clamp(288., 576.).min(width * 0.8);
-        if drawer.open == DrawerOpen::Sources {
-            let sources = column(main_width).child(drawer.sources.clone());
-            return Some(
-                place
-                    .child(handle)
-                    .child(columns.child(sources))
-                    .into_any_element(),
-            );
-        }
-        let columns = columns
+            .flex()
             .when(queue_shown, |columns| {
                 let width = if series {
                     192.
@@ -1292,12 +1363,14 @@ impl PlayerView {
                 };
                 columns.child(column(width).child(drawer.panel.clone()))
             })
-            .children(
-                drawer
-                    .episodes
-                    .clone()
-                    .map(|episodes| column(main_width).child(episodes)),
-            );
+            .map(|columns| {
+                let width = (width * 0.3).clamp(288., 576.).min(width * 0.8);
+                match &drawer.episodes {
+                    _ if sources => columns.child(column(width).child(drawer.sources.clone())),
+                    Some(episodes) => columns.child(column(width).child(episodes.clone())),
+                    None => columns,
+                }
+            });
         Some(place.child(handle).child(columns).into_any_element())
     }
 
@@ -1533,7 +1606,7 @@ impl PlayerView {
                 theme::secondary_button("choose-source", "Choose another source").on_click(
                     cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
-                        this.set_drawer(DrawerOpen::Sources, cx);
+                        this.open_sources(cx);
                     }),
                 )
             });
@@ -1721,7 +1794,7 @@ impl Shared {
 }
 
 impl Drawer {
-    fn new(extras: Extras, window: &mut Window, cx: &mut Context<PlayerView>) -> Self {
+    fn new(extras: Extras, cx: &mut Context<PlayerView>) -> Self {
         let Extras {
             queue,
             episodes,
@@ -1739,19 +1812,13 @@ impl Drawer {
             QueueEvent::Close => this.set_drawer(DrawerOpen::Closed, cx),
         })
         .detach();
-        cx.subscribe(&sources, |this, list, sources::Picked(source), cx| {
-            // Picking a source that failed tries it again.
-            if this.error.is_none() && list.read(cx).is_current(source, cx) {
-                this.set_drawer(DrawerOpen::Closed, cx);
-            } else {
-                this.leave(PlayerEvent::Switch(source.clone()), cx);
-            }
-        })
-        .detach();
-        // The title's page lists the sources of an episode picked here.
+        cx.subscribe(&sources, |this, _, event, cx| this.source_event(event, cx))
+            .detach();
         if let Some(episodes) = &episodes {
-            cx.subscribe_in(episodes, window, |this, _, _: &Picked, window, cx| {
-                this.close(window, cx)
+            let sources = sources.clone();
+            cx.subscribe(episodes, move |this, _, Picked(index), cx| {
+                sources.update(cx, |list, cx| list.show_episode(*index, cx));
+                this.set_drawer(DrawerOpen::Sources, cx);
             })
             .detach();
         }
@@ -1783,21 +1850,14 @@ pub fn top_row() -> Div {
 /// The back button, and what is playing.
 pub fn heading(
     title: SharedString,
-    detail: SharedString,
+    detail: impl IntoElement,
     back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     zoom: f32,
 ) -> Div {
-    let line = |text, size, height| {
-        div()
-            .truncate()
-            .text_size(px(size * zoom))
-            .line_height(px(height * zoom))
-            .child(text)
-    };
     div()
         .flex()
         .min_w_0()
-        .items_center()
+        .items_start()
         .gap(px(12. * zoom))
         .child(
             control("chevron-left", MEDIUM, theme::zinc_100(), zoom)
@@ -1809,12 +1869,27 @@ pub fn heading(
             div()
                 .min_w_0()
                 .child(
-                    line(title, 18., 28.)
+                    div()
+                        .truncate()
+                        .text_size(px(18. * zoom))
+                        .line_height(px(28. * zoom))
                         .font_weight(theme::SEMIBOLD)
-                        .text_color(theme::white()),
+                        .text_color(theme::white())
+                        .child(title),
                 )
-                .child(line(detail, 12., 16.).text_color(theme::zinc_300())),
+                .child(detail),
         )
+}
+
+/// The small line below the title.
+pub fn detail(text: impl Into<SharedString>, zoom: f32) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(12. * zoom))
+        .line_height(px(16. * zoom))
+        .text_color(theme::zinc_300())
+        .child(text.into())
 }
 
 /// Icon sizes, and the button around them.
@@ -1825,6 +1900,7 @@ const BUTTON: f32 = 44.;
 /// Between the buttons at the bottom, and beside them.
 const BUTTON_GAP: f32 = 6.;
 const SIDE: f32 = 20.;
+const SOURCE_BUTTON: f32 = 24.;
 
 /// The controls grow with the window, as on the web.
 pub fn zoom(window: &Window) -> f32 {
