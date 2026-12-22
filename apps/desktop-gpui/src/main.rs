@@ -1323,14 +1323,15 @@ impl Conduit {
     }
 
     /// What the queue last had to say: at the bottom, or below the player's title.
-    fn notice(&self, cx: &App) -> Option<Div> {
+    fn notice(&self, window: &Window, cx: &App) -> Option<Div> {
         let Page::Home(_, account) = &self.page else {
             return None;
         };
         let notice = queue_panel::notice(account.queue.read(cx).notice()?);
         let place = div().absolute();
         Some(if self.player.is_some() {
-            place.left(px(24.)).top(px(64.)).child(notice)
+            let top = px(player::BELOW_TITLE * player::zoom(window));
+            place.left(px(24.)).top(top).child(notice)
         } else {
             place
                 .bottom(px(24.))
@@ -1362,7 +1363,7 @@ impl Render for Conduit {
             .relative()
             .capture_any_mouse_down(|_, _, _| up_next::note_input())
             .child(page)
-            .children(self.notice(cx))
+            .children(self.notice(window, cx))
             .children(
                 self.party_dialog
                     .clone()

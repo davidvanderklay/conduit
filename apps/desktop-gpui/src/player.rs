@@ -1563,7 +1563,7 @@ impl PlayerView {
             .child(text);
         // Below the title while that is shown.
         let top = if self.controls_shown() {
-            84. * zoom(window)
+            BELOW_TITLE * zoom(window)
         } else {
             24.
         };
@@ -1904,6 +1904,8 @@ const BUTTON: f32 = 44.;
 const BUTTON_GAP: f32 = 6.;
 const SIDE: f32 = 20.;
 const SOURCE_BUTTON: f32 = 24.;
+/// Where messages go while the title is shown.
+pub const BELOW_TITLE: f32 = 84.;
 
 /// The controls grow with the window, as on the web.
 pub fn zoom(window: &Window) -> f32 {
