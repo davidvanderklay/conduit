@@ -170,7 +170,8 @@ impl Conduit {
                 this.details = None;
                 cx.notify();
             }
-            DetailsEvent::Play(Playback { source, watching }) => {
+            DetailsEvent::Play(playback) => {
+                let Playback { source, watching } = &**playback;
                 this.checkpoints = Some(Checkpoints {
                     watching: watching.clone(),
                     session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),

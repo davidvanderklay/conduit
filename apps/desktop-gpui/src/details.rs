@@ -30,7 +30,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub enum DetailsEvent {
-    Play(Playback),
+    Play(Box<Playback>),
     Closed,
 }
 
@@ -300,7 +300,7 @@ impl Details {
                 )),
             },
         };
-        cx.emit(DetailsEvent::Play(playback));
+        cx.emit(DetailsEvent::Play(Box::new(playback)));
     }
 
     fn name(&self) -> &str {

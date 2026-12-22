@@ -775,7 +775,12 @@ fn describe(snapshot: &Snapshot) -> String {
         .join(" / ");
     [
         Some("Direct Play".to_owned()),
-        snapshot.container.as_ref().map(|name| name.to_uppercase()),
+        // mpv lists every name of a container: "mov,mp4,m4a,...".
+        snapshot
+            .container
+            .as_ref()
+            .and_then(|names| names.split(',').next())
+            .map(str::to_uppercase),
         Some(codecs).filter(|codecs| !codecs.is_empty()),
         snapshot
             .hardware_decoder

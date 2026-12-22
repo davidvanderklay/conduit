@@ -128,7 +128,7 @@ fn decode(bytes: &[u8], (width, height): (u32, u32)) -> Result<RgbaImage> {
         .resize_to_fill(width.max(1), height.max(1), FilterType::Triangle)
         .into_rgba8();
     // GPUI wants BGRA.
-    for pixel in image.chunks_exact_mut(4) {
+    for pixel in image.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Ok(image)
