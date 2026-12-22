@@ -2,10 +2,11 @@ import { Type } from "@sinclair/typebox"
 import { and, asc, eq, sql } from "drizzle-orm"
 import type { FastifyInstance } from "fastify"
 import { decryptSecret, encryptSecret, stableSecretHash } from "../crypto.js"
-import { addonInstallations } from "../db/schema.js"
+import { addonInstallations, profiles } from "../db/schema.js"
 import { enrichDefaultManifest } from "../default-addons.js"
 import type { RouteContext } from "./context.js"
-import { canAccessProfile, normalizeManifestUrl, requireUser, resolveAddonProfileId } from "./helpers.js"
+import { copyAddons, resolveAddonProfileId } from "../addon-sharing.js"
+import { canAccessProfile, normalizeManifestUrl, requireUser } from "./helpers.js"
 
 export function registerAddonRoutes(app: FastifyInstance, context: RouteContext) {
   const { auth, config, db } = context
@@ -70,7 +71,7 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
 
       const manifestId = typeof body.manifest.id === "string" ? body.manifest.id.trim() : ""
       if ((await resolveAddonProfileId(db, profileId)) !== profileId) {
-        return reply.conflict("This profile uses the primary profile's add-ons")
+        return reply.conflict("This profile uses another profile's add-ons")
       }
       const manifestName = typeof body.manifest.name === "string" ? body.manifest.name.trim() : ""
       if (!manifestId || !manifestName) {
@@ -110,6 +111,31 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
     },
   )
 
+  app.post(
+    "/v1/profiles/:profileId/addons/copy",
+    {
+      schema: {
+        params: Type.Object({ profileId: Type.String({ format: "uuid" }) }),
+        body: Type.Object({
+          sourceProfileId: Type.String({ format: "uuid" }),
+          mode: Type.Union([Type.Literal("merge"), Type.Literal("replace")]),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const user = await requireUser(request, reply, auth)
+      if (!user) return
+      const { profileId } = request.params as { profileId: string }
+      const body = request.body as { sourceProfileId: string; mode: "merge" | "replace" }
+      if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
+
+      return db.transaction(async (tx) => {
+        const [target] = await tx.select().from(profiles).where(eq(profiles.id, profileId))
+        return copyAddons(tx, target!, body.sourceProfileId, body.mode)
+      })
+    },
+  )
+
   app.delete(
     "/v1/profiles/:profileId/addons/:addonId",
     {
@@ -131,7 +157,7 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
         return reply.forbidden()
       }
       if ((await resolveAddonProfileId(db, profileId)) !== profileId) {
-        return reply.conflict("This profile uses the primary profile's add-ons")
+        return reply.conflict("This profile uses another profile's add-ons")
       }
 
       await db
@@ -165,7 +191,7 @@ export function registerAddonRoutes(app: FastifyInstance, context: RouteContext)
       const body = request.body as { enabled?: boolean; position?: number }
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
       if ((await resolveAddonProfileId(db, profileId)) !== profileId) {
-        return reply.conflict("This profile uses the primary profile's add-ons")
+        return reply.conflict("This profile uses another profile's add-ons")
       }
 
       await db.transaction(async (tx) => {

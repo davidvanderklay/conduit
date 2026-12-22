@@ -11,6 +11,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core"
 import { sql } from "drizzle-orm"
 import type { PlaybackSource } from "../playback-source.js"
@@ -205,6 +206,12 @@ export const profiles = pgTable(
       .references(() => households.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     isKids: boolean("is_kids").notNull().default(false),
+    /** The profile whose add-ons this one uses, or null when it has its own. */
+    addonSourceProfileId: uuid("addon_source_profile_id").references(
+      (): AnyPgColumn => profiles.id,
+      { onDelete: "set null" },
+    ),
+    /** Written but never read, so a server rolled back past addon_source_profile_id keeps its links. */
     usesPrimaryAddons: boolean("uses_primary_addons").notNull().default(false),
     avatarColor: text("avatar_color"),
     avatarUrl: text("avatar_url"),
