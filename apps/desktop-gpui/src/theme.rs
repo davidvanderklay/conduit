@@ -59,17 +59,34 @@ pub fn icon(name: &'static str, size: impl Into<Pixels>) -> Svg {
     svg().path(name).size(size.into()).flex_none()
 }
 
+fn logo(svg: &[u8]) -> Arc<Image> {
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+}
+
 /// The Conduit logo.
 pub fn mark(size: impl Into<Pixels>) -> impl IntoElement {
-    static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let bytes = include_bytes!("../assets/mark.svg").to_vec();
-        Arc::new(Image::from_bytes(ImageFormat::Svg, bytes))
-    });
+    static LOGO: LazyLock<Arc<Image>> =
+        LazyLock::new(|| logo(include_bytes!("../assets/mark.svg")));
+    img(LOGO.clone()).size(size.into()).flex_none()
+}
+
+pub fn google_mark(size: impl Into<Pixels>) -> impl IntoElement {
+    static LOGO: LazyLock<Arc<Image>> =
+        LazyLock::new(|| logo(include_bytes!("../assets/google.svg")));
     img(LOGO.clone()).size(size.into()).flex_none()
 }
 
 /// The amber button.
 pub fn button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+    filled_button(id, amber_400(), amber_300()).child(label)
+}
+
+/// The white button for signing in with another service.
+pub fn light_button(id: &'static str) -> Stateful<Div> {
+    filled_button(id, white(), zinc_100())
+}
+
+fn filled_button(id: &'static str, fill: Rgba, hovered: Rgba) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(40.))
@@ -80,13 +97,12 @@ pub fn button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
         .justify_center()
         .gap(px(8.))
         .rounded(px(8.))
-        .bg(amber_400())
-        .hover(|button| button.bg(amber_300()))
+        .bg(fill)
+        .hover(move |button| button.bg(hovered))
         .cursor_pointer()
         .text_size(px(14.))
         .font_weight(MEDIUM)
         .text_color(zinc_950())
-        .child(label)
 }
 
 /// Fonts and icons compiled into the binary.

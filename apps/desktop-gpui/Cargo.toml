@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 async-channel = "2"
+base64 = "0.23"
 conduit-core = { path = "../../packages/core" }
 futures = "0.3"
 gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
@@ -25,7 +26,8 @@ raw-window-handle = "0.6"
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 

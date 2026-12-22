@@ -9,7 +9,11 @@ From the repository root:
 nix develop ./apps/desktop-gpui -c cargo run --release --manifest-path apps/desktop-gpui/Cargo.toml
 ```
 
-Sign in with a server address, email and password. To play one file without a server, add `-- <file or URL>`.
+Run it from a terminal on your desktop. Elsewhere, such as the T3 Code terminal, put
+`WAYLAND_DISPLAY=wayland-0` before the command. The app needs it to find your desktop.
+
+Type a server address, then sign in with an email and password, or through the browser if the server
+offers Google or OpenID Connect. To play one file without a server, add `-- <file or URL>`.
 The session is saved in `~/.config/conduit-gpui/session.json`; it does not touch the Electron app's data.
 
 ## How video works
@@ -22,7 +26,7 @@ Windows and macOS each need their own version of that file: a child surface unde
 
 ## Logic that is not in the Rust core
 
-"Here" is what this crate has: a reduced Rust port, or nothing. Every row except the last three exists
+"Here" is what this crate has: a full or reduced Rust port, or nothing. Every row except the last three exists
 twice today, once in TypeScript and once in Kotlin.
 
 | Logic | TypeScript (`apps/web/src/lib`) | Kotlin (`apps/mobile`) | Here |
@@ -39,7 +43,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |
-| Browser sign-in | `desktop-auth.ts` | not compared | none |
+| Browser sign-in | `desktop-auth.ts` | not compared | full |
 
 Two gaps in `conduit-core` itself: its HTTP client only builds for WebAssembly, and one malformed catalog
 item makes the whole list fail to parse, so this crate parses items one by one.

@@ -4,6 +4,7 @@
 //! that file.
 
 mod api;
+mod browser_sign_in;
 mod chrome;
 mod details;
 mod home;
@@ -400,6 +401,18 @@ impl Render for Conduit {
 }
 
 fn main() {
+    // Without a display GPUI opens an invisible window and runs forever.
+    if gpui::guess_compositor() == "headless" {
+        eprintln!(
+            "No display found: WAYLAND_DISPLAY is not set in this terminal.\n\
+             Run this from a terminal on your desktop, or put WAYLAND_DISPLAY=wayland-0 before the command."
+        );
+        std::process::exit(1);
+    }
+    // The dev shell's libraries are for this app, which has read the variable by
+    // now. A browser it opens for sign-in must use its own.
+    // SAFETY: no other thread has started yet.
+    unsafe { std::env::remove_var("LD_LIBRARY_PATH") };
     let file = std::env::args().nth(1).map(|path| {
         let absolute = std::fs::canonicalize(&path);
         absolute.map_or(path, |path| path.to_string_lossy().into_owned())

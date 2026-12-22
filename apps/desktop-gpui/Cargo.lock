@@ -870,6 +870,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "base64",
  "conduit-core",
  "futures",
  "gpui",
@@ -885,6 +886,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "url",
  "uuid",

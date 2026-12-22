@@ -33,7 +33,7 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
         .expect("network runtime")
 });
 
-static HTTP: LazyLock<Client> = LazyLock::new(|| {
+pub static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
@@ -43,7 +43,7 @@ static HTTP: LazyLock<Client> = LazyLock::new(|| {
 /// Keeps fast scrolling from opening hundreds of image requests at once.
 static IMAGE_REQUESTS: Semaphore = Semaphore::const_new(16);
 
-async fn on_runtime<T: Send + 'static>(
+pub async fn on_runtime<T: Send + 'static>(
     request: impl Future<Output = Result<T>> + Send + 'static,
 ) -> Result<T> {
     RUNTIME.spawn(request).await?
@@ -57,6 +57,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn new(server: String, token: String) -> Self {
+        Self { server, token }
+    }
+
     fn path() -> Option<PathBuf> {
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -180,10 +184,10 @@ impl Api {
                 .and_then(|token| token.to_str().ok())
                 .map(str::to_owned);
             check(response).await?;
-            Ok(Session {
+            Ok(Session::new(
                 server,
-                token: token.context("The server sent no session.")?,
-            })
+                token.context("The server sent no session.")?,
+            ))
         })
         .await
     }
@@ -377,7 +381,7 @@ fn without_nulls(value: Value) -> Value {
     }
 }
 
-async fn check(response: reqwest::Response) -> Result<reqwest::Response> {
+pub async fn check(response: reqwest::Response) -> Result<reqwest::Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -391,7 +395,7 @@ async fn check(response: reqwest::Response) -> Result<reqwest::Response> {
 }
 
 /// The same rules as `normalizeServerUrl` in `apps/web/src/lib/server.ts`.
-fn normalize_server_url(value: &str) -> Result<String> {
+pub fn normalize_server_url(value: &str) -> Result<String> {
     let url = Url::parse(value.trim())
         .context("Enter a complete URL, such as https://conduit.example.com.")?;
     if !matches!(url.scheme(), "http" | "https") {
