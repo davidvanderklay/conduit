@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "component": "ios",
   "track": "nightly",
-  "version": "0.1.6",
-  "commit": "15e5ddc1fa153ed3b3259c2e9ecbf134b85d338c",
-  "publishedAt": "2026-12-21T23:52:38Z",
-  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/ios%2Fv0.1.6",
+  "version": "0.1.7-nightly.20261222.86",
+  "commit": "54f0101b4b14acd61202a5f894abf2f088b24d91",
+  "publishedAt": "2026-12-22T04:49:21Z",
+  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/ios%2Fv0.1.7-nightly.20261222.86",
   "apiLevel": 1,
   "minimumApiLevel": 1
 }
