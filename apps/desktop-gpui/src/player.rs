@@ -114,6 +114,15 @@ pub struct PlayerView {
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
 
+/// Closing the window drops the view without calling `PlayerView::close`.
+impl Drop for PlayerView {
+    fn drop(&mut self) {
+        if let Some(player) = self.player.take() {
+            player.close();
+        }
+    }
+}
+
 impl PlayerView {
     pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Lets the video below the window through.
@@ -304,7 +313,9 @@ impl PlayerView {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.updates = None;
-        self.player = None;
+        if let Some(player) = self.player.take() {
+            player.close();
+        }
         if window.is_fullscreen() {
             window.toggle_fullscreen();
         }

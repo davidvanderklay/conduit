@@ -5,7 +5,8 @@
 //! GPUI redraw. Each platform supplies one `Surface`:
 //!
 //! - Linux: a Wayland subsurface (`wayland.rs`).
-//! - macOS and Windows: not built. GPUI's `NativeView` is the matching hook.
+//! - Windows: a child window that mpv presents into (`windows.rs`).
+//! - macOS: not built. GPUI's `NativeView` is the matching hook.
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{Bounds, Pixels, Window};
@@ -14,12 +15,18 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use std::{
     ffi::{CStr, CString},
+    path::Path,
     sync::Arc,
     thread::JoinHandle,
 };
 
-mod wayland;
-use wayland::Surface;
+#[cfg(target_os = "linux")]
+#[path = "wayland.rs"]
+mod platform;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod platform;
+use platform::Surface;
 
 #[derive(Debug, Clone, Default)]
 pub struct Source {
@@ -133,6 +140,37 @@ impl Player {
         self.surface.place(bounds, window);
     }
 
+    /// Stops playback. Use this instead of dropping the player.
+    pub fn close(self) {
+        // While mpv shuts down it destroys its window, and Windows involves the
+        // thread that owns the parent. Waiting for mpv here would deadlock.
+        #[cfg(target_os = "windows")]
+        std::thread::spawn({
+            let host = self.surface.hide();
+            move || {
+                if std::env::var_os("CONDUIT_GPUI_STATS").is_some() {
+                    self.print_stats();
+                }
+                drop(self);
+                host.destroy();
+            }
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    fn print_stats(&self) {
+        for name in [
+            "hwdec-current",
+            "frame-drop-count",
+            "decoder-frame-drop-count",
+            "vo-delayed-frame-count",
+            "mistimed-frame-count",
+        ] {
+            let value = self.client.get_property::<String>(name);
+            eprintln!("video stats: {name} = {}", value.unwrap_or_default());
+        }
+    }
+
     /// Runs an mpv command without waiting for it. Some take as long as a
     /// download, so the UI thread must never wait. Failures are logged.
     pub fn command(&self, name: &str, args: &[&str]) {
@@ -195,9 +233,10 @@ fn mpv_error(error: libmpv2::Error) -> anyhow::Error {
 }
 
 fn create_mpv(source: &Source) -> Result<Mpv> {
-    if !["http://", "https://", "file://", "/"]
+    if !["http://", "https://", "file://"]
         .iter()
         .any(|p| source.url.starts_with(p))
+        && !Path::new(&source.url).is_absolute()
     {
         bail!("unsupported media URL");
     }
@@ -205,8 +244,10 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
     use_c_numeric_locale();
 
     Mpv::with_initializer(|init| {
+        for (name, value) in platform::MPV_OPTIONS {
+            init.set_option(name, *value)?;
+        }
         for (name, value) in [
-            ("vo", "libmpv"),
             ("hwdec", "auto-safe"),
             ("terminal", "no"),
             ("osc", "no"),
@@ -249,7 +290,7 @@ fn use_c_numeric_locale() {
     unsafe extern "C" {
         fn setlocale(category: i32, locale: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     }
-    const LC_NUMERIC: i32 = 1;
+    const LC_NUMERIC: i32 = if cfg!(windows) { 4 } else { 1 };
     unsafe { setlocale(LC_NUMERIC, c"C".as_ptr()) };
 }
 

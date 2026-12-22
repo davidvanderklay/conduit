@@ -55,6 +55,9 @@ const HIDDEN_AFTER: Duration = Duration::from_millis(150);
 /// How long a resize may hold up GPUI while mpv draws at the new size.
 const RESIZE_WAIT: Duration = Duration::from_millis(30);
 
+/// mpv draws through its render API.
+pub const MPV_OPTIONS: &[(&str, &str)] = &[("vo", "libmpv")];
+
 pub struct Surface {
     shared: Arc<Shared>,
     renderer: Option<JoinHandle<()>>,

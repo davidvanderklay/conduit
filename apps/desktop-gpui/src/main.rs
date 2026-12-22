@@ -23,13 +23,14 @@ use details::{Details, DetailsEvent, Playback};
 use futures::future::join_all;
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, IntoElement, Render,
-    SharedString, TaskExt as _, Window, WindowBounds, WindowDecorations, WindowOptions, div,
-    prelude::*, px, size,
+    SharedString, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowOptions, div, prelude::*, px, size,
 };
 use home::{Home, OpenTitle};
 use player::{PlayerEvent, PlayerView, Progress};
 use sign_in::SignIn;
 use std::{
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -78,7 +79,8 @@ impl Conduit {
         };
         match (file, Session::load()) {
             (Some(url), _) => {
-                let title = url.rsplit('/').next().unwrap_or(&url).to_owned();
+                let name = Path::new(&url).file_name().and_then(|name| name.to_str());
+                let title = name.unwrap_or(&url).to_owned();
                 app.play(
                     video::Source {
                         url,
@@ -400,7 +402,9 @@ impl Render for Conduit {
     }
 }
 
-fn main() {
+/// Checks for a display and undoes the dev shell's library path.
+#[cfg(target_os = "linux")]
+fn prepare_linux() {
     // Without a display GPUI opens an invisible window and runs forever.
     if gpui::guess_compositor() == "headless" {
         eprintln!(
@@ -413,9 +417,17 @@ fn main() {
     // now. A browser it opens for sign-in must use its own.
     // SAFETY: no other thread has started yet.
     unsafe { std::env::remove_var("LD_LIBRARY_PATH") };
+}
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    prepare_linux();
     let file = std::env::args().nth(1).map(|path| {
-        let absolute = std::fs::canonicalize(&path);
-        absolute.map_or(path, |path| path.to_string_lossy().into_owned())
+        // Not `canonicalize`: its `\\?\` paths on Windows are not for display.
+        match std::path::absolute(&path) {
+            Ok(absolute) if absolute.exists() => absolute.to_string_lossy().into_owned(),
+            _ => path,
+        }
     });
     gpui_platform::application()
         .with_assets(theme::Assets)
@@ -433,6 +445,10 @@ fn main() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Conduit".into()),
+                        ..Default::default()
+                    }),
                     window_decorations: Some(WindowDecorations::Client),
                     window_min_size: Some(size(px(900.), px(560.))),
                     app_id: Some("media.conduit.gpui".into()),

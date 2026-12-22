@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     future::Future,
+    io::Write as _,
     path::PathBuf,
     sync::{Arc, LazyLock},
     time::Duration,
@@ -62,6 +63,9 @@ impl Session {
     }
 
     fn path() -> Option<PathBuf> {
+        #[cfg(windows)]
+        let config = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+        #[cfg(not(windows))]
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
@@ -73,17 +77,15 @@ impl Session {
     }
 
     pub fn save(&self) -> Result<()> {
-        use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
         let path = Self::path().context("no config directory")?;
         fs::create_dir_all(path.parent().context("no config directory")?)?;
-        // The token signs in as the user, so only they may read it.
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        Ok(file.write_all(&serde_json::to_vec(self)?)?)
+        let mut options = fs::OpenOptions::new();
+        options.create(true).write(true).truncate(true);
+        // The token signs in as the user, so only they may read it. On Windows
+        // the AppData folder already has that rule.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        Ok(options.open(path)?.write_all(&serde_json::to_vec(self)?)?)
     }
 
     pub fn forget() {
