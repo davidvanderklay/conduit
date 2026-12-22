@@ -733,18 +733,19 @@ internal class ConduitMpvView(
             val positionMs = mpv.getPropertyDouble("time-pos").toMillis()
             val speed = mpv.getPropertyDouble("speed")?.toFloat()?.takeIf { it.isFinite() } ?: currentPlaybackSpeed
             currentPlaybackSpeed = speed
+            // Without a surface the video track is off, so keep the last known size.
             val width = mpv.getPropertyInt("video-out-params/dw")
                 ?: mpv.getPropertyInt("video-params/dw")
-                ?: 0
+                ?: cachedSnapshot.videoWidth
             val height = mpv.getPropertyInt("video-out-params/dh")
                 ?: mpv.getPropertyInt("video-params/dh")
-                ?: 0
+                ?: cachedSnapshot.videoHeight
             // Dimensions can be available while the decoder is still preparing
             // its first frame. Match the iOS bridge's stronger output check so
             // audio cannot resume against a still-black video surface.
             val hasInitialVideoOutput = !mpv.getPropertyString("video-frame-info/picture-type").isNullOrBlank() ||
                 !mpv.getPropertyString("video-out-params/pixelformat").isNullOrBlank()
-            val rendered = loaded && width > 0 && height > 0 && hasInitialVideoOutput
+            val rendered = loaded && (initialVideoOutputReady || (width > 0 && height > 0 && hasInitialVideoOutput))
             if (rendered && !initialVideoOutputReady) {
                 initialVideoOutputReady = true
                 if (currentPlayWhenReady) {
@@ -838,11 +839,10 @@ internal class ConduitMpvView(
         }
     }
 
+    /** Called on the main thread, so it must not wait for [nativeLock]: libmpv calls can block for a long time. */
     fun destroySafely() {
-        synchronized(nativeLock) {
-            if (destroyed) return
-            destroyed = true
-        }
+        if (destroyed) return
+        destroyed = true
         subtitleScope.cancel()
         nativeScope.launch {
             synchronized(nativeLock) {
@@ -859,6 +859,7 @@ internal class ConduitMpvView(
                     surfaceReady = false
                     runCatching {
                         super.surfaceCreated(holder)
+                        mpv.setPropertyString("vid", "auto")
                         Log.d("ConduitMpv", "libmpv surface attached")
                     }.onFailure {
                         surfaceReady = false
@@ -892,9 +893,14 @@ internal class ConduitMpvView(
     override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
         nativeScope.launch {
             synchronized(nativeLock) {
-                if (!destroyed) {
+                // Runs while closing too, so the surface is released before destroy().
+                if (mpv.isInitialized) {
                     surfaceReady = false
                     runCatching {
+                        // The super call changes `vo`. With a video track selected, mpv then opens a new
+                        // MediaCodec decoder mid-stream. FFmpeg polls it in a loop that never ends if the
+                        // decoder stalls, which hangs mpv's core and every later call, including destroy().
+                        mpv.setPropertyString("vid", "no")
                         super.surfaceDestroyed(holder)
                         Log.d("ConduitMpv", "libmpv surface detached")
                     }.onFailure {
