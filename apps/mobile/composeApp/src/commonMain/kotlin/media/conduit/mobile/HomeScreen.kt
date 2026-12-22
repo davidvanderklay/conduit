@@ -84,6 +84,8 @@ internal fun HomeScreen(
         listState,
         rowKeys = listOf(sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
     )
+    val continueRowState = rememberLazyListState()
+    KeepHomeAtTop(continueRowState, rowKeys = continueWatching.orEmpty().map { progressTitleUiKey(it.progress) })
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
@@ -98,7 +100,7 @@ internal fun HomeScreen(
         if (!continueWatching.isNullOrEmpty()) {
             item(key = "continue") {
                 Shelf("Continue Watching", onOpenContinueWatching) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyRow(state = continueRowState, contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(continueWatching, key = { progressTitleUiKey(it.progress) }) { entry ->
                             LaunchedEffect(entry.item.type, entry.item.id, sync.offline) {
                                 metadataCache.load(entry.item, includeMovies = true)
@@ -203,6 +205,7 @@ internal fun HomeScreen(
 /**
  * Home rows arrive in any order. Once scrolled, a list holds its place by row key. At the very top this
  * keeps it at the top when [rowKeys] change, so a first row that arrives late is not hidden above the screen.
+ * The Continue Watching row uses it the same way, so the title you just watched is not hidden before its start.
  */
 @Composable
 internal fun KeepHomeAtTop(listState: LazyListState, rowKeys: List<Any?>) {
