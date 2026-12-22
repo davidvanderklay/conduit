@@ -8,6 +8,7 @@ import { asc, eq, sql } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify, { type FastifyInstance } from "fastify"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { setAddonLink } from "./addon-sharing.js"
 import type { Auth } from "./auth.js"
 import type { Config } from "./config.js"
 import { encryptSecret, stableSecretHash } from "./crypto.js"
@@ -135,11 +136,15 @@ describe("sharing add-ons between profiles", () => {
   })
 
   it("never closes a loop when two profiles link to each other at once", async () => {
-    const responses = await Promise.all([
-      patch(kids, { addonSourceProfileId: juno }),
-      patch(juno, { addonSourceProfileId: kids }),
-    ])
-    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 409])
+    let response: ReturnType<typeof patch> | undefined
+    await database.db.transaction(async (tx) => {
+      await setAddonLink(tx, (await stored(juno))!, kids)
+      // Arrives before the first link commits, so only the household lock can make it wait and see it.
+      response = patch(kids, { addonSourceProfileId: juno })
+      await Promise.race([response, new Promise((resolve) => setTimeout(resolve, 500))])
+    })
+    expect((await response!).statusCode).toBe(409)
+    expect(await stored(kids)).toMatchObject({ addonSourceProfileId: null })
   })
 
   it("restores a profile's own add-ons when it stops linking", async () => {
