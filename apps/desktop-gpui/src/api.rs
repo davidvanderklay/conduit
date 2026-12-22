@@ -8,6 +8,7 @@ use crate::{
     library,
     meta::{Meta, normalize_meta},
     queue::QueueItem,
+    server,
     skip::{self, Segment},
     store,
 };
@@ -33,6 +34,10 @@ const SESSION: &str = "session.json";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// For requests that make the server read a whole account elsewhere.
 const LONG_TIMEOUT: Duration = Duration::from_secs(180);
+/// A hosted server may have to start first.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(60);
+
+const UNREACHABLE: &str = "Could not reach the server.";
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -82,6 +87,28 @@ impl Session {
     pub fn forget() {
         store::remove(SESSION);
     }
+}
+
+/// How a server lets people in.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthConfig {
+    /// Nobody has an account yet.
+    pub needs_owner: bool,
+    pub local_registration: bool,
+    /// How the first account is made: `setup-token`, `first-user` or `manual`.
+    pub bootstrap_mode: String,
+    pub oidc: Provider,
+}
+
+/// A service to sign in with through the browser.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Provider {
+    pub enabled: bool,
+    /// `google` or `oidc`.
+    pub provider: String,
+    pub display_name: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -363,6 +390,92 @@ pub struct Api {
     session: Arc<Session>,
 }
 
+/// Makes sure that this is a server, and returns its address without extras.
+pub async fn check_server(server: String) -> Result<String> {
+    on_runtime(async move {
+        let server = normalize_server_url(&server)?;
+        let request = HTTP.get(format!("{server}/health"));
+        let response = request
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+            .context("Could not reach that server. Check the address and HTTPS.")?;
+        let health: Value = check(response).await?.json().await.unwrap_or_default();
+        if health["status"] != "ok" {
+            bail!("This does not appear to be a conduit server.");
+        }
+        Ok(server)
+    })
+    .await
+}
+
+pub async fn auth_config(server: String) -> Result<AuthConfig> {
+    on_runtime(async move {
+        let response = HTTP
+            .get(format!("{server}/v1/auth/config"))
+            .timeout(WAKE_TIMEOUT)
+            .send()
+            .await
+            .context(UNREACHABLE)?;
+        let config = check(response).await?.json().await;
+        config.context("This does not appear to be a conduit server.")
+    })
+    .await
+}
+
+pub async fn sign_in(server: String, email: String, password: String) -> Result<Session> {
+    let request = HTTP.post(format!("{server}/api/auth/sign-in/email"));
+    let body = json!({ "email": email, "password": password });
+    open_session(server, request.json(&body)).await
+}
+
+/// Creates an account. The first one of a server may need its setup token.
+pub async fn register(
+    server: String,
+    email: String,
+    password: String,
+    setup_token: Option<String>,
+) -> Result<Session> {
+    let mut request = HTTP.post(format!("{server}/api/auth/sign-up/email"));
+    if let Some(token) = setup_token {
+        request = request.header("x-conduit-bootstrap-token", token);
+    }
+    // People only name their profiles, but Better Auth wants a name.
+    let body = json!({ "email": email, "password": password, "name": "conduit account" });
+    open_session(server, request.json(&body)).await
+}
+
+async fn open_session(server: String, request: RequestBuilder) -> Result<Session> {
+    on_runtime(async move {
+        let response = request.send().await.context(UNREACHABLE)?;
+        let token = response
+            .headers()
+            .get("set-auth-token")
+            .and_then(|token| token.to_str().ok())
+            .map(str::to_owned);
+        check(response).await?;
+        Ok(Session::new(
+            server,
+            token.context("The server sent no session.")?,
+        ))
+    })
+    .await
+}
+
+/// Sets a new password with one of the account's recovery codes.
+pub async fn recover(server: String, email: String, code: String, password: String) -> Result<()> {
+    on_runtime(async move {
+        let response = HTTP
+            .post(format!("{server}/v1/auth/recover"))
+            .json(&json!({ "email": email, "code": code, "password": password }))
+            .send()
+            .await
+            .context(UNREACHABLE)?;
+        check(response).await.map(drop)
+    })
+    .await
+}
+
 impl Api {
     pub fn new(session: Session) -> Self {
         Self {
@@ -372,43 +485,7 @@ impl Api {
 
     /// The server's address without the parts that are always the same.
     pub fn server_name(&self) -> &str {
-        let server = &self.session.server;
-        server.split_once("://").map_or(server, |(_, host)| host)
-    }
-
-    /// Checks the server, then signs in with an email and password.
-    pub async fn sign_in(server: String, email: String, password: String) -> Result<Session> {
-        on_runtime(async move {
-            let server = normalize_server_url(&server)?;
-            let health: Value = HTTP
-                .get(format!("{server}/health"))
-                .timeout(Duration::from_secs(8))
-                .send()
-                .await
-                .context("Could not reach the server.")?
-                .json()
-                .await
-                .unwrap_or_default();
-            if health["status"] != "ok" {
-                bail!("This does not appear to be a conduit server.");
-            }
-            let response = HTTP
-                .post(format!("{server}/api/auth/sign-in/email"))
-                .json(&json!({ "email": email.trim(), "password": password }))
-                .send()
-                .await?;
-            let token = response
-                .headers()
-                .get("set-auth-token")
-                .and_then(|token| token.to_str().ok())
-                .map(str::to_owned);
-            check(response).await?;
-            Ok(Session::new(
-                server,
-                token.context("The server sent no session.")?,
-            ))
-        })
-        .await
+        server::display_name(&self.session.server)
     }
 
     pub async fn sign_out(self) -> Result<()> {
@@ -452,6 +529,13 @@ impl Api {
             email: bootstrap.user.email,
             profiles: profiles.collect(),
         })
+    }
+
+    /// Creates the household of a new account, with one profile.
+    pub async fn create_household(&self, name: &str, profile: &str) -> Result<()> {
+        let request = self.request(Method::POST, "/v1/households");
+        self.send(request.json(&json!({ "name": name, "profileName": profile })))
+            .await
     }
 
     /// Adds a profile and returns its ID.
@@ -900,6 +984,9 @@ pub async fn check(response: reqwest::Response) -> Result<reqwest::Response> {
 
 /// The same rules as `normalizeServerUrl` in `apps/web/src/lib/server.ts`.
 pub fn normalize_server_url(value: &str) -> Result<String> {
+    if value.trim().is_empty() {
+        bail!("Enter your conduit server address.");
+    }
     let url = Url::parse(value.trim())
         .context("Enter a complete URL, such as https://conduit.example.com.")?;
     if !matches!(url.scheme(), "http" | "https") {

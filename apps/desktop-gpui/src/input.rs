@@ -6,7 +6,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ShapedLine,
     SharedString, Stateful, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas,
-    div, fill, point, prelude::*, px, size,
+    div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -16,6 +16,7 @@ const HIDDEN: &str = "•";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Size {
+    /// For signing in, with a small label.
     Large,
     /// For dialogs and settings.
     Compact,
@@ -90,6 +91,31 @@ impl TextField {
     pub fn inline(mut self) -> Self {
         self.size = Size::Inline;
         self
+    }
+
+    /// Moves to the first field without text. `true` when there is none.
+    pub fn filled<'a>(
+        fields: impl IntoIterator<Item = &'a Entity<Self>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let mut fields = fields.into_iter();
+        let empty = fields.find(|field| field.read(cx).text.trim().is_empty());
+        if let Some(field) = empty {
+            window.focus(&field.focus_handle(cx), cx);
+        }
+        empty.is_none()
+    }
+
+    pub fn set_label(
+        &mut self,
+        label: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.label = label.into();
+        self.placeholder = placeholder.into();
+        cx.notify();
     }
 
     pub fn text(&self) -> &str {
@@ -315,10 +341,10 @@ impl TextField {
         let run = TextRun {
             len: text.len(),
             font: style.font(),
-            color: if empty {
-                theme::zinc_500().into()
-            } else {
-                style.color
+            color: match (empty, self.kind) {
+                (true, Kind::Search) => theme::zinc_500().into(),
+                (true, _) => theme::zinc_600().into(),
+                (false, _) => style.color,
             },
             background_color: None,
             underline: None,
@@ -446,7 +472,6 @@ impl TextField {
             }))
             .h(px(match self.size {
                 Size::Inline => 28.,
-                Size::Large if !search => 44.,
                 _ => 40.,
             }))
             .px(px(if inline { 5. } else { 12. }))
@@ -459,11 +484,10 @@ impl TextField {
                 _ => 8.,
             }))
             .border_1()
-            .border_color(match (focused, search || compact) {
-                (true, _) => alpha(theme::amber_400(), 0.7),
-                _ if inline => alpha(theme::white(), 0.),
-                (false, true) => theme::zinc_800(),
-                (false, false) => theme::zinc_700(),
+            .border_color(match focused {
+                true => alpha(theme::amber_400(), 0.7),
+                false if inline => alpha(theme::white(), 0.),
+                false => theme::zinc_800(),
             })
             .bg(if search && !compact {
                 alpha(theme::zinc_900(), 0.8)
@@ -602,12 +626,17 @@ impl Render for TextField {
         let focused = self.focus.is_focused(window);
         let frame = self.frame(focused, cx);
         if self.kind != Kind::Search {
+            let (text, color) = match self.size {
+                Size::Large => (12., theme::zinc_400()),
+                _ => (14., theme::zinc_300()),
+            };
             let label = (!self.label.is_empty()).then(|| {
                 div()
                     .mb(px(8.))
-                    .text_size(px(14.))
+                    .text_size(px(text))
+                    .line_height(relative(4. / 3.))
                     .font_weight(theme::MEDIUM)
-                    .text_color(theme::zinc_300())
+                    .text_color(color)
                     .child(self.label.clone())
             });
             return div().children(label).child(frame.child(self.line(cx)));

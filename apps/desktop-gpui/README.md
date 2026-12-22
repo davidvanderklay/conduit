@@ -31,11 +31,19 @@ cargo run --release
 
 ### Using it
 
-Type a server address, then sign in with an email and password, or through the browser if the server
-offers Google or OpenID Connect. To play one file without a server, add `-- <file or URL>`.
-The session is saved in `~/.config/conduit-gpui/session.json`, or `%LOCALAPPDATA%\conduit-gpui\session.json` on
-Windows, next to `titles.json`, which holds the audio, subtitles and subtitle delay picked per title, and
-`preferences.json`, which holds the settings of this device. None of them touch the Electron app's data.
+Pick a server with "Change server" below the form, then sign in with an email and password, or through the
+browser if the server offers Google or OpenID Connect. The default server is `VITE_API_URL` at build time,
+as for the web app, or else `http://localhost:3000`. To play one file without a server, add
+`-- <file or URL>`.
+
+The app keeps its files in `~/.config/conduit-gpui`, or `%LOCALAPPDATA%\conduit-gpui` on Windows. None of them
+touch the Electron app's data:
+
+- `session.json`: who is signed in
+- `server.json`: the chosen server, unless it is the default one
+- `titles.json`: the audio, subtitles and subtitle delay picked per title
+- `preferences.json`: the settings of this device
+- `profile.json`: the profile that was open last
 
 ## How video works
 

@@ -4,7 +4,7 @@
 //! one-time address on this computer, and the code it brings back only works
 //! together with a secret that never leaves the app (PKCE).
 
-use crate::api::{HTTP, Session, check, normalize_server_url, on_runtime};
+use crate::api::{HTTP, Session, check, on_runtime};
 use anyhow::{Context as _, Result, bail};
 use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
 use serde::Deserialize;
@@ -17,33 +17,6 @@ use tokio::{
     time::timeout,
 };
 use url::Url;
-
-/// The provider a server offers.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Provider {
-    #[serde(rename = "provider")]
-    pub kind: String,
-    pub display_name: String,
-}
-
-/// Asks a server which provider it offers, if any.
-pub async fn provider(server: String) -> Result<Option<Provider>> {
-    #[derive(Deserialize)]
-    struct Config {
-        oidc: serde_json::Value,
-    }
-    on_runtime(async move {
-        let server = normalize_server_url(&server)?;
-        let response = HTTP.get(format!("{server}/v1/auth/config")).send().await?;
-        let config: Config = check(response).await?.json().await?;
-        if config.oidc["enabled"] != true {
-            return Ok(None);
-        }
-        Ok(Some(serde_json::from_value(config.oidc)?))
-    })
-    .await
-}
 
 /// A sign-in waiting for the browser.
 pub struct BrowserSignIn {
@@ -63,7 +36,6 @@ impl BrowserSignIn {
             request_id: String,
         }
         on_runtime(async move {
-            let server = normalize_server_url(&server)?;
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let port = listener.local_addr()?.port();
             // Two random UUIDs hold 244 random bits.

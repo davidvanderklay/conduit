@@ -39,6 +39,7 @@ colors! {
     emerald_300 = 0x5ee9b5,
     emerald_400 = 0x00d492,
     emerald_500 = 0x00bc7d,
+    emerald_900 = 0x004f3b,
     emerald_950 = 0x002c22,
     red_200 = 0xffc9c9,
     red_300 = 0xffa2a2,
@@ -177,7 +178,7 @@ pub fn switch(on: bool) -> Div {
         )
 }
 
-/// The white button for signing in with another service.
+/// Shows whether something is picked. The row around it takes the click.
 pub fn checkbox(on: bool) -> Div {
     div()
         .size(px(14.))
@@ -195,6 +196,7 @@ pub fn checkbox(on: bool) -> Div {
         })
 }
 
+/// The white button for signing in with another service.
 pub fn light_button(id: &'static str) -> Stateful<Div> {
     filled_button(id, white(), zinc_100())
 }
@@ -230,6 +232,7 @@ macro_rules! icons {
 
 icons![
     "arrow-down",
+    "arrow-left",
     "arrow-right-left",
     "arrow-up",
     "baby",
@@ -250,6 +253,7 @@ icons![
     "database",
     "download",
     "ear",
+    "earth",
     "ellipsis",
     "ellipsis-vertical",
     "external-link",
@@ -282,6 +286,7 @@ icons![
     "refresh-cw",
     "rotate-ccw",
     "search",
+    "server",
     "settings",
     "shield-check",
     "skip-forward",

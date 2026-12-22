@@ -12,6 +12,7 @@ mod details;
 mod discover;
 mod episodes;
 mod home;
+mod household;
 mod images;
 mod input;
 mod languages;
@@ -30,6 +31,7 @@ mod queue_panel;
 mod scrollbar;
 mod search;
 mod select;
+mod server;
 mod settings;
 mod sign_in;
 mod skip;
@@ -41,7 +43,7 @@ mod up_next;
 mod video;
 
 use addons_page::{AddonsPage, Installed};
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
 use calendar::Calendar;
 use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
@@ -54,6 +56,7 @@ use gpui::{
     WindowDecorations, WindowOptions, deferred, div, prelude::*, px, size,
 };
 use home::Home;
+use household::{HouseholdEvent, HouseholdSetup};
 use library::Library;
 use library_page::{Browse, LibraryPage};
 use player::{Extras, PlayerEvent, PlayerView, Progress};
@@ -98,6 +101,8 @@ struct Conduit {
 enum Page {
     Loading,
     SignIn(Entity<SignIn>),
+    /// The account has no profile yet.
+    Household(Entity<HouseholdSetup>, Api),
     Home(Entity<Home>, Account),
 }
 
@@ -207,7 +212,11 @@ impl Conduit {
                     cx,
                 );
             }
-            (None, Some(session)) => app.connect(Api::new(session), None, window, cx),
+            (None, Some(session)) => {
+                // Signing out stays on this server.
+                server::choose(&session.server);
+                app.connect(Api::new(session), None, window, cx);
+            }
             (None, None) => app.show_sign_in(None, window, cx),
         }
         app
@@ -219,7 +228,7 @@ impl Conduit {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let form = cx.new(|cx| SignIn::new(error, cx));
+        let form = cx.new(|cx| SignIn::new(error, window, cx));
         cx.subscribe_in(&form, window, |this, _, session: &Session, window, cx| {
             if let Err(error) = session.save() {
                 eprintln!("could not save the session: {error:#}");
@@ -249,21 +258,39 @@ impl Conduit {
             let result: Result<_> = async {
                 let accounts = Arc::new(api.accounts().await?);
                 let wanted = wanted.or_else(profiles::last);
-                let profile = profiles::choose(&accounts.profiles, wanted.as_deref())
-                    .cloned()
-                    .context("This account has no profile.")?;
+                let profile = profiles::choose(&accounts.profiles, wanted.as_deref()).cloned();
+                let Some(profile) = profile else {
+                    return Ok(None);
+                };
                 let addons: Arc<[Addon]> = api.addons(&profile.id).await?.into();
-                Ok((accounts, Arc::new(profile), addons))
+                Ok(Some((accounts, Arc::new(profile), addons)))
             }
             .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((accounts, profile, addons)) => {
+                Ok(Some((accounts, profile, addons))) => {
                     profiles::remember(&profile.id);
                     this.show_home(api, accounts, profile, addons, window, cx);
                 }
+                Ok(None) => this.show_household(api, window, cx),
                 Err(error) => this.connect_failed(format!("{error:#}").into(), window, cx),
             });
         });
+    }
+
+    fn show_household(&mut self, api: Api, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.new(|cx| HouseholdSetup::new(api.clone(), window, cx));
+        cx.subscribe_in(&page, window, |this, _, event, window, cx| match event {
+            HouseholdEvent::Created => {
+                if let Page::Household(_, api) = &this.page {
+                    this.connect(api.clone(), None, window, cx);
+                }
+            }
+            HouseholdEvent::SignOut => this.sign_out(window, cx),
+        })
+        .detach();
+        window.focus(&page.focus_handle(cx), cx);
+        self.page = Page::Household(page, api);
+        cx.notify();
     }
 
     fn connect_failed(&mut self, error: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -878,8 +905,13 @@ impl Conduit {
     }
 
     fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Page::Home(_, account) = &self.page {
-            let request = account.api.clone().sign_out();
+        let api = match &self.page {
+            Page::Home(_, account) => Some(&account.api),
+            Page::Household(_, api) => Some(api),
+            _ => None,
+        };
+        if let Some(api) = api {
+            let request = api.clone().sign_out();
             cx.spawn(async move |_, _| {
                 if let Err(error) = request.await {
                     eprintln!("the server did not end the session: {error:#}");
@@ -1128,6 +1160,7 @@ impl Render for Conduit {
             match &self.page {
                 Page::Loading => div().size_full().bg(theme::background()).into_any_element(),
                 Page::SignIn(form) => form.clone().into_any_element(),
+                Page::Household(page, _) => page.clone().into_any_element(),
                 Page::Home(home, account) => self.shell(home, account, cx).into_any_element(),
             }
         };
