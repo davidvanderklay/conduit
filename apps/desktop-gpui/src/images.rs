@@ -7,7 +7,7 @@ use crate::api;
 use anyhow::Result;
 use gpui::{
     App, Global, ImageCacheError, ImageSource, Img, ObjectFit, RenderImage, SharedString,
-    StyledImage as _, Window, img,
+    Styled as _, StyledImage as _, Window, img,
 };
 use image::{Frame, RgbaImage, imageops::FilterType};
 use std::{collections::HashMap, sync::Arc};
@@ -51,7 +51,18 @@ pub fn artwork(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
 
 /// An image of at most `width` by `height` logical pixels, never cropped.
 pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
-    image(url.into(), size, false).object_fit(ObjectFit::Contain)
+    // Without a ratio of its own, a tall image grows past the height it is given.
+    image(url.into(), size, false)
+        .object_fit(ObjectFit::Contain)
+        .aspect_ratio(size.0 / size.1)
+}
+
+/// Whether an image turned out not to be available.
+pub fn failed(url: &str, cx: &App) -> bool {
+    cx.try_global::<Images>().is_some_and(|images| {
+        let mut entries = images.entries.iter();
+        entries.any(|(key, entry)| key.url == url && matches!(entry.image, State::Failed))
+    })
 }
 
 fn image(url: SharedString, (width, height): (f32, f32), crop: bool) -> Img {

@@ -7,6 +7,7 @@ use crate::{
     images::artwork,
     library::{self, Library},
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
+    opening::Artwork,
     player::format_time,
     posters::{OpenTitle, Start},
     preferences,
@@ -176,6 +177,16 @@ impl Details {
             item.background = meta.background.clone();
         }
         item
+    }
+
+    /// What the player shows until the video starts.
+    pub fn artwork(&self) -> Artwork {
+        let item = self.item();
+        Artwork {
+            background: item.background,
+            logo: self.meta.as_ref().and_then(|meta| meta.logo.clone()),
+            poster: item.poster,
+        }
     }
 
     /// The episode list, for the player's drawer.

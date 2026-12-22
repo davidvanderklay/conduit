@@ -6,6 +6,7 @@ use crate::{
     api::Subtitle,
     episodes::{EpisodeList, Picked},
     languages::{self, Candidate, Choices, Languages, Pick},
+    opening::{self, Artwork},
     preferences::{self, Side},
     queue::{Queue, QueueItem, UpNext},
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
@@ -72,6 +73,7 @@ pub struct Extras {
     pub queue: Entity<Queue>,
     /// Only series have one.
     pub episodes: Option<Entity<EpisodeList>>,
+    pub artwork: Artwork,
 }
 
 /// The drawer on the right edge.
@@ -115,6 +117,7 @@ enum Slider {
 pub struct PlayerView {
     focus: FocusHandle,
     title: SharedString,
+    artwork: Artwork,
     /// What mpv opened.
     url: String,
     player: Option<Player>,
@@ -176,6 +179,7 @@ impl PlayerView {
     ) -> Self {
         let preferences = preferences::get();
         let (title_key, extras) = title.unzip();
+        let artwork = extras.as_ref().map(|extras| extras.artwork.clone());
         let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
         let prompt = cx.new(|_| Prompt::default());
         cx.subscribe_in(&prompt, window, |this, _, event, _, cx| match event {
@@ -201,6 +205,7 @@ impl PlayerView {
         let mut view = Self {
             focus,
             title: source.title.clone().into(),
+            artwork: artwork.unwrap_or_default(),
             url: String::new(),
             player: None,
             torrent: None,
@@ -926,7 +931,7 @@ impl PlayerView {
     }
 
     /// What covers the video: an error, the loading page or the spinner.
-    fn message(&self) -> Option<AnyElement> {
+    fn message(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let page = || {
             div()
                 .absolute()
@@ -962,8 +967,8 @@ impl PlayerView {
             );
         }
         if !self.snapshot.first_frame {
-            let title = heading(self.title.clone());
-            return Some(page().bg(theme::black()).child(title).into_any_element());
+            let page = opening::page(&self.artwork, &self.title, window, cx);
+            return Some(page.into_any_element());
         }
         (self.snapshot.buffering || self.leaving).then(|| {
             page()
@@ -1048,7 +1053,7 @@ impl Render for PlayerView {
                 .absolute()
                 .inset_0(),
             )
-            .children(self.message())
+            .children(self.message(window, cx))
             .when(self.controls_shown(), |page| {
                 let edge = || div().absolute().left_0().right_0().h(px(176.));
                 page.child(edge().top_0().bg(scrim(180., 0.85)))
@@ -1081,7 +1086,9 @@ impl Render for PlayerView {
 
 impl Drawer {
     fn new(extras: Extras, window: &mut Window, cx: &mut Context<PlayerView>) -> Self {
-        let Extras { queue, episodes } = extras;
+        let Extras {
+            queue, episodes, ..
+        } = extras;
         let style = if episodes.is_some() {
             queue_panel::Style::Compact
         } else {

@@ -20,6 +20,7 @@ mod library;
 mod library_page;
 mod menu;
 mod meta;
+mod opening;
 mod page;
 mod player;
 mod posters;
@@ -669,6 +670,7 @@ impl Conduit {
                 let extras = Extras {
                     queue: account.queue.clone(),
                     episodes: details.read(cx).episode_list(),
+                    artwork: details.read(cx).artwork(),
                 };
                 account.queue.update(cx, |queue, cx| {
                     queue.started(&watching.media_id, &watching.video_id, cx)

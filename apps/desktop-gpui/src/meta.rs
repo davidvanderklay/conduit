@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub struct Meta {
     pub poster: Option<String>,
     pub background: Option<String>,
+    pub logo: Option<String>,
     pub name: String,
     pub description: Option<String>,
     pub release_info: Option<String>,
@@ -109,6 +110,7 @@ pub fn normalize_meta(raw: &Value, fallback: &CatalogItem) -> Meta {
     Meta {
         poster: image("poster").or_else(|| fallback.poster.clone()),
         background: image("background").or_else(|| fallback.background.clone()),
+        logo: image("logo"),
         name: first(&["name", "title"]).unwrap_or_else(|| fallback.name.clone()),
         description: first(&["description", "overview"]).or_else(|| fallback.description.clone()),
         release_info: first(&["releaseInfo", "year"]),
