@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import media.conduit.mobile.account.AddonAction
 import media.conduit.mobile.account.AddonActionText
@@ -79,6 +80,8 @@ internal fun AddonSourceRow(
     onChosen: (AddonChoice?) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    // Outlives the sheet, so a change that is still saving when it is dismissed is not missed.
+    val scope = rememberCoroutineScope()
     val current = target?.let { addonSource(it, profiles) }?.let { AddonChoice(AddonAction.Link, it.id) } ?: choice
     val changeable = current != null || profiles.any { addonActions(target, it, profiles).isNotEmpty() }
     Row(
@@ -91,7 +94,7 @@ internal fun AddonSourceRow(
         }
         if (changeable) Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (open) AddonSourceSheet(target, profiles, current, api, baseUrl, token, onDismiss = { open = false }) {
+    if (open) AddonSourceSheet(target, profiles, current, api, baseUrl, token, scope, onDismiss = { open = false }) {
         open = false
         onChosen(it)
     }
@@ -106,10 +109,10 @@ private fun AddonSourceSheet(
     api: ConduitApi,
     baseUrl: String,
     token: String,
+    scope: CoroutineScope,
     onDismiss: () -> Unit,
     onApplied: (AddonChoice?) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val sources = profiles.filter { it.id != target?.id }
     var sourceId by remember {
         mutableStateOf(current?.sourceId ?: sources.firstOrNull { addonActions(target, it, profiles).isNotEmpty() }?.id)

@@ -53,7 +53,9 @@ internal fun TvAddonSourceRow(
     val scope = rememberCoroutineScope()
     val profiles = model.account.bootstrap.addonProfiles(target)
     val current = target?.let { addonSource(it, profiles) }?.let { AddonChoice(AddonAction.Link, it.id) } ?: choice
-    val available = profiles.filter { addonActions(target, it, profiles).isNotEmpty() }
+    val available = profiles.filter { source ->
+        addonActions(target, source, profiles).any { AddonChoice(it, source.id) != current }
+    }
     var choosingSource by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf<ProfileSummary?>(null) }
     var pending by remember { mutableStateOf(false) }

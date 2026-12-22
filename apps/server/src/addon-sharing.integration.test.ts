@@ -127,7 +127,7 @@ describe("sharing add-ons between profiles", () => {
     await patch(juno, { addonSourceProfileId: rowan })
     expect(await listed(kids)).toEqual(["cinemeta", "streams"])
 
-    for (const source of [juno, kids, rowan]) {
+    for (const source of [juno, kids, rowan, rowan.toUpperCase()]) {
       const response = await patch(rowan, { name: "Renamed", addonSourceProfileId: source })
       expect(response.statusCode).toBe(409)
     }
@@ -181,6 +181,10 @@ describe("sharing add-ons between profiles", () => {
     expect(await listed(kids)).toEqual(["cartoons", "streams", "cinemeta"])
     expect((await copy(kids, rowan, "merge")).json()).toEqual({ added: 0, skipped: 2 })
     expect(await listed(rowan)).toEqual(["cinemeta", "streams"])
+
+    // The same URL can be installed under an older manifest ID.
+    await addon(juno, "cartoons-2", "cartoons")
+    expect((await copy(kids, juno, "merge")).json()).toEqual({ added: 1, skipped: 1 })
   })
 
   it("replaces the target's add-ons, or keeps them all if the copy fails", async () => {

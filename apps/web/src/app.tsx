@@ -962,6 +962,7 @@ function AuthenticatedApp({
             />
             <ProfileSwitcher
               profiles={profiles}
+              householdProfiles={activeHousehold.profiles}
               activeProfile={activeProfile}
               onSelect={setActiveProfileId}
               onCreate={async (values) => {
@@ -972,7 +973,7 @@ function AuthenticatedApp({
                     body: JSON.stringify({
                       name: values.name,
                       isKids: values.isKids,
-                      ...newProfileAddonFields(values.addons, profiles),
+                      ...newProfileAddonFields(values.addons, activeHousehold.profiles),
                       ...(values.avatarColor ? { avatarColor: values.avatarColor } : {}),
                       ...(values.avatarUrl ? { avatarUrl: values.avatarUrl } : {}),
                     }),

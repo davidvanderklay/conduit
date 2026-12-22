@@ -73,7 +73,8 @@ export async function setAddonLink(
 ): Promise<void> {
   await lockHousehold(tx, profile.householdId)
   if (sourceProfileId) {
-    await requireOtherSource(tx, profile, sourceProfileId)
+    // PostgreSQL also matches ids written in upper case, so continue with the stored one.
+    sourceProfileId = await requireOtherSource(tx, profile, sourceProfileId)
   } else {
     const [own] = await tx
       .select({ id: addonInstallations.id })
@@ -93,8 +94,7 @@ export async function copyAddons(
   mode: "merge" | "replace",
 ): Promise<{ added: number; skipped: number }> {
   await lockHousehold(tx, target.householdId)
-  await requireOtherSource(tx, target, sourceProfileId)
-  const source = await effectiveAddons(tx, sourceProfileId)
+  const source = await effectiveAddons(tx, await requireOtherSource(tx, target, sourceProfileId))
   if (mode === "replace") {
     if (source.length === 0) throw httpError(409, "That profile has no add-ons to copy")
     await tx.delete(addonInstallations).where(eq(addonInstallations.profileId, target.id))
@@ -107,8 +107,8 @@ export async function copyAddons(
   const installed = new Set(existing.map((addon) => addon.manifestId))
   const missing = source.filter((addon) => !installed.has(addon.manifestId))
   const position = Math.max(-1, ...existing.map((addon) => addon.position)) + 1
-  await insertCopies(tx, target.id, missing, position)
-  return { added: missing.length, skipped: source.length - missing.length }
+  const added = await insertCopies(tx, target.id, missing, position)
+  return { added, skipped: source.length - added }
 }
 
 async function effectiveAddons(tx: Transaction, profileId: string) {
@@ -124,9 +124,9 @@ async function insertCopies(
   profileId: string,
   addons: Array<typeof addonInstallations.$inferSelect>,
   firstPosition: number,
-) {
-  if (addons.length === 0) return
-  await tx
+): Promise<number> {
+  if (addons.length === 0) return 0
+  const inserted = await tx
     .insert(addonInstallations)
     .values(
       addons.map((addon, index) => ({
@@ -140,6 +140,8 @@ async function insertCopies(
       })),
     )
     .onConflictDoNothing()
+    .returning({ id: addonInstallations.id })
+  return inserted.length
 }
 
 async function saveLink(tx: Transaction, profileId: string, sourceProfileId: string | null) {
@@ -156,18 +158,23 @@ async function lockHousehold(tx: Transaction, householdId: string) {
 }
 
 /** The source must be in the profile's household and must not already use the profile's add-ons. */
-async function requireOtherSource(tx: Transaction, profile: Profile, sourceProfileId: string) {
+async function requireOtherSource(
+  tx: Transaction,
+  profile: Profile,
+  sourceProfileId: string,
+): Promise<string> {
   const [source] = await tx
-    .select({ name: profiles.name })
+    .select({ id: profiles.id, name: profiles.name })
     .from(profiles)
     .where(and(eq(profiles.id, sourceProfileId), eq(profiles.householdId, profile.householdId)))
   if (!source) throw httpError(403, "Forbidden")
-  if (sourceProfileId === profile.id) {
+  if (source.id === profile.id) {
     throw httpError(409, "A profile can't use its own add-ons as a source")
   }
-  if ((await addonLinkChain(tx, sourceProfileId)).includes(profile.id)) {
+  if ((await addonLinkChain(tx, source.id)).includes(profile.id)) {
     throw httpError(409, `${source.name} already uses ${profile.name}'s add-ons`)
   }
+  return source.id
 }
 
 /** Fastify answers with this status and message; throwing also rolls the transaction back. */

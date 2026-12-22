@@ -91,6 +91,19 @@ describe("ProfileSwitcher", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
+  it("offers add-ons only from the household the new profile joins", () => {
+    render(vi.fn(), vi.fn(), profiles.slice(0, 2))
+    click(button("Switch profile, current profile Alex"))
+    click(button("Add profile"))
+    click(button("Change…"))
+
+    const sources = [...document.querySelectorAll('input[name="addon-source"]')]
+    expect(sources.map((input) => input.closest("label")?.textContent)).toEqual([
+      "AAlex",
+      "MMovie Night",
+    ])
+  })
+
   it("collapses large profile lists until requested", () => {
     const manyProfiles = [
       ...profiles,
@@ -130,12 +143,14 @@ describe("ProfileSwitcher", () => {
   function render(
     onSelect: (profileId: string) => void,
     onCreate?: (values: CreateProfileValues) => Promise<void>,
+    householdProfiles?: Profile[],
   ) {
     act(() => {
       root.render(
         <QueryClientProvider client={new QueryClient()}>
           <ProfileSwitcher
             profiles={profiles}
+            householdProfiles={householdProfiles}
             activeProfile={profiles[0]!}
             onSelect={onSelect}
             onCreate={onCreate}

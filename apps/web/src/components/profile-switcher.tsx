@@ -11,6 +11,7 @@ import { SwitchIndicator } from "./ui/switch"
 
 export function ProfileSwitcher({
   profiles,
+  householdProfiles = profiles,
   activeProfile,
   onSelect,
   onCreate,
@@ -19,6 +20,8 @@ export function ProfileSwitcher({
   onSignOut = () => undefined,
 }: {
   profiles: Profile[]
+  /** The profiles a new one can share add-ons with. */
+  householdProfiles?: Profile[]
   activeProfile: Profile
   onSelect: (profileId: string) => void
   onCreate?: (values: CreateProfileValues) => Promise<void>
@@ -178,7 +181,7 @@ export function ProfileSwitcher({
       )}
       {creating && onCreate && (
         <CreateProfileDialog
-          profiles={profiles}
+          profiles={householdProfiles}
           sourceProfile={activeProfile}
           onClose={() => {
             setCreating(false)
