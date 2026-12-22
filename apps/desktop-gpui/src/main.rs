@@ -35,6 +35,7 @@ mod sign_in;
 mod skip;
 mod slider;
 mod store;
+mod subtitle_sync;
 mod theme;
 mod up_next;
 mod video;

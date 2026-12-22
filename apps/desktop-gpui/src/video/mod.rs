@@ -37,6 +37,8 @@ pub struct Source {
     pub start: f64,
     /// Starts with this audio language when the file has it.
     pub audio_language: Option<String>,
+    /// Seconds. Positive values show subtitles later.
+    pub subtitle_delay: f64,
     /// 0 to 100. Full volume when not given.
     pub volume: Option<f64>,
 }
@@ -302,6 +304,8 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
         }
         init.set_option("force-media-title", source.title.as_str())?;
         init.set_option("start", format!("{:.3}", source.start).as_str())?;
+        let subtitle_delay = format!("{:.1}", source.subtitle_delay);
+        init.set_option("sub-delay", subtitle_delay.as_str())?;
         if let Some(language) = &source.audio_language {
             init.set_option("alang", language.as_str())?;
         }

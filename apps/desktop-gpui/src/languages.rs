@@ -41,13 +41,15 @@ impl Languages {
     }
 }
 
-/// The languages last picked by hand for one title.
+/// What was last picked by hand for one title.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Choices {
     #[serde(skip_serializing_if = "Option::is_none")]
     audio: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     subtitles: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitle_delay_ms: Option<i64>,
 }
 
 impl Choices {
@@ -55,21 +57,29 @@ impl Choices {
     pub fn audio(language: Option<&str>, title: Option<&str>) -> Self {
         Self {
             audio: track_language_code(language, title),
-            subtitles: None,
+            ..Self::default()
         }
     }
 
     pub fn subtitles(language: Option<&str>, title: Option<&str>) -> Self {
         Self {
-            audio: None,
             subtitles: track_language_code(language, title),
+            ..Self::default()
         }
     }
 
     pub fn subtitles_off() -> Self {
         Self {
-            audio: None,
             subtitles: Some(SUBTITLES_OFF.into()),
+            ..Self::default()
+        }
+    }
+
+    /// In milliseconds. Positive values show subtitles later.
+    pub fn delay(delay: i64) -> Self {
+        Self {
+            subtitle_delay_ms: Some(delay),
+            ..Self::default()
         }
     }
 }
@@ -95,6 +105,7 @@ impl Titles {
         let merged = Choices {
             audio: choice.audio.or(current.audio),
             subtitles: choice.subtitles.or(current.subtitles),
+            subtitle_delay_ms: choice.subtitle_delay_ms.or(current.subtitle_delay_ms),
         };
         self.0.push((key.to_owned(), merged));
         let extra = self.0.len().saturating_sub(TITLE_LIMIT);
@@ -108,6 +119,12 @@ pub fn for_title(preferences: Languages, key: Option<&str>) -> Languages {
         Some(key) => preferences.for_title(&REMEMBERED.lock().get(key)),
         None => preferences,
     }
+}
+
+/// The delay in milliseconds that was set for a title.
+pub fn subtitle_delay(key: &str) -> i64 {
+    let choices = REMEMBERED.lock().get(key);
+    choices.subtitle_delay_ms.unwrap_or_default()
 }
 
 pub fn remember(key: &str, choice: Choices) {
@@ -310,11 +327,13 @@ mod tests {
         let mut titles = Titles::default();
         titles.remember("p:tt1", Choices::audio(Some("jpn"), Some("Japanese 5.1")));
         titles.remember("p:tt1", Choices::subtitles(None, Some("English (SDH)")));
+        titles.remember("p:tt1", Choices::delay(-300));
         assert_eq!(
             titles.get("p:tt1"),
             Choices {
                 audio: Some("ja".into()),
-                subtitles: Some("en".into())
+                subtitles: Some("en".into()),
+                subtitle_delay_ms: Some(-300),
             }
         );
         assert_eq!(titles.get("other:tt1"), Choices::default());

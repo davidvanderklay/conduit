@@ -229,9 +229,11 @@ icons![
     "clock-3",
     "compass",
     "copy",
+    "ear",
     "ellipsis",
     "ellipsis-vertical",
     "external-link",
+    "eye",
     "film",
     "grip-vertical",
     "heart",
@@ -269,6 +271,7 @@ icons![
     "user-round",
     "volume-2",
     "volume-x",
+    "wand-sparkles",
     "x",
 ];
 

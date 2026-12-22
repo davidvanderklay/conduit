@@ -1,5 +1,7 @@
 //! The player page: mpv below, controls on top.
 
+mod track_menu;
+
 use crate::{
     api::Subtitle,
     episodes::{EpisodeList, Picked},
@@ -7,23 +9,19 @@ use crate::{
     preferences::{self, Side},
     queue::{Queue, QueueItem, UpNext},
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
-    scrollbar::scrollbar,
     skip::{self, Segment, Skip, SkipButton},
     slider,
     theme::{self, alpha, icon},
     up_next::{self, Prompt, PromptEvent, Then},
-    video::{Player, Snapshot, Source, Track, TrackKind},
-};
-use conduit_core::{
-    language,
-    media::{AudioTrackInfo, audio_track_display},
+    video::{Player, Snapshot, Source, TrackKind},
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Render, ScrollHandle, SharedString, Task, Window, WindowBackgroundAppearance,
-    actions, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
+    KeyBinding, Render, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas,
+    div, linear_color_stop, linear_gradient, prelude::*, px,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles};
 
 actions!(
     player,
@@ -99,12 +97,6 @@ pub struct Progress {
     pub paused: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Menu {
-    Audio,
-    Subtitles,
-}
-
 /// A row in the audio or subtitle menu.
 #[derive(Debug, Clone, PartialEq)]
 enum Choice {
@@ -119,23 +111,18 @@ enum Slider {
     Volume,
 }
 
-struct AddonSubtitle {
-    url: String,
-    lang: String,
-    /// The language, with a number when there are several: "English 2".
-    name: String,
-}
-
 pub struct PlayerView {
     focus: FocusHandle,
     title: SharedString,
+    url: String,
     player: Option<Player>,
     snapshot: Snapshot,
+    /// When `snapshot` was taken.
+    snapshot_at: Instant,
     error: Option<SharedString>,
     controls: bool,
     hide_controls: Option<Task<()>>,
-    menu: Option<Menu>,
-    menu_scroll: ScrollHandle,
+    menus: TrackMenus,
     dragging: Option<Slider>,
     /// Where the seek bar is held during a drag.
     seek_target: Option<f64>,
@@ -200,6 +187,8 @@ impl PlayerView {
         let languages = languages::for_title(preferences.languages(), title_key.as_deref());
         source.volume.get_or_insert(preferences.volume.into());
         source.audio_language = Some(languages.audio.clone());
+        let delay = title_key.as_deref().map_or(0, languages::subtitle_delay);
+        source.subtitle_delay = delay as f64 / 1000.;
         // Lets the video below the window through.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let focus = cx.focus_handle();
@@ -225,13 +214,14 @@ impl PlayerView {
         Self {
             focus,
             title: source.title.into(),
+            url: source.url,
             player,
             snapshot: Snapshot::default(),
+            snapshot_at: Instant::now(),
             error,
             controls: true,
             hide_controls: None,
-            menu: None,
-            menu_scroll: ScrollHandle::new(),
+            menus: TrackMenus::new(delay),
             dragging: None,
             seek_target: None,
             muted_volume: 100.0,
@@ -318,7 +308,7 @@ impl PlayerView {
             episodes.update(cx, |list, cx| list.show_current(cx));
         }
         drawer.open = open;
-        self.menu = None;
+        self.menus.close();
         cx.notify();
     }
 
@@ -334,6 +324,7 @@ impl PlayerView {
             || next.buffering != self.snapshot.buffering
             || next.error != self.snapshot.error;
         self.snapshot = next;
+        self.snapshot_at = Instant::now();
         if let Some(error) = &self.snapshot.error {
             self.error = Some(error.clone().into());
         }
@@ -361,11 +352,23 @@ impl PlayerView {
         }
     }
 
+    /// Where playback is right now, in seconds. The snapshot is up to a quarter
+    /// of a second old.
+    fn position(&self) -> f64 {
+        let moving = !self.snapshot.paused && !self.snapshot.buffering;
+        let since = if moving {
+            self.snapshot_at.elapsed().as_secs_f64()
+        } else {
+            0.
+        };
+        self.snapshot.position + since
+    }
+
     fn controls_shown(&self) -> bool {
         self.controls
             || self.snapshot.paused
             || !self.snapshot.first_frame
-            || self.menu.is_some()
+            || self.menus.open.is_some()
             || self.drawer_open()
             || self.dragging.is_some()
     }
@@ -472,18 +475,23 @@ impl PlayerView {
                 Choices::subtitles(subtitle.map(|item| item.lang.as_str()), None)
             }
         };
-        if let Some(key) = &self.title_key {
-            languages::remember(key, remembered);
-            cx.background_executor()
-                .spawn(async { languages::save() })
-                .detach();
-        }
+        self.remember(remembered, cx);
         if kind == TrackKind::Audio {
             self.choose_audio = false;
         } else {
             self.choose_subtitle = false;
         }
         self.apply(kind, choice, cx);
+    }
+
+    /// Keeps a choice for the next time this title plays.
+    fn remember(&self, choice: Choices, cx: &Context<Self>) {
+        if let Some(key) = &self.title_key {
+            languages::remember(key, choice);
+            cx.background_executor()
+                .spawn(async { languages::save() })
+                .detach();
+        }
     }
 
     fn apply(&mut self, kind: TrackKind, choice: &Choice, cx: &mut Context<Self>) {
@@ -557,13 +565,6 @@ impl PlayerView {
             self.muted_volume = self.snapshot.volume;
             self.set_volume(0.0, cx);
         }
-    }
-
-    fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
-        self.menu = (self.menu != Some(menu)).then_some(menu);
-        self.menu_scroll = ScrollHandle::new();
-        self.show_controls(cx);
-        cx.notify();
     }
 
     fn select_track(&mut self, kind: TrackKind, id: Option<i64>, cx: &mut Context<Self>) {
@@ -709,7 +710,9 @@ impl PlayerView {
     fn drawer_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let drawer = self.drawer.as_ref()?;
         let open = drawer.open != DrawerOpen::Closed;
-        if !open && (drawer.episodes.is_none() || !self.controls_shown()) {
+        // The handle would cover an open menu.
+        let handle_shown = self.controls_shown() && self.menus.open.is_none();
+        if !open && (drawer.episodes.is_none() || !handle_shown) {
             return None;
         }
         let surface = alpha(theme::zinc_950(), 0.95);
@@ -816,7 +819,7 @@ impl PlayerView {
         };
         let menu_button = |name, menu| {
             control(name, true)
-                .when(self.menu == Some(menu), |button| {
+                .when(self.menus.open == Some(menu), |button| {
                     button.bg(alpha(theme::white(), 0.25))
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(menu, cx)))
@@ -873,127 +876,6 @@ impl PlayerView {
                         .child(volume_slider),
                 ),
             )
-    }
-
-    fn track_menu(
-        &self,
-        menu: Menu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (title, kind) = match menu {
-            Menu::Audio => ("Audio", TrackKind::Audio),
-            Menu::Subtitles => ("Subtitles", TrackKind::Sub),
-        };
-        let tracks: Vec<&Track> = self
-            .snapshot
-            .tracks
-            .iter()
-            .filter(|track| track.kind == kind)
-            .collect();
-        // Loaded add-on subtitles keep their place in the add-on list.
-        let (loaded, tracks): (Vec<_>, Vec<_>) =
-            tracks.into_iter().partition(|track| track.external);
-        let row = |choice: Choice, selected: bool, name: String, detail: String| {
-            let muted = if selected {
-                theme::zinc_800()
-            } else {
-                theme::zinc_400()
-            };
-            div()
-                .id(SharedString::from(format!("{choice:?}")))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .text_color(theme::zinc_300())
-                .when(!selected, |row| row.hover(|row| row.bg(theme::zinc_800())))
-                .when(selected, |row| {
-                    row.bg(theme::amber_400()).text_color(theme::zinc_950())
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(kind, &choice, cx)))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(theme::MEDIUM)
-                        .child(name),
-                )
-                .when(!detail.is_empty(), |row| {
-                    let detail = div()
-                        .text_size(px(12.))
-                        .line_height(px(16.))
-                        .text_color(muted)
-                        .child(detail);
-                    row.child(detail)
-                })
-        };
-        let rows = div()
-            .id("track-list")
-            .overflow_y_scroll()
-            .track_scroll(&self.menu_scroll)
-            .p(px(8.))
-            .child(
-                div()
-                    .px(px(8.))
-                    .pt(px(4.))
-                    .pb(px(8.))
-                    .text_size(px(14.))
-                    .font_weight(theme::SEMIBOLD)
-                    .child(title),
-            )
-            .when(menu == Menu::Subtitles, |menu| {
-                let off = !tracks.iter().chain(&loaded).any(|track| track.selected);
-                menu.child(row(Choice::Track(None), off, "Off".into(), String::new()))
-            })
-            .children(tracks.iter().map(|track| {
-                let (name, detail) = track_label(track);
-                row(Choice::Track(Some(track.id)), track.selected, name, detail)
-            }))
-            .when(menu == Menu::Subtitles, |menu| {
-                menu.children(self.addon_subtitles.iter().map(|subtitle| {
-                    let selected = loaded.iter().any(|track| {
-                        track.selected && track.external_filename.as_ref() == Some(&subtitle.url)
-                    });
-                    let detail = match &self.picked_subtitle {
-                        Some((request, url)) if *url == subtitle.url && !selected => {
-                            if self.snapshot.failed_subtitle == Some(*request) {
-                                "Could not be loaded"
-                            } else {
-                                "Loading…"
-                            }
-                        }
-                        _ => "Add-on",
-                    };
-                    let choice = Choice::Addon(subtitle.url.clone());
-                    row(choice, selected, subtitle.name.clone(), detail.into())
-                }))
-            });
-        div()
-            .id("track-menu")
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .right(px(20.))
-            .bottom(px(112.))
-            .w(px(384.))
-            .max_h(relative(0.7))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(alpha(theme::white(), 0.1))
-            .bg(alpha(theme::zinc_950(), 0.95))
-            .shadow_2xl()
-            .child(scrollbar(
-                "track-scrollbar",
-                &self.menu_scroll,
-                rows,
-                window,
-                cx,
-            ))
     }
 
     /// What covers the video: an error, the loading page or the spinner.
@@ -1082,7 +964,7 @@ impl Render for PlayerView {
                 }),
             )
             .on_action(cx.listener(|this, _: &Back, window, cx| {
-                if this.menu.take().is_some() {
+                if this.menus.close() {
                     cx.notify();
                 } else if this.drawer_open() {
                     this.set_drawer(DrawerOpen::Closed, cx);
@@ -1094,7 +976,7 @@ impl Render for PlayerView {
             }))
             .on_mouse_move(cx.listener(|this, _, _, cx| this.show_controls(cx)))
             .on_click(cx.listener(|this, _, _, cx| {
-                if this.menu.take().is_some() {
+                if this.menus.close() {
                     cx.notify();
                 } else if this.drawer_open() {
                     this.set_drawer(DrawerOpen::Closed, cx);
@@ -1122,7 +1004,7 @@ impl Render for PlayerView {
                     .child(self.top_bar(window, cx))
                     .child(self.bottom_bar(cx))
             })
-            .children(self.menu.map(|menu| self.track_menu(menu, window, cx)))
+            .children(self.track_menu(window, cx))
             .when(!self.drawer_open(), |page| {
                 let corner = || div().absolute().bottom(px(144.));
                 let skip = self.skip_button.clone();
@@ -1140,6 +1022,7 @@ impl Render for PlayerView {
                     page.child(right.child(skip).child(self.prompt.clone()))
                 }
             })
+            .children(self.sync_card(cx))
             .children(self.drawer_view(window, cx))
     }
 }
@@ -1201,75 +1084,6 @@ fn control_with(
         .child(glyph)
 }
 
-/// The name and detail line of a track in the audio and subtitle menus.
-fn track_label(track: &Track) -> (String, String) {
-    let title = track.title.clone().unwrap_or_default();
-    let language = language_name(track.lang.as_deref(), track.title.as_deref());
-    let fallback = format!("Track {}", track.id);
-    if track.kind == TrackKind::Audio {
-        let info = AudioTrackInfo {
-            title,
-            language_name: language.unwrap_or_default(),
-            codec: track.codec.clone(),
-            channels: None,
-            channel_count: track.demux_channel_count,
-            sample_rate: track.demux_samplerate,
-            bitrate: track.demux_bitrate,
-        };
-        let display = audio_track_display(&info, &fallback);
-        return (display.primary, display.secondary);
-    }
-    let name = [title, language.unwrap_or_default(), fallback]
-        .into_iter()
-        .find(|name| !name.is_empty())
-        .unwrap_or_default();
-    let detail = [
-        track.codec.as_ref().map(|codec| codec.to_uppercase()),
-        track.lang.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(["Embedded".to_owned()])
-    .collect::<Vec<_>>()
-    .join(" · ");
-    (name, detail)
-}
-
-/// Sorts by language and numbers the ones that share a language.
-fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
-    let mut named: Vec<AddonSubtitle> = subtitles
-        .into_iter()
-        .map(|Subtitle { url, lang }| AddonSubtitle {
-            name: language_name(Some(&lang), None).unwrap_or_else(|| match lang.as_str() {
-                "" => "Unknown language".into(),
-                lang => lang.into(),
-            }),
-            url,
-            lang,
-        })
-        .collect();
-    named.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut previous = (String::new(), 0);
-    for subtitle in &mut named {
-        if subtitle.name != previous.0 {
-            previous = (subtitle.name.clone(), 0);
-        }
-        previous.1 += 1;
-        if previous.1 > 1 {
-            subtitle.name = format!("{} {}", subtitle.name, previous.1);
-        }
-    }
-    named
-}
-
-fn language_name(lang: Option<&str>, title: Option<&str>) -> Option<String> {
-    let code = language::track_language_code(lang, title)?;
-    let known = language::playback_languages()
-        .iter()
-        .find(|language| language.code == code);
-    Some(known.map_or(code, |language| language.name.to_owned()))
-}
-
 fn describe(snapshot: &Snapshot) -> String {
     let codecs = [&snapshot.video_codec, &snapshot.audio_codec]
         .into_iter()
@@ -1304,26 +1118,5 @@ pub fn format_time(seconds: f64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes}:{seconds:02}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subtitles_are_sorted_and_numbered_by_language() {
-        let subtitles = ["spa", "eng", "", "spa"].map(|lang| Subtitle {
-            url: String::new(),
-            lang: lang.into(),
-        });
-        let names: Vec<_> = name_subtitles(subtitles.into())
-            .into_iter()
-            .map(|subtitle| subtitle.name)
-            .collect();
-        assert_eq!(
-            names,
-            ["English", "Spanish", "Spanish 2", "Unknown language"]
-        );
     }
 }
