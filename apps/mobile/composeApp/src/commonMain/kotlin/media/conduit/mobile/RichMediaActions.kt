@@ -38,6 +38,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import media.conduit.mobile.foundation.rememberAppLifecycleEvents
 import kotlin.time.Clock
 import media.conduit.mobile.account.*
@@ -81,10 +83,13 @@ internal class WatchMetadataCache(
     private val requests = Semaphore(4)
     private val loading = mutableSetOf<String>()
     private val metadata = mutableStateMapOf<String, MetaItem>()
+
+    /** Everything loaded so far, by [titleKey]. */
+    val loaded: Map<String, MetaItem> get() = metadata.toMap()
     private val loadedAt = mutableMapOf<String, Long>()
 
     suspend fun load(item: CatalogItem, includeMovies: Boolean = false) {
-        val key = "${item.type}:${item.id}"
+        val key = titleKey(item.type, item.id)
         val fresh = Clock.System.now().toEpochMilliseconds() - (loadedAt[key] ?: 0L) < 300_000L
         if ((item.type != "series" && !includeMovies) || fresh || !loading.add(key)) return
         try {
@@ -109,27 +114,27 @@ internal class WatchMetadataCache(
         }
     }
 
-    fun metadataFor(item: CatalogItem): MetaItem? = metadata["${item.type}:${item.id}"]
+    fun metadataFor(item: CatalogItem): MetaItem? = metadata[titleKey(item.type, item.id)]
 
     fun videosFor(item: CatalogItem): List<VideoItem> = metadataFor(item)?.videos.orEmpty()
 }
 
-// Keep metadata work outside visible cards so hidden series can return.
+/**
+ * The Continue Watching row, worked out off the UI thread once per data change. Null until the first
+ * result, which callers must not present as an empty row. [entries] can outlive the screen, so coming
+ * back to it shows the last row at once.
+ *
+ * Keeps metadata work outside visible cards so hidden series can return.
+ */
 @Composable
 internal fun rememberVisibleContinueWatching(
     snapshot: ProfileSnapshot?,
     metadataCache: WatchMetadataCache,
     active: Boolean,
     offline: Boolean = false,
-): List<ProgressSummary> {
-    val candidates = remember(snapshot?.continueWatching) {
-        groupContinueWatching(snapshot?.continueWatching.orEmpty())
-    }
-    val watchedIdsByTitle = remember(snapshot?.progress) {
-        snapshot?.progress.orEmpty().filter { it.watched }
-            .groupBy { "${it.mediaType}:${it.mediaId}" }
-            .mapValues { (_, entries) -> entries.mapTo(mutableSetOf(), ProgressSummary::videoId) }
-    }
+    entries: MutableState<List<ContinueWatchingEntry>?> = remember(snapshot?.profileId) { mutableStateOf(null) },
+): List<ContinueWatchingEntry>? {
+    var titles by remember { mutableStateOf<List<ProgressSummary>>(emptyList()) }
     var now by remember { mutableStateOf(Clock.System.now()) }
     var recovery by remember { mutableIntStateOf(0) }
     var appActive by remember { mutableStateOf(false) }
@@ -138,26 +143,55 @@ internal fun rememberVisibleContinueWatching(
         onConnectivityRecovered = { recovery++ },
         onActiveChanged = { appActive = it },
     )
-    LaunchedEffect(candidates, metadataCache, active, appActive, offline, recovery) {
+    // Every snapshot has its own index, so this key changes with the snapshot without comparing its history.
+    LaunchedEffect(snapshot?.progressIndex, metadataCache, entries) {
+        if (snapshot == null) {
+            titles = emptyList()
+            entries.value = null
+            return@LaunchedEffect
+        }
+        val grouped = withContext(Dispatchers.Default) { groupContinueWatching(snapshot.continueWatching) }
+        titles = grouped
+        snapshotFlow { now to metadataCache.loaded }.collect { (now, metadata) ->
+            val previous = entries.value.orEmpty()
+            entries.value = withContext(Dispatchers.Default) {
+                continueWatchingEntries(grouped, snapshot.progressIndex, metadata, now, previous)
+            }
+        }
+    }
+    LaunchedEffect(titles, metadataCache, active, appActive, offline, recovery) {
         if (!active || !appActive) return@LaunchedEffect
         while (true) {
             now = Clock.System.now()
             if (!offline) coroutineScope {
-                candidates.filter { it.mediaType == "series" }.forEach { progress ->
+                titles.filter { it.mediaType == "series" }.forEach { progress ->
                     launch { metadataCache.load(CatalogItem(progress.mediaId, progress.mediaType, progress.name)) }
                 }
             }
             delay(60_000L)
         }
     }
-    return candidates.filter { progress ->
-        val item = CatalogItem(progress.mediaId, progress.mediaType, progress.name)
-        val watchedIds = watchedIdsByTitle["${progress.mediaType}:${progress.mediaId}"].orEmpty()
-        continueWatchingPresentation(
-            progress, metadataCache.videosFor(item), now = now,
-            today = now.toString().take(10), watchedVideoIds = watchedIds,
-        ).kind != ContinueWatchingKind.Completed
+    val current = entries.value
+    return remember(current) { current?.filter { it.presentation.kind != ContinueWatchingKind.Completed } }
+}
+
+/** [posterWatches] for the titles a screen shows, worked out off the UI thread once per data change. */
+@Composable
+internal fun rememberPosterWatches(
+    items: List<CatalogItem>,
+    snapshot: ProfileSnapshot?,
+    metadataCache: WatchMetadataCache,
+): Map<String, PosterWatch> {
+    val watches = remember(snapshot?.profileId) { mutableStateOf(emptyMap<String, PosterWatch>()) }
+    val today = Clock.System.now().toString().take(10)
+    LaunchedEffect(snapshot?.progressIndex, items, metadataCache, today) {
+        val index = snapshot?.progressIndex ?: return@LaunchedEffect
+        snapshotFlow { metadataCache.loaded }.collect { metadata ->
+            val previous = watches.value
+            watches.value = withContext(Dispatchers.Default) { posterWatches(items, index, metadata, today, previous) }
+        }
     }
+    return watches.value
 }
 
 internal fun progressDisplayTitle(progress: ProgressSummary, metadataName: String? = null): String =
@@ -173,21 +207,15 @@ internal fun rememberWatchMetadataCache(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ContinueWatchingCard(
-    progress: ProgressSummary,
-    item: CatalogItem,
-    metadata: MetaItem?,
-    metadataReady: Boolean,
-    watchedVideoIds: Set<String> = emptySet(),
+    entry: ContinueWatchingEntry,
     onClick: () -> Unit,
     onActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val displayTitle = progressDisplayTitle(progress, metadata?.name)
-    val presentation = continueWatchingPresentation(
-        progress = progress,
-        videos = metadata?.videos.orEmpty(),
-        watchedVideoIds = watchedVideoIds,
-    )
+    val progress = entry.progress
+    val metadata = entry.metadata
+    val presentation = entry.presentation
+    val displayTitle = entry.item.name
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(if (pressed) .98f else 1f, label = "continue-card-press")
@@ -197,11 +225,11 @@ internal fun ContinueWatchingCard(
         video?.thumbnail?.let { it to ContentScale.Crop },
         metadata?.background?.let { it to ContentScale.Crop },
         metadata?.poster?.let { it to ContentScale.Fit },
-        item.poster?.let { it to ContentScale.Fit },
+        entry.item.poster?.let { it to ContentScale.Fit },
     ).distinct()
     var artworkIndex by remember(artworkSources) { mutableIntStateOf(0) }
     val artwork = artworkSources.getOrNull(artworkIndex)
-    val badge = continueWatchingBadgeLabel(progress, presentation, metadataReady)
+    val badge = continueWatchingBadgeLabel(progress, presentation, metadataReady = progress.mediaType != "series" || metadata != null)
     val season = video?.season ?: progress.season
     val episode = video?.episode ?: progress.episode
     val episodeTitle = video?.title ?: video?.name ?: progress.videoTitle
@@ -318,7 +346,7 @@ internal fun ContinueWatchingCard(
 internal fun RichPosterCard(
     item: CatalogItem,
     caption: String,
-    snapshot: ProfileSnapshot?,
+    watch: PosterWatch?,
     metadataCache: WatchMetadataCache,
     onClick: () -> Unit,
     onActions: () -> Unit,
@@ -329,9 +357,12 @@ internal fun RichPosterCard(
     val pressed by interaction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(if (pressed) .97f else 1f, label = "media-card-press")
     val haptics = LocalHapticFeedback.current
-    val progress = latestProgress(snapshot, item)
-    val displayTitle = progress?.let { progressDisplayTitle(it, metadataCache.metadataFor(item)?.name) }
-        ?: item.name
+    val progress = watch?.progress
+    val displayTitle = watch?.title ?: item.name
+    // A series needs its episode list before its mark can say complete.
+    LaunchedEffect(item.type, item.id, watch != null) {
+        if (watch != null) metadataCache.load(item)
+    }
     Column(
         modifier.scale(cardScale).combinedClickable(
             interactionSource = interaction,
@@ -362,7 +393,7 @@ internal fun RichPosterCard(
                 Modifier.fillMaxWidth().height(24.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .5f)))),
             )
-            PosterWatchStatus(item, snapshot, metadataCache, Modifier.align(Alignment.TopStart).padding(6.dp))
+            PosterWatchStatus(watch?.state ?: PosterWatchState.Unwatched, Modifier.align(Alignment.TopStart).padding(6.dp))
             ProgressRail(progress, Modifier.align(Alignment.BottomCenter))
         }
         if (showLabels) {
@@ -435,17 +466,7 @@ internal fun RichProgressCard(
 }
 
 @Composable
-private fun PosterWatchStatus(
-    item: CatalogItem,
-    snapshot: ProfileSnapshot?,
-    metadataCache: WatchMetadataCache,
-    modifier: Modifier = Modifier,
-) {
-    val mediaProgress = snapshot?.progress.orEmpty().filter { it.mediaType == item.type && it.mediaId == item.id }
-    LaunchedEffect(item.type, item.id, mediaProgress.isNotEmpty()) {
-        if (mediaProgress.isNotEmpty()) metadataCache.load(item)
-    }
-    val state = posterWatchState(snapshot?.progress.orEmpty(), item, completionEpisodeIds(metadataCache.videosFor(item)))
+private fun PosterWatchStatus(state: PosterWatchState, modifier: Modifier = Modifier) {
     if (state == PosterWatchState.Unwatched) return
     val complete = state == PosterWatchState.Complete
     Surface(
@@ -498,6 +519,7 @@ internal fun MediaActionSheet(
     val queueItem = playbackQueueItem(active.item, resolvedVideo)
     val queueIndex = queueItem?.let { item -> queue.indexOfFirst { it.key == item.key } } ?: -1
     val watchProgress = progress?.takeIf { resolvedVideo == null || progressMatchesVideo(it, resolvedVideo) }
+    val titleHistory = snapshot?.progressIndex?.forTitle(active.item.type, active.item.id).orEmpty()
     val releasedVideos = seriesWatchVideos(seriesVideos)
     val releasedIds = releasedVideos.mapTo(mutableSetOf(), VideoItem::id)
     val today = Clock.System.now().toString().take(10)
@@ -505,17 +527,13 @@ internal fun MediaActionSheet(
         active.item.type != "series" ||
             resolvedVideo != null && seriesVideos.any { it.id == resolvedVideo.id } && canQueueEpisode(resolvedVideo, today)
         )
-    val seriesProgress = snapshot?.progress.orEmpty().filter {
-        it.mediaType == active.item.type && it.mediaId == active.item.id && it.videoId in releasedIds
-    }
+    val seriesProgress = titleHistory.filter { it.videoId in releasedIds }
     val seriesComplete = releasedVideos.isNotEmpty() && releasedVideos.all { video ->
         seriesProgress.any { it.videoId == video.id && it.watched }
     }
     val seasonVideos = active.season?.let { seasonWatchVideos(seriesVideos, it) }.orEmpty()
     val seasonIds = seasonVideos.mapTo(mutableSetOf(), VideoItem::id)
-    val seasonProgress = snapshot?.progress.orEmpty().filter {
-        it.mediaType == active.item.type && it.mediaId == active.item.id && it.videoId in seasonIds
-    }
+    val seasonProgress = titleHistory.filter { it.videoId in seasonIds }
     val seasonComplete = seasonVideos.isNotEmpty() && seasonVideos.all { video ->
         seasonProgress.any { it.videoId == video.id && it.watched }
     }
@@ -525,9 +543,7 @@ internal fun MediaActionSheet(
         emptyList()
     }
     val episodeSeasonIds = episodeSeasonVideos.mapTo(mutableSetOf(), VideoItem::id)
-    val episodeSeasonProgress = snapshot?.progress.orEmpty().filter {
-        it.mediaType == active.item.type && it.mediaId == active.item.id && it.videoId in episodeSeasonIds
-    }
+    val episodeSeasonProgress = titleHistory.filter { it.videoId in episodeSeasonIds }
     val episodeSeasonComplete = episodeSeasonVideos.isNotEmpty() && episodeSeasonVideos.all { video ->
         episodeSeasonProgress.any { it.videoId == video.id && it.watched }
     }

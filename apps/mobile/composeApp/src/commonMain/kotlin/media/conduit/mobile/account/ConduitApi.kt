@@ -37,10 +37,16 @@ import kotlinx.serialization.json.intOrNull
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.merge
 import kotlin.time.TimeSource
 import media.conduit.mobile.coreValue
 
@@ -250,7 +256,22 @@ data class ProfileSnapshot(
     val history: List<ProgressSummary> = emptyList(),
     val continueWatching: List<ProgressSummary> = emptyList(),
     val queue: List<PlaybackQueueItem> = emptyList(),
-)
+) {
+    @kotlinx.serialization.Transient
+    internal val progressIndex = ProgressIndex(progress)
+}
+
+/**
+ * [ProfileSnapshot.progress] grouped by title, so reading one title's history never scans the rest.
+ * The grouping runs on first use. Screens trigger that from a background dispatcher.
+ */
+internal class ProgressIndex(progress: List<ProgressSummary>) {
+    private val byTitle by lazy { progress.groupBy { titleKey(it.mediaType, it.mediaId) } }
+
+    fun forTitle(mediaType: String, mediaId: String): List<ProgressSummary> = byTitle[titleKey(mediaType, mediaId)].orEmpty()
+}
+
+internal fun titleKey(mediaType: String, mediaId: String): String = "$mediaType:$mediaId"
 
 @Serializable
 data class PlaybackQueueItem(
@@ -510,11 +531,14 @@ private val metadataTextFields = setOf(
     "logo",
 )
 
+/** Parses off the caller's thread. A long series' metadata would otherwise hold up the UI thread. */
 private suspend inline fun <reified T> HttpResponse.decodeAddonBody(
-    normalize: (JsonElement) -> JsonElement = { it },
+    crossinline normalize: (JsonElement) -> JsonElement = { it },
 ): T {
-    val value = addonJson.parseToJsonElement(bodyAsText())
-    return addonJson.decodeFromJsonElement(normalize(value))
+    val text = bodyAsText()
+    return withContext(Dispatchers.Default) {
+        addonJson.decodeFromJsonElement(normalize(addonJson.parseToJsonElement(text)))
+    }
 }
 
 private fun normalizeMetaResponse(value: JsonElement): JsonElement {
@@ -1283,38 +1307,51 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         if (!response.status.isSuccess()) throw ServerRequestException("Unable to update party media", response.status.value)
     }
 
-    /** Loads the profile's visible home rows in its saved order. Hidden rows are not requested. */
-    suspend fun loadHomeCatalogs(
+    /**
+     * Loads the profile's visible home rows and emits the rows so far, in saved order, each time one
+     * answers, starting when there is a title to show. The last value is the complete result. Hidden rows
+     * are not requested. A row that has not answered yet keeps its copy from [previous], so a reload never
+     * blanks rows already on screen.
+     */
+    fun loadHomeCatalogs(
         addons: List<InstalledAddonSummary>,
         settings: List<HomeRowSetting> = emptyList(),
-    ): HomeCatalogResult = coroutineScope {
-        val requests = arrangeHomeRows(addons, settings)
-            .filter { it.enabled }
-            .map { row ->
-                async {
-                    runCatching {
-                        val manifestUrl = row.manifestUrl.substringBefore('?').substringBefore('#')
-                        val base = manifestUrl.substringBeforeLast('/', manifestUrl).trimEnd('/')
-                        val url = "$base/catalog/${row.type.encodeURLPathPart()}/${row.catalogId.encodeURLPathPart()}.json"
-                        val response = client.get(url)
-                        if (!response.status.isSuccess()) {
-                            throw ServerRequestException("${row.title} returned HTTP ${response.status.value}")
-                        }
-                        HomeCatalog(
-                            key = row.key,
-                            title = row.title,
-                            items = response.decodeAddonBody<CatalogResponse>().metas,
-                            addonId = row.addonId,
-                            type = row.type,
-                            catalogId = row.catalogId,
-                        )
+        previous: List<HomeCatalog> = emptyList(),
+    ): Flow<HomeCatalogResult> = flow {
+        val rows = arrangeHomeRows(addons, settings).filter { it.enabled }
+        if (rows.isEmpty()) emit(HomeCatalogResult(emptyList(), 0))
+        val earlier = previous.associateBy { it.key }
+        val answers = mutableMapOf<String, Result<HomeCatalog>>()
+        rows.map { row -> flow { emit(row.key to runCatching { loadHomeCatalog(row) }) } }
+            .merge()
+            .collect { (key, answer) ->
+                answers[key] = answer
+                val catalogs = rows.mapNotNull { row ->
+                    when (val loaded = answers[row.key]) {
+                        null -> earlier[row.key]?.copy(title = row.title)
+                        else -> loaded.getOrNull()
                     }
                 }
+                if (answers.size == rows.size || catalogs.any { it.items.isNotEmpty() }) {
+                    emit(HomeCatalogResult(catalogs, failedRequests = answers.values.count { it.isFailure }))
+                }
             }
-        val results = requests.map { it.await() }
-        HomeCatalogResult(
-            catalogs = results.mapNotNull { it.getOrNull() },
-            failedRequests = results.count { it.isFailure },
+    }.flowOn(Dispatchers.Default)
+
+    private suspend fun loadHomeCatalog(row: HomeRow): HomeCatalog {
+        val manifestUrl = row.manifestUrl.substringBefore('?').substringBefore('#')
+        val base = manifestUrl.substringBeforeLast('/', manifestUrl).trimEnd('/')
+        val response = client.get("$base/catalog/${row.type.encodeURLPathPart()}/${row.catalogId.encodeURLPathPart()}.json")
+        if (!response.status.isSuccess()) {
+            throw ServerRequestException("${row.title} returned HTTP ${response.status.value}")
+        }
+        return HomeCatalog(
+            key = row.key,
+            title = row.title,
+            items = response.decodeAddonBody<CatalogResponse>().metas,
+            addonId = row.addonId,
+            type = row.type,
+            catalogId = row.catalogId,
         )
     }
 

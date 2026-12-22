@@ -85,11 +85,13 @@ import coil3.compose.AsyncImage
 import androidx.compose.ui.graphics.ColorFilter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -158,9 +160,20 @@ internal fun MobileLibraryScreen(
         preparedStatusKey = statusKey
     }
     val loadingStatus = statusKey != null && preparedStatusKey != statusKey
-    val items = orderLibraryItems(filteredItems, snapshot?.progress.orEmpty(), sort) { item ->
-        completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
+    // This tab stays composed behind Home, so ordering runs off the UI thread. Null until the first order is ready.
+    var items by remember(snapshot?.profileId) { mutableStateOf<List<LibraryItemSummary>?>(null) }
+    LaunchedEffect(snapshot?.progressIndex, filter, sort, metadataCache) {
+        val history = snapshot?.progressIndex ?: return@LaunchedEffect
+        // Only the watched sorts read episode lists.
+        snapshotFlow { if (statusSort) metadataCache.loaded else emptyMap() }.collect { metadata ->
+            items = withContext(Dispatchers.Default) {
+                orderLibraryItems(filteredItems, history, sort) { item ->
+                    completionEpisodeIds(metadata[titleKey(item.type, item.id)]?.videos.orEmpty())
+                }
+            }
+        }
     }
+    val posterWatches = rememberPosterWatches(items.orEmpty().map { it.asCatalogItem() }, snapshot, metadataCache)
     val windowWidthDp = with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.width.toDp().value.roundToInt()
     }
@@ -207,11 +220,12 @@ internal fun MobileLibraryScreen(
         val syncNoticeVisible = syncState.issue != null || syncState.offline
         Column(Modifier.fillMaxSize()) {
         SyncStatusRow(syncState, onRetry, Modifier.padding(top = 54.dp))
+        val ordered = items
         if (snapshot == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(Res.string.sync_loading)) }
-        } else if (loadingStatus) {
+        } else if (loadingStatus || ordered == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
-        } else if (items.isEmpty()) {
+        } else if (ordered.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.library_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -223,12 +237,12 @@ internal fun MobileLibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(items, key = { "${it.type}:${it.id}" }) { item ->
+                items(ordered, key = { "${it.type}:${it.id}" }) { item ->
                     val catalogItem = item.asCatalogItem()
                     RichPosterCard(
                         item = catalogItem,
                         caption = item.releaseInfo?.takeIf(String::isNotBlank) ?: typeLabel(item.type),
-                        snapshot = snapshot,
+                        watch = posterWatches[titleKey(catalogItem.type, catalogItem.id)],
                         metadataCache = metadataCache,
                         onClick = {
                             onSelectVideo(
@@ -272,27 +286,28 @@ internal fun MobileContinueWatchingScreen(
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
     val items = rememberVisibleContinueWatching(snapshot, metadataCache, active)
-        .filter { filter == "all" || it.mediaType == filter }
-        .let { entries ->
+        ?.filter { filter == "all" || it.progress.mediaType == filter }
+        ?.let { entries ->
             when (sort) {
                 LibrarySort.LastWatched -> entries.sortedWith(
-                    compareByDescending<ProgressSummary>(ProgressSummary::updatedAt)
-                        .thenBy { it.name.lowercase() }
-                        .thenBy(ProgressSummary::mediaId),
+                    compareByDescending<ContinueWatchingEntry> { it.progress.updatedAt }
+                        .thenBy { it.progress.name.lowercase() }
+                        .thenBy { it.progress.mediaId },
                 )
                 LibrarySort.Name -> entries.sortedWith(
-                    compareBy<ProgressSummary> { it.name.lowercase() }
-                        .thenBy(ProgressSummary::mediaId),
+                    compareBy<ContinueWatchingEntry> { it.progress.name.lowercase() }
+                        .thenBy { it.progress.mediaId },
                 )
                 LibrarySort.NameDescending -> entries.sortedWith(
-                    compareByDescending<ProgressSummary> { it.name.lowercase() }
-                        .thenBy(ProgressSummary::mediaId),
+                    compareByDescending<ContinueWatchingEntry> { it.progress.name.lowercase() }
+                        .thenBy { it.progress.mediaId },
                 )
                 LibrarySort.Watched,
                 LibrarySort.NotWatched,
                 -> entries
             }
         }
+    val posterWatches = rememberPosterWatches(items.orEmpty().map { it.item }, snapshot, metadataCache)
     val windowWidthDp = with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.width.toDp().value.roundToInt()
     }
@@ -330,7 +345,7 @@ internal fun MobileContinueWatchingScreen(
                 )
             }
         }
-        if (snapshot == null) {
+        if (snapshot == null || items == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
         } else if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -344,7 +359,8 @@ internal fun MobileContinueWatchingScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(items, key = ::progressTitleUiKey) { progress ->
+                items(items, key = { progressTitleUiKey(it.progress) }) { entry ->
+                    val progress = entry.progress
                     val catalogItem = CatalogItem(
                         progress.mediaId,
                         progress.mediaType,
@@ -354,31 +370,20 @@ internal fun MobileContinueWatchingScreen(
                     LaunchedEffect(catalogItem.type, catalogItem.id) {
                         metadataCache.load(catalogItem)
                     }
-                    val metadata = metadataCache.metadataFor(catalogItem)
-                    val watchedIds = snapshot.progress
-                        .filter { it.mediaType == progress.mediaType && it.mediaId == progress.mediaId && it.watched }
-                        .mapTo(mutableSetOf(), ProgressSummary::videoId)
-                    val presentation = continueWatchingPresentation(progress, metadata?.videos.orEmpty(), watchedVideoIds = watchedIds)
-                    val video = presentation.video
-                    val targetVideoId = when (presentation.kind) {
-                        ContinueWatchingKind.InProgress -> progress.videoId
-                        ContinueWatchingKind.NewEpisode, ContinueWatchingKind.NextUp -> video?.id
-                        else -> null
-                    }
                     RichPosterCard(
                         item = catalogItem,
-                        caption = continueWatchingBadgeLabel(progress, presentation, metadata != null),
-                        snapshot = snapshot,
+                        caption = continueWatchingBadgeLabel(progress, entry.presentation, entry.metadata != null),
+                        watch = posterWatches[titleKey(catalogItem.type, catalogItem.id)],
                         metadataCache = metadataCache,
-                        onClick = { onSelectVideo(catalogItem, targetVideoId) },
+                        onClick = { onSelectVideo(catalogItem, entry.targetVideoId) },
                         onActions = {
                             actionTarget = MediaActionTarget(
                                 catalogItem,
                                 MediaActionContext.Continue,
                                 progress,
-                                video,
-                                canPlay = targetVideoId != null,
-                                videos = metadata?.videos.orEmpty(),
+                                entry.presentation.video,
+                                canPlay = entry.targetVideoId != null,
+                                videos = entry.metadata?.videos.orEmpty(),
                             )
                         },
                     )
@@ -477,6 +482,8 @@ internal fun SearchDiscoverScreen(
     var hasMore by remember { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
+    val shownItems = if (query.isBlank()) discoverItems else remember(results) { results.flatMap { it.items } }
+    val posterWatches = rememberPosterWatches(shownItems, snapshot, metadataCache)
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     LaunchedEffect(normalizedSelection) {
         if (selection != normalizedSelection) onSelectionChange(normalizedSelection)
@@ -561,7 +568,7 @@ internal fun SearchDiscoverScreen(
                         RichPosterCard(
                             item = item,
                             caption = item.releaseInfo ?: typeLabel(item.type),
-                            snapshot = snapshot,
+                            watch = posterWatches[titleKey(item.type, item.id)],
                             metadataCache = metadataCache,
                             onClick = { onSelect(item, null) },
                             onActions = { actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(snapshot, item)) },
@@ -615,7 +622,7 @@ internal fun SearchDiscoverScreen(
                             items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
                                 RichPosterCard(
                                     item = item, caption = item.releaseInfo ?: item.type,
-                                    snapshot = snapshot, metadataCache = metadataCache,
+                                    watch = posterWatches[titleKey(item.type, item.id)], metadataCache = metadataCache,
                                     onClick = { onSelect(item, null) },
                                     onActions = { actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(snapshot, item)) },
                                     modifier = Modifier.width(112.dp),

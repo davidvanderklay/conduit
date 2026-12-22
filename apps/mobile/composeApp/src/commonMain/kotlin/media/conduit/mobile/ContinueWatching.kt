@@ -10,9 +10,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import media.conduit.mobile.account.CatalogItem
+import media.conduit.mobile.account.MetaItem
+import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.VideoItem
 import media.conduit.mobile.account.progressByRecency
+import media.conduit.mobile.account.titleKey
 
 internal enum class ContinueWatchingKind { InProgress, NewEpisode, NextUp, Scheduled, CaughtUp, Completed }
 
@@ -72,6 +76,62 @@ internal fun continueWatchingPresentation(
             video?.released?.let { releaseDateLabel(it, today) },
         )
         else -> ContinueWatchingPresentation(ContinueWatchingKind.CaughtUp, video)
+    }
+}
+
+/**
+ * A Continue Watching title with everything its card shows already worked out. [input] is what the
+ * [presentation] came from, so an unchanged title is reused.
+ */
+internal class ContinueWatchingEntry(val input: Input, val presentation: ContinueWatchingPresentation) {
+    data class Input(val progress: ProgressSummary, val metadata: MetaItem?, val watchedVideoIds: Set<String>, val now: Instant)
+
+    val progress get() = input.progress
+    val metadata get() = input.metadata
+    val item = CatalogItem(
+        id = progress.mediaId,
+        type = progress.mediaType,
+        name = progressDisplayTitle(progress, metadata?.name),
+        poster = metadata?.poster ?: progress.poster,
+        background = metadata?.background,
+    )
+
+    /** The video a tap plays, or null when there is nothing to play yet. */
+    val targetVideoId: String? = when (presentation.kind) {
+        ContinueWatchingKind.InProgress -> progress.videoId
+        ContinueWatchingKind.NewEpisode, ContinueWatchingKind.NextUp -> presentation.video?.id
+        ContinueWatchingKind.Scheduled, ContinueWatchingKind.CaughtUp, ContinueWatchingKind.Completed -> null
+    }
+}
+
+/**
+ * Builds the entry for each of the grouped [titles]. Titles whose input matches [previous] keep their
+ * entry. This calls Rust, so screens use [rememberVisibleContinueWatching] instead.
+ */
+internal fun continueWatchingEntries(
+    titles: List<ProgressSummary>,
+    index: ProgressIndex,
+    metadata: Map<String, MetaItem>,
+    now: Instant,
+    previous: List<ContinueWatchingEntry> = emptyList(),
+): List<ContinueWatchingEntry> {
+    val reusable = previous.associateBy { progressTitleUiKey(it.progress) }
+    return titles.map { progress ->
+        val input = ContinueWatchingEntry.Input(
+            progress = progress,
+            metadata = metadata[titleKey(progress.mediaType, progress.mediaId)],
+            watchedVideoIds = index.forTitle(progress.mediaType, progress.mediaId)
+                .filter { it.watched }
+                .mapTo(mutableSetOf(), ProgressSummary::videoId),
+            now = now,
+        )
+        reusable[progressTitleUiKey(progress)]?.takeIf { it.input == input } ?: ContinueWatchingEntry(
+            input,
+            continueWatchingPresentation(
+                progress, input.metadata?.videos.orEmpty(), now = now,
+                today = now.toString().take(10), watchedVideoIds = input.watchedVideoIds,
+            ),
+        )
     }
 }
 

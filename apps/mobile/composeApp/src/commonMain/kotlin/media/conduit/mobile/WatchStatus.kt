@@ -8,9 +8,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import media.conduit.mobile.account.CatalogItem
+import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.PlaybackSource
+import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.account.titleKey
 
 internal enum class PosterWatchState { Unwatched, Partial, Complete }
 internal enum class EpisodeWatchState { NotStarted, InProgress, Watched }
@@ -52,8 +55,7 @@ internal fun posterWatchState(
     item: CatalogItem,
     episodeIds: List<String> = emptyList(),
 ): PosterWatchState {
-    // Poster composition runs while scrolling. Send only this title's history
-    // across the JSON bridge, rather than serializing the entire profile per card.
+    // Send only this title's history across the JSON bridge, not the entire profile.
     val mediaProgress = progress.filter { it.mediaType == item.type && it.mediaId == item.id }
     if (mediaProgress.isEmpty()) return PosterWatchState.Unwatched
     return when (coreValue(buildJsonObject {
@@ -66,6 +68,42 @@ internal fun posterWatchState(
         "complete" -> PosterWatchState.Complete
         "partial" -> PosterWatchState.Partial
         else -> PosterWatchState.Unwatched
+    }
+}
+
+/**
+ * What a poster shows about its title's history: the row behind its progress bar, its watched mark,
+ * and the name the history gives it. [input] is what those came from, so an unchanged title is reused.
+ */
+internal class PosterWatch(val input: Input, val progress: ProgressSummary?, val title: String?, val state: PosterWatchState) {
+    data class Input(val history: List<ProgressSummary>, val metadata: MetaItem?, val today: String)
+}
+
+/**
+ * Finished poster values by [titleKey] for the [items] that have history. Titles whose input matches
+ * [previous] keep their value. This calls Rust, so screens use [rememberPosterWatches] instead.
+ */
+internal fun posterWatches(
+    items: List<CatalogItem>,
+    index: ProgressIndex,
+    metadata: Map<String, MetaItem>,
+    today: String,
+    previous: Map<String, PosterWatch> = emptyMap(),
+): Map<String, PosterWatch> = buildMap {
+    items.forEach { item ->
+        val key = titleKey(item.type, item.id)
+        val history = index.forTitle(item.type, item.id)
+        if (history.isEmpty() || key in this) return@forEach
+        val input = PosterWatch.Input(history, metadata[key], today)
+        put(key, previous[key]?.takeIf { it.input == input } ?: run {
+            val latest = latestProgress(history)
+            PosterWatch(
+                input = input,
+                progress = latest,
+                title = latest?.let { progressDisplayTitle(it, input.metadata?.name) },
+                state = posterWatchState(history, item, completionEpisodeIds(input.metadata?.videos.orEmpty(), today)),
+            )
+        })
     }
 }
 
@@ -134,6 +172,7 @@ internal fun VideoItem.isReleasedOrAvailable(today: String): Boolean {
 }
 
 private fun eligibleVideoIndices(videos: List<VideoItem>, season: Int?, today: String): List<Int> {
+    if (videos.isEmpty()) return emptyList()
     val endOfDay = runCatching { Instant.parse("${today}T23:59:59.999Z").toEpochMilliseconds() }
         .getOrElse { Clock.System.now().toEpochMilliseconds() }
     return coreValue(buildJsonObject {
@@ -145,9 +184,11 @@ private fun eligibleVideoIndices(videos: List<VideoItem>, season: Int?, today: S
 }
 
 internal fun latestProgress(snapshot: media.conduit.mobile.account.ProfileSnapshot?, item: CatalogItem): ProgressSummary? =
-    snapshot?.progress.orEmpty()
-        .filter { it.mediaType == item.type && it.mediaId == item.id && !it.videoId.startsWith(LegacyCompletionMarkerPrefix) }
-        .maxByOrNull(ProgressSummary::updatedAt)
+    latestProgress(snapshot?.progressIndex?.forTitle(item.type, item.id).orEmpty())
+
+internal fun latestProgress(titleHistory: List<ProgressSummary>): ProgressSummary? = titleHistory
+    .filterNot { it.videoId.startsWith(LegacyCompletionMarkerPrefix) }
+    .maxByOrNull(ProgressSummary::updatedAt)
 
 internal fun latestUnfinishedProgress(
     progress: List<ProgressSummary>,

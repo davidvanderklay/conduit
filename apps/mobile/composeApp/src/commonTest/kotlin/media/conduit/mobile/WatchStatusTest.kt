@@ -3,9 +3,12 @@ package media.conduit.mobile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import media.conduit.mobile.account.CatalogItem
+import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.PlaybackSource
+import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.VideoItem
 
@@ -24,6 +27,35 @@ class WatchStatusTest {
             PosterWatchState.Complete,
             posterWatchState(history + progress("shared-id", "shared-id", watched = true, type = "movie"), movie),
         )
+    }
+
+    @Test
+    fun progressIndexKeepsTitlesApartAndInHistoryOrder() {
+        val movie = progress("shared-id", "shared-id", watched = true, type = "movie")
+        val first = progress("s1e1", "shared-id", watched = true)
+        val second = progress("s1e2", "shared-id", position = 30_000)
+        val index = ProgressIndex(listOf(first, movie, progress("other", "other"), second))
+
+        assertEquals(listOf(first, second), index.forTitle("series", "shared-id"))
+        assertEquals(listOf(movie), index.forTitle("movie", "shared-id"))
+        assertEquals(emptyList(), index.forTitle("movie", "other"))
+    }
+
+    @Test
+    fun posterWatchesRebuildOnlyTitlesWhoseHistoryOrEpisodesChanged() {
+        val shows = listOf(CatalogItem("a", "series", "A"), CatalogItem("b", "series", "B"), CatalogItem("unseen", "series", "C"))
+        val metadata = mapOf("series:a" to MetaItem("a", "series", "A", videos = listOf(VideoItem("a1", season = 1, episode = 1), VideoItem("a2", season = 1, episode = 2))))
+        val history = listOf(progress("a1", "a", watched = true), progress("b1", "b", position = 30_000))
+        val before = posterWatches(shows, ProgressIndex(history), metadata, "2026-06-01")
+
+        assertEquals(setOf("series:a", "series:b"), before.keys)
+        assertEquals(PosterWatchState.Partial, before.getValue("series:a").state)
+        assertEquals(history[1], before.getValue("series:b").progress)
+
+        val marked = history + progress("a2", "a", watched = true)
+        val after = posterWatches(shows, ProgressIndex(marked), metadata, "2026-06-01", before)
+        assertEquals(PosterWatchState.Complete, after.getValue("series:a").state)
+        assertSame(before.getValue("series:b"), after.getValue("series:b"))
     }
 
     @Test

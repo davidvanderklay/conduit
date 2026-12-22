@@ -50,7 +50,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import media.conduit.mobile.ContinueWatchingCard
-import media.conduit.mobile.ContinueWatchingKind
+import media.conduit.mobile.ContinueWatchingEntry
+import media.conduit.mobile.KeepHomeAtTop
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
 import media.conduit.mobile.MediaActionTarget
@@ -59,13 +60,12 @@ import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.WatchMetadataCache
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.MetaItem
-import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.mediaTypeLabel
-import media.conduit.mobile.continueWatchingPresentation
+import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.focusRing
 import media.conduit.mobile.latestProgress
-import media.conduit.mobile.progressDisplayTitle
 import media.conduit.mobile.progressTitleUiKey
+import media.conduit.mobile.rememberPosterWatches
 import media.conduit.mobile.rememberVisibleContinueWatching
 import media.conduit.mobile.rememberWatchMetadataCache
 
@@ -100,7 +100,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
         loading = true
         catalogError = null
         try {
-            result = model.api.loadHomeCatalogs(addons, homeRows)
+            model.api.loadHomeCatalogs(addons, homeRows, result?.catalogs.orEmpty()).collect { result = it }
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
@@ -109,12 +109,21 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
         loading = false
     }
 
-    val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline)
-    val catalogs = result?.catalogs.orEmpty().filter { it.items.isNotEmpty() }
+    val loadedContinueWatching =
+        rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache.continueWatching)
+    val continueWatching = loadedContinueWatching.orEmpty()
+    val catalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
+    val posterWatches = rememberPosterWatches(remember(catalogs) { catalogs.flatMap { it.items } }, sync.snapshot, metadataCache)
     val hasRows = continueWatching.isNotEmpty() || catalogs.isNotEmpty()
-    LaunchedEffect(hasRows) {
-        if (hasRows && memory.key == null) firstTile.requestFocusWhenReady()
+    // Focus waits until Continue Watching is known, because that row comes first.
+    val ready = hasRows && loadedContinueWatching != null
+    LaunchedEffect(ready) {
+        if (ready && memory.key == null) firstTile.requestFocusWhenReady()
     }
+    KeepHomeAtTop(
+        listState,
+        rowKeys = listOf(continueWatching.isEmpty(), sync.offline, sync.issue != null, catalogError) + catalogs.map { it.key },
+    )
     // Enrich the hero after focus settles so fast scrolling does not fan out requests.
     LaunchedEffect(hero?.item?.id) {
         val focused = hero?.item ?: return@LaunchedEffect
@@ -139,15 +148,15 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
                     val index = rowIndex++
                     item(key = "continue") {
                         TvRow("Continue Watching", tileSpec) {
-                            items(continueWatching, key = ::progressTitleUiKey) { progress ->
+                            items(continueWatching, key = { progressTitleUiKey(it.progress) }) { entry ->
                                 TvContinueCard(
-                                    progress = progress,
+                                    entry = entry,
                                     model = model,
                                     metadataCache = metadataCache,
                                     onActions = { actionTarget = it },
                                     modifier = Modifier
-                                        .then(if (index == 0 && progress == continueWatching.first()) Modifier.focusRequester(firstTile) else Modifier)
-                                        .tvRememberFocus(memory, "continue:${progressTitleUiKey(progress)}"),
+                                        .then(if (index == 0 && entry === continueWatching.first()) Modifier.focusRequester(firstTile) else Modifier)
+                                        .tvRememberFocus(memory, "continue:${progressTitleUiKey(entry.progress)}"),
                                     onFocused = { hero = it },
                                 )
                             }
@@ -178,7 +187,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
                             items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
                                 val key = "${catalog.key}:${item.type}:${item.id}"
                                 RichPosterCard(
-                                    item, item.releaseInfo ?: item.type, sync.snapshot, metadataCache,
+                                    item, item.releaseInfo ?: item.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
                                     onClick = { model.onOpenMedia(item, null) },
                                     onActions = {
                                         actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(sync.snapshot, item))
@@ -200,7 +209,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
                         }
                     }
                 }
-                if (!loading && sync.snapshot != null && !hasRows && catalogError == null) {
+                if (!loading && sync.snapshot != null && result != null && loadedContinueWatching != null && !hasRows && catalogError == null) {
                     item(key = "empty") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Your home is ready", color = Color.White, style = MaterialTheme.typography.titleLarge)
@@ -228,52 +237,31 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
 
 @Composable
 private fun TvContinueCard(
-    progress: ProgressSummary,
+    entry: ContinueWatchingEntry,
     model: TvShellModel,
     metadataCache: WatchMetadataCache,
     onActions: (MediaActionTarget) -> Unit,
     onFocused: (TvHeroItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val snapshot = model.sync.snapshot
-    val catalogItem = CatalogItem(progress.mediaId, progress.mediaType, progress.name, poster = progress.poster)
-    LaunchedEffect(catalogItem.type, catalogItem.id, model.sync.offline) {
-        metadataCache.load(catalogItem, includeMovies = true)
+    val item = entry.item
+    LaunchedEffect(item.type, item.id, model.sync.offline) {
+        metadataCache.load(item, includeMovies = true)
     }
-    val metadata = metadataCache.metadataFor(catalogItem)
-    val watchedVideoIds = snapshot?.progress.orEmpty()
-        .filter { it.mediaType == progress.mediaType && it.mediaId == progress.mediaId && it.watched }
-        .mapTo(mutableSetOf(), ProgressSummary::videoId)
-    val presentation = continueWatchingPresentation(progress, metadata?.videos.orEmpty(), watchedVideoIds = watchedVideoIds)
-    val displayItem = catalogItem.copy(
-        name = progressDisplayTitle(progress, metadata?.name),
-        poster = metadata?.poster ?: catalogItem.poster,
-        background = metadata?.background,
-    )
-    val playable = presentation.kind == ContinueWatchingKind.InProgress ||
-        presentation.kind == ContinueWatchingKind.NewEpisode ||
-        presentation.kind == ContinueWatchingKind.NextUp
-    val targetVideoId = when (presentation.kind) {
-        ContinueWatchingKind.InProgress -> progress.videoId
-        ContinueWatchingKind.NewEpisode, ContinueWatchingKind.NextUp -> presentation.video?.id
-        else -> null
+    val video = entry.presentation.video
+    val season = video?.season ?: entry.progress.season
+    val episode = video?.episode ?: entry.progress.episode
+    val openActions = {
+        onActions(MediaActionTarget(item, MediaActionContext.Continue, entry.progress, video, canPlay = entry.targetVideoId != null))
     }
-    val season = presentation.video?.season ?: progress.season
-    val episode = presentation.video?.episode ?: progress.episode
     ContinueWatchingCard(
-        progress = progress,
-        item = displayItem,
-        metadata = metadata,
-        metadataReady = progress.mediaType != "series" || metadata != null,
-        watchedVideoIds = watchedVideoIds,
-        onClick = { model.onResume(displayItem, targetVideoId) },
-        onActions = { onActions(MediaActionTarget(displayItem, MediaActionContext.Continue, progress, presentation.video, playable)) },
-        modifier = modifier.width(168.dp).tvMenuKey {
-            onActions(MediaActionTarget(displayItem, MediaActionContext.Continue, progress, presentation.video, playable))
-        }.focusRing(RoundedCornerShape(14.dp)) {
+        entry = entry,
+        onClick = { model.onResume(item, entry.targetVideoId) },
+        onActions = openActions,
+        modifier = modifier.width(168.dp).tvMenuKey(openActions).focusRing(RoundedCornerShape(14.dp)) {
             onFocused(
                 TvHeroItem(
-                    displayItem,
+                    item,
                     eyebrow = if (season != null && episode != null) "Continue · S$season E$episode" else "Continue",
                 ),
             )
