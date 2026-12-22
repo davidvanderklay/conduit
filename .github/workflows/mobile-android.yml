@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "apps/mobile/**"
+      - "!apps/mobile/iosApp/**"
+      - "!apps/mobile/composeApp/src/ios*/**"
+      - "!apps/mobile/composeApp/src/nativeInterop/**"
+      - "!apps/mobile/scripts/*ios*"
       - "apps/desktop/icon.svg"
       - "packages/mobile-bridge/**"
       - "packages/core/**"
@@ -16,6 +20,10 @@ on:
     branches: [main]
     paths:
       - "apps/mobile/**"
+      - "!apps/mobile/iosApp/**"
+      - "!apps/mobile/composeApp/src/ios*/**"
+      - "!apps/mobile/composeApp/src/nativeInterop/**"
+      - "!apps/mobile/scripts/*ios*"
       - "apps/desktop/icon.svg"
       - "packages/mobile-bridge/**"
       - "packages/core/**"
@@ -34,6 +42,7 @@ concurrency:
 
 jobs:
   test:
+    # The full suite runs with P2P on. The build without it only has to compile.
     name: Android debug validation (P2P ${{ matrix.p2p }})
     strategy:
       fail-fast: false
@@ -50,6 +59,8 @@ jobs:
           java-version: 17
           cache: gradle
           cache-dependency-path: apps/mobile/**/*.gradle*
+          # Copies saved by PRs evict the ones on main that every branch can read.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
@@ -65,21 +76,31 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: .
+          # release-android.yml restores the P2P cache saved here.
+          shared-key: android-p2p-${{ matrix.p2p }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install pinned Rust Android packager
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-ndk@3.5.4
       - name: Build Rust JNI libraries
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" apps/mobile/scripts/build-rust-android.sh
+      - name: Assemble debug APK
+        if: matrix.p2p == '0'
+        working-directory: apps/mobile
+        run: ./gradlew --no-daemon :composeApp:assembleDebug
       - name: Run unit tests and assemble debug APK
+        if: matrix.p2p == '1'
         working-directory: apps/mobile
         run: ./gradlew --no-daemon :composeApp:testDebugUnitTest :composeApp:assembleDebug
       - name: Enable emulator acceleration
+        if: matrix.p2p == '1'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Verify offline startup and cached UI on Android
+        if: matrix.p2p == '1'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
