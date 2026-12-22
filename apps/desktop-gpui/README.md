@@ -67,6 +67,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full, but the languages cannot be changed yet |
 | Skip intro and credits | `skip-segments.ts` | `SkipSegments.kt` | none |
 | Track names | `track-display.ts` | `AudioTrackDisplay.kt` | reduced |
+| Search across add-ons | `search.ts` | not compared | full |
 | Queue | `queue.ts`, `use-queue.ts` | `PlaybackQueue.kt` | full |
 | Up-next prompt and autoplay | `player-series.tsx`, `still-watching.ts` | not compared | reduced, always on and never asks "Still watching?" |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |

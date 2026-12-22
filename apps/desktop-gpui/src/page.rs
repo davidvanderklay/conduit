@@ -1,0 +1,108 @@
+//! What the pages have in common, as in `apps/web/src/components/ui`.
+
+use crate::theme::{self, alpha, icon};
+use gpui::{Div, IntoElement, SharedString, div, prelude::*, px, relative};
+
+pub const PADDING: f32 = 24.;
+/// The space above a page's title.
+pub const TOP: f32 = 32.;
+/// The height of a `header`, with the space below it.
+pub const HEADER: f32 = 38. + 6. + 20. + 28.;
+
+/// A page's title and a line about it, with `actions` on the right.
+pub fn header(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    actions: impl IntoElement,
+) -> Div {
+    let (title, description) = (title.into(), description.into());
+    div()
+        .h(px(HEADER))
+        .pb(px(28.))
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(24.))
+        .child(
+            div()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(30.))
+                        .line_height(px(38.))
+                        .font_weight(theme::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .truncate()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(theme::zinc_400())
+                        .child(description),
+                ),
+        )
+        .child(div().flex_none().child(actions))
+}
+
+/// Says why a page has nothing to show.
+pub fn message(
+    name: &'static str,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+) -> Div {
+    div()
+        .w_full()
+        .px(px(24.))
+        .py(px(56.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .child(icon(name, px(28.)).text_color(theme::zinc_500()))
+        .child(
+            div()
+                .mt(px(12.))
+                .max_w(px(384.))
+                .text_size(px(16.))
+                .line_height(relative(1.5))
+                .font_weight(theme::MEDIUM)
+                .text_color(theme::zinc_100())
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .mt(px(4.))
+                .max_w(px(384.))
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .text_color(theme::zinc_400())
+                .child(description.into()),
+        )
+}
+
+pub fn loading(text: impl Into<SharedString>) -> Div {
+    div()
+        .w_full()
+        .py(px(80.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .text_color(theme::zinc_400())
+        .child(theme::spinner(24., theme::amber_400()))
+        .child(text.into())
+}
+
+/// Something went wrong, but the page still works.
+pub fn error(text: SharedString) -> Div {
+    div()
+        .p(px(16.))
+        .rounded(px(12.))
+        .bg(alpha(theme::red_950(), 0.5))
+        .text_size(px(14.))
+        .text_color(theme::red_200())
+        .child(text)
+}

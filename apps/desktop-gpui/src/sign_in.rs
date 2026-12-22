@@ -4,7 +4,7 @@
 use crate::{
     api::{Api, Session},
     browser_sign_in::{self, BrowserSignIn, Provider},
-    input::{Submitted, TextField},
+    input::{Kind, Submitted, TextField},
     scrollbar::scrollbar,
     theme::{self, alpha},
 };
@@ -41,16 +41,16 @@ impl EventEmitter<Session> for SignIn {}
 
 impl SignIn {
     pub fn new(error: Option<SharedString>, cx: &mut Context<Self>) -> Self {
-        let mut field = |label, placeholder, secret| {
-            let field = cx.new(|cx| TextField::new(label, placeholder, secret, cx));
+        let mut field = |label: &'static str, placeholder: &'static str, kind| {
+            let field = cx.new(|cx| TextField::new(label, placeholder, kind, cx));
             cx.subscribe(&field, |this, _, _: &Submitted, cx| this.submit(cx))
                 .detach();
             field
         };
-        let server = field("Server", "https://conduit.example.com", false);
+        let server = field("Server", "https://conduit.example.com", Kind::Text);
         let (email, password) = (
-            field("Email address", "you@example.com", false),
-            field("Password", "Enter your password", true),
+            field("Email address", "you@example.com", Kind::Text),
+            field("Password", "Enter your password", Kind::Password),
         );
         cx.observe(&server, |this, _, cx| this.look_up_provider(cx))
             .detach();

@@ -14,10 +14,13 @@ mod input;
 mod languages;
 mod menu;
 mod meta;
+mod page;
 mod player;
+mod posters;
 mod queue;
 mod queue_panel;
 mod scrollbar;
+mod search;
 mod sign_in;
 mod store;
 mod theme;
@@ -34,10 +37,12 @@ use gpui::{
     SharedString, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, div, prelude::*, px, size,
 };
-use home::{Home, OpenTitle, Start};
+use home::Home;
 use player::{Extras, PlayerEvent, PlayerView, Progress};
+use posters::{OpenTitle, Posters, Start};
 use queue::{Queue, QueueItem};
 use queue_panel::{QueueEvent, QueuePanel};
+use search::Search;
 use sign_in::SignIn;
 use std::{
     path::Path,
@@ -71,6 +76,7 @@ struct Account {
     api: Api,
     profile: Arc<Profile>,
     queue: Entity<Queue>,
+    search: Entity<Search>,
 }
 
 /// Saves one playback's position to the server.
@@ -178,15 +184,19 @@ impl Conduit {
             cx.notify();
         })
         .detach();
-        let home = cx.new(|cx| Home::new(api.clone(), profile.clone(), addons, queue.clone(), cx));
-        cx.subscribe_in(&home, window, |this, _, open: &OpenTitle, window, cx| {
+        let posters = cx.new(|_| Posters::new(queue.clone()));
+        cx.subscribe_in(&posters, window, |this, _, open: &OpenTitle, window, cx| {
             this.show_details(open.clone(), window, cx);
         })
         .detach();
+        let search = cx.new(|cx| Search::new(addons.clone(), posters.clone(), cx));
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let home = cx.new(|cx| Home::new(api.clone(), profile.clone(), addons, posters, cx));
         let account = Account {
             api,
             profile,
             queue,
+            search,
         };
         self.page = Page::Home(home, account);
         cx.notify();
@@ -201,6 +211,7 @@ impl Conduit {
             api,
             profile,
             queue,
+            ..
         } = account;
         let details = cx.new(|cx| Details::new(api, profile, addons, open, queue, cx));
         // A player on top keeps the keyboard.
@@ -462,13 +473,14 @@ impl Conduit {
 
     fn shell(&self, home: &Entity<Home>, account: &Account, cx: &mut Context<Self>) -> Div {
         let queued = account.queue.read(cx).items().len();
+        let searching = account.search.read(cx).is_open(cx);
         let header = div()
             .h(px(64.))
             .flex_none()
             .px(px(22.))
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(12.))
             .border_b_1()
             .border_color(alpha(theme::white(), 0.1))
             .child(
@@ -480,6 +492,14 @@ impl Conduit {
                     .font_weight(theme::SEMIBOLD)
                     .child(theme::mark(px(32.)))
                     .child("conduit"),
+            )
+            .child(
+                div().flex_1().flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(px(576.))
+                        .child(account.search.read(cx).field.clone()),
+                ),
             )
             .child(
                 div()
@@ -529,16 +549,23 @@ impl Conduit {
             .gap(px(8.))
             .border_r_1()
             .border_color(theme::zinc_800())
-            .child(
+            .child(if searching {
+                let search = account.search.clone();
+                item("house")
+                    .cursor_pointer()
+                    .hover(|item| item.bg(theme::zinc_900()))
+                    .on_click(move |_, _, cx| search.update(cx, |search, cx| search.close(cx)))
+            } else {
                 div()
+                    .id("house")
                     .size(px(44.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(12.))
                     .bg(alpha(theme::amber_400(), 0.15))
-                    .child(icon("house", px(20.)).text_color(theme::amber_300())),
-            )
+                    .child(icon("house", px(20.)).text_color(theme::amber_300()))
+            })
             // Not part of this prototype.
             .children(["compass", "library", "calendar-days"].map(|name| item(name).opacity(0.4)))
             .child(div().flex_1())
@@ -548,12 +575,19 @@ impl Conduit {
                     .hover(|item| item.bg(theme::zinc_900()))
                     .on_click(cx.listener(|this, _, window, cx| this.sign_out(window, cx))),
             );
-        let content = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(sidebar)
-            .child(div().flex_1().min_w_0().child(home.clone()));
+        let content =
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(sidebar)
+                .child(div().flex_1().min_w_0().map(|page| {
+                    if searching {
+                        page.child(account.search.clone())
+                    } else {
+                        page.child(home.clone())
+                    }
+                }));
         let drawer = self.queue_panel.clone().map(|panel| {
             div()
                 .absolute()

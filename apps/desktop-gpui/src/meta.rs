@@ -172,12 +172,9 @@ fn is_web_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-/// Names a Home row after its catalog and media type, as `formatCatalogTitle`
-/// does.
-pub fn catalog_title(title: &str, media_type: &str) -> String {
-    let title = title.trim();
-    let kind = media_type.trim().to_lowercase();
-    let label = match kind.as_str() {
+/// What a list of one media type is called.
+pub fn media_type_label(media_type: &str) -> String {
+    match media_type.trim().to_lowercase().as_str() {
         "movie" => "Movies".to_owned(),
         "series" => "Series".to_owned(),
         "" => "Catalog".to_owned(),
@@ -188,7 +185,15 @@ pub fn catalog_title(title: &str, media_type: &str) -> String {
                 .map(|first| first.to_uppercase().chain(letters).collect())
                 .unwrap_or_default()
         }
-    };
+    }
+}
+
+/// Names a Home row after its catalog and media type, as `formatCatalogTitle`
+/// does.
+pub fn catalog_title(title: &str, media_type: &str) -> String {
+    let title = title.trim();
+    let kind = media_type.trim().to_lowercase();
+    let label = media_type_label(media_type);
     let lower = title.to_lowercase();
     let names = [label.to_lowercase(), kind];
     if title.is_empty() || names.contains(&lower) {

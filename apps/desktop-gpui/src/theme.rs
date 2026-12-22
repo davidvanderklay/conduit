@@ -134,6 +134,7 @@ icons![
     "check",
     "chevron-left",
     "chevron-right",
+    "circle-alert",
     "clock-3",
     "compass",
     "copy",
@@ -156,6 +157,7 @@ icons![
     "minus",
     "pause",
     "play",
+    "search",
     "skip-forward",
     "square",
     "star",
@@ -190,7 +192,7 @@ pub fn load_fonts(cx: &App) -> Result<()> {
 ///
 /// Drawn as a path: GPUI keeps icons side by side in one texture, and rotating
 /// one shows specks of its neighbors along the edge.
-pub fn spinner(size: f32) -> impl IntoElement {
+pub fn spinner(size: f32, color: Rgba) -> impl IntoElement {
     use gpui::{Animation, AnimationExt as _};
     div().size(px(size)).with_animation(
         "spinner",
@@ -223,7 +225,7 @@ pub fn spinner(size: f32) -> impl IntoElement {
                             at(turn + 0.8),
                         );
                         if let Ok(arc) = arc.build() {
-                            window.paint_path(arc, white());
+                            window.paint_path(arc, color);
                         }
                     },
                 )

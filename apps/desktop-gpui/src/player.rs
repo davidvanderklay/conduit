@@ -1076,7 +1076,7 @@ impl PlayerView {
         (self.snapshot.buffering || self.leaving).then(|| {
             page()
                 .bg(alpha(theme::black(), 0.55))
-                .child(theme::spinner(48.))
+                .child(theme::spinner(48., theme::white()))
                 .into_any_element()
         })
     }

@@ -5,24 +5,23 @@ use crate::{
     images::artwork,
     menu,
     meta::{Meta, Video, catalog_title, continue_badge, now_ms, today},
-    queue::{self, Queue, QueueItem},
+    page::{self, PADDING},
+    posters::{GAP, OpenTitle, Posters, Start, menu_button, open_item, poster_columns},
+    queue::{self, QueueItem},
     scrollbar::{gutter, scrollbar},
-    theme::{self, alpha, icon},
+    theme::{self, alpha},
 };
 use anyhow::Result;
 use conduit_core::{
     CatalogItem,
     home::{HomeCatalog, arrange_home_rows},
-    media::{
-        ContinueWatchingKind, PosterWatchState, continue_watching, group_continue_watching,
-        poster_watch_state,
-    },
+    media::{ContinueWatchingKind, continue_watching, group_continue_watching},
 };
 use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
-    Anchor, AnyElement, ClickEvent, Context, Entity, EventEmitter, IntoElement, ListAlignment,
-    ListState, Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Window, div,
-    linear_color_stop, linear_gradient, list, prelude::*, px, relative,
+    Anchor, AnyElement, ClickEvent, Context, Entity, IntoElement, ListAlignment, ListState, Pixels,
+    Point, Render, ScrollHandle, SharedString, Window, div, linear_color_stop, linear_gradient,
+    list, prelude::*, px, relative,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -30,48 +29,23 @@ use std::{
     sync::Arc,
 };
 
-const GAP: f32 = 12.;
-const PADDING: f32 = 24.;
 const CARD_WIDTH: f32 = 300.;
-
-/// A title to open, from any row.
-#[derive(Clone)]
-pub struct OpenTitle {
-    pub item: CatalogItem,
-    /// The episode to open, or the movie itself.
-    pub video_id: Option<String>,
-    pub start: Start,
-}
-
-/// What a title does once it is open.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Start {
-    /// Lists its episodes or sources.
-    Browse,
-    /// Plays the saved source when it is still offered.
-    Saved,
-    /// Plays whichever source fits best.
-    Automatic,
-}
 
 pub struct Home {
     api: Api,
     profile: Arc<Profile>,
     addons: Arc<[Addon]>,
+    posters: Entity<Posters>,
     rows: Vec<Row>,
     metas: HashMap<(String, String), Meta>,
     candidates: Vec<WatchProgress>,
-    progress: Vec<WatchProgress>,
     continue_cards: Vec<ContinueCard>,
     continue_scroll: ScrollHandle,
     /// One entry for Continue Watching, then one per row. Rows without titles
     /// are empty, so rows that load late never move the scroll position.
     list: ListState,
-    queue: Entity<Queue>,
     error: Option<SharedString>,
 }
-
-impl EventEmitter<OpenTitle> for Home {}
 
 struct Row {
     title: SharedString,
@@ -99,23 +73,23 @@ impl Home {
         api: Api,
         profile: Arc<Profile>,
         addons: Arc<[Addon]>,
-        queue: Entity<Queue>,
+        posters: Entity<Posters>,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe(&posters, |_, _, cx| cx.notify()).detach();
         let rows = home_rows(&profile, &addons);
         let list = ListState::new(rows.len() + 1, ListAlignment::Top, px(400.)).measure_all();
         let mut home = Self {
             api,
             profile,
             addons,
+            posters,
             rows,
             metas: HashMap::new(),
             candidates: Vec::new(),
-            progress: Vec::new(),
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
             list,
-            queue,
             error: None,
         };
         home.load_rows(cx);
@@ -163,7 +137,8 @@ impl Home {
                 match result {
                     Ok((candidates, progress)) => {
                         this.candidates = candidates;
-                        this.progress = progress;
+                        this.posters
+                            .update(cx, |posters, cx| posters.set_progress(progress, cx));
                     }
                     Err(error) => this.error = Some(format!("{error:#}").into()),
                 }
@@ -201,14 +176,14 @@ impl Home {
             .map(|item| item.core.clone())
             .collect();
         let (today, now) = (today(), now_ms());
+        let seen = self.posters.read(cx).progress();
         self.continue_cards = group_continue_watching(&progress)
             .into_iter()
             .filter_map(|index| {
                 let entry = &self.candidates[index];
                 let key = (entry.core.media_type.clone(), entry.core.media_id.clone());
                 let meta = self.metas.get(&key);
-                let watched: HashSet<String> = self
-                    .progress
+                let watched: HashSet<String> = seen
                     .iter()
                     .filter(|row| row.core.watched && row.core.media_id == entry.core.media_id)
                     .map(|row| row.core.video_id.clone())
@@ -242,7 +217,9 @@ impl Home {
                 }));
             continue_card_view(index, card)
                 .group("continue-card")
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.posters.update(cx, |_, cx| cx.emit(open.clone()));
+                }))
                 .child(dots)
         });
         let cards = div()
@@ -269,34 +246,17 @@ impl Home {
         let play = if card.fraction > 0. { "Resume" } else { "Play" };
         let mut items = Vec::new();
         if card.open.start == Start::Saved {
-            items.push(self.open_item(play, "play", card.open.clone(), cx));
+            items.push(open_item(&self.posters, play, "play", card.open.clone()));
         }
         let details = OpenTitle {
             item: card.open.item.clone(),
             video_id: None,
             start: Start::Browse,
         };
-        items.push(self.open_item("Details", "info", details, cx));
-        items.extend(queue::menu_items(
-            &self.queue,
-            card.queue_item.clone(),
-            true,
-            cx,
-        ));
+        items.push(open_item(&self.posters, "Details", "info", details));
+        let queue = self.posters.read(cx).queue();
+        items.extend(queue::menu_items(&queue, card.queue_item.clone(), true, cx));
         menu::open(at, Anchor::BottomRight, items, window, cx);
-    }
-
-    fn open_item(
-        &self,
-        label: &'static str,
-        icon: &'static str,
-        open: OpenTitle,
-        cx: &mut Context<Self>,
-    ) -> menu::Item {
-        let home = cx.weak_entity();
-        menu::Item::new(label, icon, move |_, cx| {
-            let _ = home.update(cx, |_, cx| cx.emit(open.clone()));
-        })
     }
 
     fn poster_row(&self, index: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -315,53 +275,19 @@ impl Home {
 
         // Only the posters in view are built. Empty space stands in for the rest.
         let step = poster_width + GAP;
-        let first = (f32::from(-row.scroll.offset().x) / step).floor().max(0.) as usize;
+        // A fast wheel puts the offset past the end until the next layout.
+        let scrolled = (-row.scroll.offset().x).min(row.scroll.max_offset().x);
+        let first = (f32::from(scrolled) / step).floor().max(0.) as usize;
         let first = first.saturating_sub(1).min(items.len());
         let last = (first + columns + 3).min(items.len());
         let space = |count: usize| div().flex_none().w(px(count as f32 * step));
-        let posters = items[first..last].iter().enumerate().map(|(offset, item)| {
-            let open = OpenTitle {
-                item: item.clone(),
-                video_id: None,
-                start: Start::Browse,
-            };
-            let state = self.watch_state(item);
-            let for_menu = open.clone();
-            let dots = menu_button(("poster-menu", first + offset), "poster").on_click(
-                cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    let item = QueueItem::new(&for_menu.item, None);
-                    let mut items = queue::menu_items(&this.queue, item, true, cx);
-                    items.push(this.open_item("Details", "info", for_menu.clone(), cx));
-                    menu::open(event.position(), Anchor::BottomRight, items, window, cx);
-                }),
-            );
-            div()
-                .id(first + offset)
-                .group("poster")
-                .flex_none()
-                .w(px(poster_width))
-                .mr(px(GAP))
-                .cursor_pointer()
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
-                .child(poster(item, (poster_width, poster_height), state))
-                .child(
-                    div()
-                        .mt(px(8.))
-                        .h(px(20.))
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .font_weight(theme::MEDIUM)
-                                .child(SharedString::from(item.name.clone())),
-                        )
-                        .child(dots),
-                )
+        let posters: Vec<_> = self.posters.update(cx, |posters, cx| {
+            (first..last)
+                .map(|index| {
+                    let card = posters.card(index, &items[index], poster_width, 1, cx);
+                    card.flex_none().mr(px(GAP))
+                })
+                .collect()
         });
         let posters = div()
             .id(("row", index))
@@ -373,16 +299,6 @@ impl Home {
             .children(posters)
             .child(space(items.len() - last));
         section(row.title.clone(), posters)
-    }
-
-    fn watch_state(&self, item: &CatalogItem) -> PosterWatchState {
-        let rows: Vec<_> = self
-            .progress
-            .iter()
-            .filter(|row| row.core.media_id == item.id)
-            .map(|row| row.core.clone())
-            .collect();
-        poster_watch_state(&rows, &item.media_type, &item.id, &[])
     }
 }
 
@@ -404,17 +320,11 @@ impl Render for Home {
             .size_full()
             .flex()
             .flex_col()
-            .children(self.error.clone().map(|error| {
-                div()
-                    .mx(px(PADDING))
-                    .mt(px(16.))
-                    .p(px(16.))
-                    .rounded(px(12.))
-                    .bg(alpha(theme::red_950(), 0.5))
-                    .text_size(px(14.))
-                    .text_color(theme::red_200())
-                    .child(error)
-            }))
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| page::error(error).mx(px(PADDING)).mt(px(16.))),
+            )
             .child(scrollbar("home-scrollbar", &self.list, rows, window, cx).flex_1())
     }
 }
@@ -635,73 +545,6 @@ pub fn progress_line(fraction: f32, height: f32) -> gpui::Div {
         .child(div().h_full().w(relative(fraction)).bg(theme::amber_400()))
 }
 
-fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui::Div {
-    let badge = |color, name| {
-        div()
-            .absolute()
-            .top(px(8.))
-            .right(px(8.))
-            .size(px(24.))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(color)
-            .child(icon(name, px(13.)).text_color(theme::zinc_950()))
-    };
-    div()
-        .relative()
-        .w(px(size.0))
-        .h(px(size.1))
-        .rounded(px(12.))
-        .bg(theme::zinc_900())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(match &item.poster {
-            Some(url) => artwork(url.clone(), size)
-                .size_full()
-                .rounded(px(12.))
-                .into_any_element(),
-            None => icon("film", px(24.))
-                .text_color(theme::zinc_600())
-                .into_any_element(),
-        })
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(alpha(theme::white(), 0.06))
-                .group_hover("poster", |ring| {
-                    ring.border_color(alpha(theme::white(), 0.3))
-                }),
-        )
-        .children(match state {
-            PosterWatchState::Complete => Some(badge(theme::amber_400(), "check")),
-            PosterWatchState::Partial => Some(badge(theme::zinc_200(), "clock-3")),
-            PosterWatchState::Unwatched => None,
-        })
-}
-
-/// The dots that open a card's menu. They show while the card's group is hovered.
-fn menu_button(id: impl Into<gpui::ElementId>, group: &'static str) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .size(px(28.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.))
-        .cursor_pointer()
-        .opacity(0.)
-        .group_hover(group, |button| button.opacity(1.))
-        .hover(|button| button.bg(theme::zinc_800()))
-        .child(icon("ellipsis-vertical", px(16.)).text_color(theme::zinc_300()))
-}
-
 fn section(title: SharedString, content: impl IntoElement) -> AnyElement {
     div()
         .w_full()
@@ -717,21 +560,4 @@ fn section(title: SharedString, content: impl IntoElement) -> AnyElement {
         )
         .child(content)
         .into_any_element()
-}
-
-/// The breakpoints of `apps/web/src/lib/poster-layout.ts`.
-fn poster_columns(width: f32) -> usize {
-    let widths = [
-        (2000., 10),
-        (1700., 9),
-        (1400., 8),
-        (1200., 7),
-        (1000., 6),
-        (768., 5),
-        (640., 4),
-    ];
-    widths
-        .iter()
-        .find(|(minimum, _)| width >= *minimum)
-        .map_or(3, |(_, columns)| *columns)
 }

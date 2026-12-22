@@ -4,10 +4,10 @@
 use crate::{
     api::{Addon, Api, Profile, WatchProgress, Watching, load_meta},
     episodes::{EpisodeList, Picked, pill, rail},
-    home::{OpenTitle, Start},
     images::artwork,
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
     player::format_time,
+    posters::{OpenTitle, Start},
     queue::{self, Action, Queue, QueueItem, UpNext},
     theme::{self, alpha, icon},
     video::Source,

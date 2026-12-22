@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail};
 use conduit_core::{
-    AddonManifest, CatalogItem, PlaybackSource, ResourceRequest, Stream,
+    AddonManifest, CatalogItem, ExtraArg, PlaybackSource, ResourceRequest, Stream,
     home::HomeRowSetting,
     media::{Progress, is_playback_complete},
 };
@@ -27,6 +27,7 @@ use tokio::{runtime::Runtime, sync::Semaphore};
 use url::Url;
 
 const SESSION: &str = "session.json";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -39,7 +40,7 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
 
 pub static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
-        .timeout(Duration::from_secs(20))
+        .timeout(REQUEST_TIMEOUT)
         .build()
         .expect("HTTP client")
 });
@@ -296,14 +297,37 @@ impl Api {
 
 impl Addon {
     async fn resource(&self, resource: &str, media_type: &str, id: &str) -> Result<Value> {
+        self.request(resource, media_type, id, Vec::new(), REQUEST_TIMEOUT)
+            .await
+    }
+
+    async fn request(
+        &self,
+        resource: &str,
+        media_type: &str,
+        id: &str,
+        extras: Vec<ExtraArg>,
+        timeout: Duration,
+    ) -> Result<Value> {
         let request = ResourceRequest {
             resource: resource.into(),
             media_type: media_type.into(),
             id: id.into(),
-            extras: Vec::new(),
+            extras,
         };
-        let url = request.url(&self.manifest_url)?;
-        on_runtime(async move { Ok(check(HTTP.get(url).send().await?).await?.json().await?) }).await
+        let request = HTTP.get(request.url(&self.manifest_url)?).timeout(timeout);
+        on_runtime(async move { Ok(check(request.send().await?).await?.json().await?) }).await
+    }
+
+    /// Searches one catalog. A slow add-on must not hold up the others.
+    pub async fn search(&self, kind: &str, id: &str, query: &str) -> Result<Vec<CatalogItem>> {
+        let extras = vec![ExtraArg {
+            name: "search".into(),
+            value: query.into(),
+        }];
+        let limit = Duration::from_secs(8);
+        let response = self.request("catalog", kind, id, extras, limit).await?;
+        Ok(entries(response, "metas"))
     }
 
     pub async fn catalog(&self, media_type: &str, id: &str) -> Result<Vec<CatalogItem>> {
@@ -321,15 +345,10 @@ impl Addon {
     }
 
     pub async fn subtitles(&self, media_type: &str, video_id: &str) -> Result<Vec<Subtitle>> {
-        let (addon, media_type, video_id) =
-            (self.clone(), media_type.to_owned(), video_id.to_owned());
-        on_runtime(async move {
-            // The automatic choice waits for every add-on, so none may stall it.
-            let request = addon.resource("subtitles", &media_type, &video_id);
-            let response = tokio::time::timeout(Duration::from_secs(10), request).await??;
-            Ok(entries(response, "subtitles"))
-        })
-        .await
+        // The automatic choice waits for every add-on, so none may stall it.
+        let limit = Duration::from_secs(10);
+        let request = self.request("subtitles", media_type, video_id, Vec::new(), limit);
+        Ok(entries(request.await?, "subtitles"))
     }
 }
 
