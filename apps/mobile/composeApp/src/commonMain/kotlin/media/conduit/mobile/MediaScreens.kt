@@ -2066,27 +2066,9 @@ internal fun MediaDetailsScreen(
         !openingPlayback &&
         onInteractiveBack != null
 
+    // Runs only while the full-screen player does not cover this screen.
     fun performNativeBack() {
-        val session = playbackSession.state
         when {
-            session.transition != null -> {
-                cancelStreamRequest()
-                playbackSession.close()
-                onBack()
-            }
-            session.streamPicker != null -> {
-                val picker = session.streamPicker
-                interactiveBackRestore = { playbackSession.showStreamPicker(picker) }
-                playbackSession.closeStreamPicker()
-            }
-            session.episodePickerOpen -> {
-                interactiveBackRestore = { playbackSession.openEpisodes() }
-                playbackSession.closeEpisodes()
-            }
-            session.queueOpen -> {
-                interactiveBackRestore = { playbackSession.openQueue() }
-                playbackSession.closeQueue()
-            }
             streamEpisodesOpen -> {
                 interactiveBackRestore = { streamEpisodesOpen = true }
                 streamEpisodesOpen = false
@@ -2106,9 +2088,6 @@ internal fun MediaDetailsScreen(
                 closeStreamSelection()
             }
             waitingForSavedPlayback -> cancelAutoResume()
-            ownsPlayback && playbackSession.state.presentation == PlaybackPresentation.FullScreen -> {
-                playbackSession.leaveFullScreen(preferences.miniplayerOnBack && tv == null)
-            }
             else -> {
                 interactiveBackRestore = onBackCancelled
                 if (interactiveBackAvailable) requireNotNull(onInteractiveBack).invoke() else onBack()
@@ -2125,16 +2104,8 @@ internal fun MediaDetailsScreen(
             (ownsPlayback && playbackSession.state.presentation == PlaybackPresentation.FullScreen),
     )
     PlatformBackHandler(
-        enabled = !ownsPlayback ||
-            playbackSession.state.presentation != PlaybackPresentation.FullScreen ||
-            playbackSession.state.streamPicker != null ||
-            playbackSession.state.episodePickerOpen ||
-            playbackSession.state.queueOpen ||
-            streamEpisodesOpen ||
-            streamPageOpen ||
-            waitingForSavedPlayback ||
-            (platformBackIncludesFullscreenPlayer && playbackSession.state.presentation == PlaybackPresentation.FullScreen),
-        onBack = ::performNativeBack,
+        // A lambda, because equal function references would keep the first one and its old values.
+        onBack = { performNativeBack() },
         onBackCancelled = ::cancelNativeBack,
         interactiveBack = interactiveBackAvailable,
     )
