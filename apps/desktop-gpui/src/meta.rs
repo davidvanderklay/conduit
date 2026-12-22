@@ -10,6 +10,7 @@ use conduit_core::{
 };
 use jiff::{Timestamp, Zoned, civil::Date};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub struct Meta {
@@ -23,7 +24,7 @@ pub struct Meta {
     pub genres: Vec<String>,
     pub cast: Vec<String>,
     pub director: Vec<String>,
-    pub videos: Vec<Video>,
+    pub videos: Arc<[Video]>,
 }
 
 /// An episode. The core type holds the fields its decisions need.
@@ -40,14 +41,41 @@ impl Meta {
     pub fn core_videos(&self) -> Vec<media::Video> {
         self.videos.iter().map(|video| video.core.clone()).collect()
     }
+}
 
-    /// Season numbers in display order, with specials last.
-    pub fn seasons(&self) -> Vec<i32> {
-        let mut seasons: Vec<i32> = self.videos.iter().map(Video::season).collect();
-        seasons.sort_unstable_by_key(|season| (*season == 0, *season));
-        seasons.dedup();
-        seasons
+/// Season numbers in display order, with specials last.
+pub fn seasons(videos: &[Video]) -> Vec<i32> {
+    let mut seasons: Vec<i32> = videos.iter().map(Video::season).collect();
+    seasons.sort_unstable_by_key(|season| (*season == 0, *season));
+    seasons.dedup();
+    seasons
+}
+
+pub fn season_label(season: i32) -> String {
+    match season {
+        0 => "Specials".into(),
+        season => format!("Season {season}"),
     }
+}
+
+pub fn is_released(video: &Video) -> bool {
+    !media::eligible_watch_videos(std::slice::from_ref(&video.core), None, now_ms()).is_empty()
+}
+
+/// The released episode after `current`, across seasons. Specials do not count,
+/// as in `adjacentSeriesVideo`.
+pub fn next_episode(videos: &[Video], current: usize) -> Option<usize> {
+    let place = |video: &Video| {
+        let (season, episode) = (video.core.season?, video.core.episode?);
+        (season > 0 && is_released(video)).then_some((season, episode))
+    };
+    let current = place(videos.get(current)?)?;
+    let videos = videos.iter().enumerate();
+    videos
+        .filter_map(|(index, video)| Some((place(video)?, index)))
+        .filter(|(place, _)| *place > current)
+        .min()
+        .map(|(_, index)| index)
 }
 
 impl Video {
@@ -271,7 +299,22 @@ mod tests {
         assert_eq!(meta.videos.len(), 2);
         assert_eq!(meta.videos[0].title, "Episode 2");
         assert_eq!(meta.videos[0].label(), "S1 E2");
-        assert_eq!(meta.seasons(), [1, 0]);
+        assert_eq!(seasons(&meta.videos), [1, 0]);
+    }
+
+    #[test]
+    fn the_next_episode_is_released_and_not_a_special() {
+        let videos = json!({ "videos": [
+            { "id": "special", "season": 0, "episode": 1 },
+            { "id": "s2e1", "season": 2, "episode": 1, "released": "2020-01-01T00:00:00.000Z" },
+            { "id": "s1e1", "season": 1, "episode": 1 },
+            { "id": "s1e2", "season": 1, "episode": 2, "available": false },
+            { "id": "s2e2", "season": 2, "episode": 2, "released": "2999-01-01T00:00:00.000Z" }
+        ] });
+        let videos = normalize_meta(&videos, &item()).videos;
+        assert_eq!(next_episode(&videos, 2), Some(1));
+        assert_eq!(next_episode(&videos, 1), None);
+        assert_eq!(next_episode(&videos, 0), None);
     }
 
     #[test]

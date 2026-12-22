@@ -3,7 +3,9 @@
 use crate::{
     api::{Addon, Api, Profile, WatchProgress, load_meta},
     images::artwork,
+    menu,
     meta::{Meta, Video, catalog_title, continue_badge, now_ms, today},
+    queue::{self, Queue, QueueItem},
     scrollbar::{gutter, scrollbar},
     theme::{self, alpha, icon},
 };
@@ -18,8 +20,9 @@ use conduit_core::{
 };
 use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
-    AnyElement, Context, EventEmitter, IntoElement, ListAlignment, ListState, Render, ScrollHandle,
-    SharedString, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, relative,
+    Anchor, AnyElement, ClickEvent, Context, Entity, EventEmitter, IntoElement, ListAlignment,
+    ListState, Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Window, div,
+    linear_color_stop, linear_gradient, list, prelude::*, px, relative,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -37,8 +40,18 @@ pub struct OpenTitle {
     pub item: CatalogItem,
     /// The episode to open, or the movie itself.
     pub video_id: Option<String>,
-    /// Start the saved source at once when it is still offered.
-    pub resume: bool,
+    pub start: Start,
+}
+
+/// What a title does once it is open.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Start {
+    /// Lists its episodes or sources.
+    Browse,
+    /// Plays the saved source when it is still offered.
+    Saved,
+    /// Plays whichever source fits best.
+    Automatic,
 }
 
 pub struct Home {
@@ -54,6 +67,7 @@ pub struct Home {
     /// One entry for Continue Watching, then one per row. Rows without titles
     /// are empty, so rows that load late never move the scroll position.
     list: ListState,
+    queue: Entity<Queue>,
     error: Option<SharedString>,
 }
 
@@ -71,6 +85,7 @@ struct Row {
 
 struct ContinueCard {
     open: OpenTitle,
+    queue_item: Option<QueueItem>,
     image: Option<String>,
     badge: String,
     new_episode: bool,
@@ -84,6 +99,7 @@ impl Home {
         api: Api,
         profile: Arc<Profile>,
         addons: Arc<[Addon]>,
+        queue: Entity<Queue>,
         cx: &mut Context<Self>,
     ) -> Self {
         let rows = home_rows(&profile, &addons);
@@ -99,6 +115,7 @@ impl Home {
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
             list,
+            queue,
             error: None,
         };
         home.load_rows(cx);
@@ -215,8 +232,18 @@ impl Home {
         }
         let cards = self.continue_cards.iter().enumerate().map(|(index, card)| {
             let open = card.open.clone();
+            let dots = menu_button(("continue-menu", index), "continue-card")
+                .absolute()
+                .right(px(8.))
+                .bottom(px(12.))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_continue_menu(index, event.position(), window, cx);
+                }));
             continue_card_view(index, card)
+                .group("continue-card")
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
+                .child(dots)
         });
         let cards = div()
             .id("continue")
@@ -227,6 +254,49 @@ impl Home {
             .track_scroll(&self.continue_scroll)
             .children(cards);
         section("Continue Watching".into(), cards)
+    }
+
+    fn open_continue_menu(
+        &self,
+        index: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(card) = self.continue_cards.get(index) else {
+            return;
+        };
+        let play = if card.fraction > 0. { "Resume" } else { "Play" };
+        let mut items = Vec::new();
+        if card.open.start == Start::Saved {
+            items.push(self.open_item(play, "play", card.open.clone(), cx));
+        }
+        let details = OpenTitle {
+            item: card.open.item.clone(),
+            video_id: None,
+            start: Start::Browse,
+        };
+        items.push(self.open_item("Details", "info", details, cx));
+        items.extend(queue::menu_items(
+            &self.queue,
+            card.queue_item.clone(),
+            true,
+            cx,
+        ));
+        menu::open(at, Anchor::BottomRight, items, window, cx);
+    }
+
+    fn open_item(
+        &self,
+        label: &'static str,
+        icon: &'static str,
+        open: OpenTitle,
+        cx: &mut Context<Self>,
+    ) -> menu::Item {
+        let home = cx.weak_entity();
+        menu::Item::new(label, icon, move |_, cx| {
+            let _ = home.update(cx, |_, cx| cx.emit(open.clone()));
+        })
     }
 
     fn poster_row(&self, index: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -253,9 +323,19 @@ impl Home {
             let open = OpenTitle {
                 item: item.clone(),
                 video_id: None,
-                resume: false,
+                start: Start::Browse,
             };
             let state = self.watch_state(item);
+            let for_menu = open.clone();
+            let dots = menu_button(("poster-menu", first + offset), "poster").on_click(
+                cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let item = QueueItem::new(&for_menu.item, None);
+                    let mut items = queue::menu_items(&this.queue, item, true, cx);
+                    items.push(this.open_item("Details", "info", for_menu.clone(), cx));
+                    menu::open(event.position(), Anchor::BottomRight, items, window, cx);
+                }),
+            );
             div()
                 .id(first + offset)
                 .group("poster")
@@ -268,11 +348,19 @@ impl Home {
                 .child(
                     div()
                         .mt(px(8.))
-                        .truncate()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(theme::MEDIUM)
-                        .child(SharedString::from(item.name.clone())),
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(14.))
+                                .line_height(px(20.))
+                                .font_weight(theme::MEDIUM)
+                                .child(SharedString::from(item.name.clone())),
+                        )
+                        .child(dots),
                 )
         });
         let posters = div()
@@ -415,6 +503,10 @@ fn continue_card(
     };
     let in_progress = kind == InProgress && progress.duration_ms > 0;
     ContinueCard {
+        queue_item: QueueItem::new(&item, video).map(|queued| QueueItem {
+            artwork: queued.artwork.or_else(|| item.background.clone()),
+            ..queued
+        }),
         image: video
             .and_then(|video| video.thumbnail.clone())
             .or_else(|| item.background.clone())
@@ -440,7 +532,11 @@ fn continue_card(
         },
         open: OpenTitle {
             item,
-            resume: video_id.is_some(),
+            start: if video_id.is_some() {
+                Start::Saved
+            } else {
+                Start::Browse
+            },
             video_id,
         },
     }
@@ -587,6 +683,23 @@ fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui
             PosterWatchState::Partial => Some(badge(theme::zinc_200(), "clock-3")),
             PosterWatchState::Unwatched => None,
         })
+}
+
+/// The dots that open a card's menu. They show while the card's group is hovered.
+fn menu_button(id: impl Into<gpui::ElementId>, group: &'static str) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover(group, |button| button.opacity(1.))
+        .hover(|button| button.bg(theme::zinc_800()))
+        .child(icon("ellipsis-vertical", px(16.)).text_color(theme::zinc_300()))
 }
 
 fn section(title: SharedString, content: impl IntoElement) -> AnyElement {

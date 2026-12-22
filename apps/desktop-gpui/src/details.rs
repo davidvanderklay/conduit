@@ -3,23 +3,24 @@
 
 use crate::{
     api::{Addon, Api, Profile, WatchProgress, Watching, load_meta},
-    home::{OpenTitle, progress_line},
+    episodes::{EpisodeList, Picked, pill, rail},
+    home::{OpenTitle, Start},
     images::artwork,
-    meta::{Meta, Video, display_date, now_ms, today},
+    meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
     player::format_time,
-    scrollbar::scrollbar,
+    queue::{self, Action, Queue, QueueItem, UpNext},
     theme::{self, alpha, icon},
     video::Source,
 };
 use conduit_core::{
-    PlaybackSource, StreamCandidate,
-    media::{EpisodeWatchState, continue_watching, episode_progress, episode_watch_state},
-    playback::{is_playable_stream_url, playback_source, select_saved_stream},
+    CatalogItem, PlaybackSource, StreamCandidate,
+    media::continue_watching,
+    playback::{is_playable_stream_url, playback_source, rank_streams, select_saved_stream},
 };
 use futures::future::join_all;
 use gpui::{
-    AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding,
-    Render, ScrollHandle, SharedString, Stateful, Window, actions, div, linear_color_stop,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div, linear_color_stop,
     linear_gradient, prelude::*, px, relative,
 };
 use std::{collections::HashSet, sync::Arc};
@@ -32,6 +33,8 @@ pub fn bind_keys(cx: &mut App) {
 
 pub enum DetailsEvent {
     Play(Box<Playback>),
+    /// Automatic playback found nothing, so a source has to be picked by hand.
+    PickSource,
     Closed,
 }
 
@@ -50,15 +53,23 @@ pub struct Details {
     loading: bool,
     /// This title's progress rows.
     progress: Vec<WatchProgress>,
-    season: i32,
+    queue: Entity<Queue>,
+    episodes: Entity<EpisodeList>,
     /// The episode whose sources are listed, as an index into `meta.videos`.
     episode: Option<usize>,
     /// `None` while add-ons are asked.
     streams: Option<Vec<StreamCandidate>>,
-    episodes_scroll: ScrollHandle,
+    /// Why nothing started by itself.
+    message: Option<&'static str>,
     sources_scroll: ScrollHandle,
     /// Play the saved source as soon as it turns up.
     auto_resume: bool,
+    /// The source being played. The next video prefers one like it.
+    playing: Option<PlaybackSource>,
+    /// Counts automatic starts, so a canceled one does not start late.
+    transition: u64,
+    /// An automatic start is looking for sources.
+    starting: bool,
 }
 
 impl EventEmitter<DetailsEvent> for Details {}
@@ -69,12 +80,17 @@ impl Details {
         profile: Arc<Profile>,
         addons: Arc<[Addon]>,
         open: OpenTitle,
-        window: &mut Window,
+        queue: Entity<Queue>,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        let auto_resume = open.resume;
+        let auto_resume = open.start == Start::Saved;
+        let episodes = cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), cx));
+        cx.subscribe(&episodes, |this, _, Picked(index), cx| {
+            this.choose_episode(Some(*index), cx)
+        })
+        .detach();
+        cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         let mut details = Self {
             focus,
             api,
@@ -84,12 +100,16 @@ impl Details {
             meta: None,
             loading: true,
             progress: Vec::new(),
-            season: 1,
+            queue,
+            episodes,
             episode: None,
             streams: None,
-            episodes_scroll: ScrollHandle::new(),
+            message: None,
             sources_scroll: ScrollHandle::new(),
             auto_resume,
+            playing: None,
+            transition: 0,
+            starting: false,
         };
         details.load(cx);
         details
@@ -106,16 +126,23 @@ impl Details {
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 this.meta = meta;
-                this.set_progress(progress.unwrap_or_default());
-                this.season = this.next_season();
-                let videos = this.meta.iter().flat_map(|meta| &meta.videos);
-                this.episode = this.open.video_id.as_ref().and_then(|id| {
-                    videos
-                        .enumerate()
-                        .find(|(_, v)| v.core.id == *id)
-                        .map(|(index, _)| index)
-                });
-                if !this.is_series() || this.open.video_id.is_some() {
+                this.set_progress(progress.unwrap_or_default(), cx);
+                let season = this.next_season();
+                let (item, videos) = (this.item(), this.videos());
+                this.episodes
+                    .update(cx, |list, _| list.set_series(item, videos, season));
+                let videos = this.videos();
+                let mut videos = videos.iter();
+                this.episode = this
+                    .open
+                    .video_id
+                    .as_ref()
+                    .and_then(|id| videos.position(|video| video.core.id == *id));
+                if this.open.start == Start::Automatic
+                    && (!this.is_series() || this.episode.is_some())
+                {
+                    this.play_automatically(this.episode, cx);
+                } else if !this.is_series() || this.open.video_id.is_some() {
                     this.load_streams(cx);
                 }
                 cx.notify();
@@ -130,7 +157,7 @@ impl Details {
         cx.spawn(async move |this, cx| {
             if let Ok(progress) = api.progress(&profile.id, "status", 1000).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.set_progress(progress);
+                    this.set_progress(progress, cx);
                     cx.notify();
                 });
             }
@@ -138,9 +165,126 @@ impl Details {
         .detach();
     }
 
-    fn set_progress(&mut self, mut progress: Vec<WatchProgress>) {
+    fn set_progress(&mut self, mut progress: Vec<WatchProgress>, cx: &mut Context<Self>) {
         progress.retain(|row| row.core.media_id == self.open.item.id);
-        self.progress = progress;
+        self.progress = progress.clone();
+        self.episodes
+            .update(cx, |list, cx| list.set_progress(progress, cx));
+    }
+
+    fn videos(&self) -> Arc<[Video]> {
+        let videos = self.meta.as_ref().map(|meta| meta.videos.clone());
+        videos.unwrap_or_default()
+    }
+
+    /// This title with the pictures and name its details have.
+    fn item(&self) -> CatalogItem {
+        let mut item = self.open.item.clone();
+        if let Some(meta) = &self.meta {
+            item.name = meta.name.clone();
+            item.poster = meta.poster.clone();
+            item.background = meta.background.clone();
+        }
+        item
+    }
+
+    /// The episode list, for the player's drawer.
+    pub fn episode_list(&self) -> Option<Entity<EpisodeList>> {
+        self.episode.map(|_| self.episodes.clone())
+    }
+
+    /// What follows the video being played.
+    pub fn up_next(&self, queue: &[QueueItem]) -> Option<UpNext> {
+        if let Some(item) = self.queued_next(queue) {
+            return Some(UpNext::queued(item));
+        }
+        let meta = self.meta.as_ref()?;
+        let next = next_episode(&meta.videos, self.episode?)?;
+        Some(UpNext::episode(&meta.name, &meta.videos[next]))
+    }
+
+    pub fn queued_next<'a>(&self, queue: &'a [QueueItem]) -> Option<&'a QueueItem> {
+        queue::next(queue, &self.open.item.id, self.video_id())
+    }
+
+    pub fn play_next_episode(&mut self, cx: &mut Context<Self>) {
+        if let Some(meta) = &self.meta
+            && let Some(current) = self.episode
+            && let Some(next) = next_episode(&meta.videos, current)
+        {
+            self.play_automatically(Some(next), cx);
+        }
+    }
+
+    /// Plays a queued episode when it belongs to this series.
+    pub fn play_queued(&mut self, item: &QueueItem, cx: &mut Context<Self>) -> bool {
+        let Some(meta) = self.meta.as_ref().filter(|_| {
+            item.media_type == self.open.item.media_type && item.media_id == self.open.item.id
+        }) else {
+            return false;
+        };
+        let mut videos = meta.videos.iter();
+        let Some(index) = videos.position(|video| video.core.id == item.video_id) else {
+            return false;
+        };
+        self.play_automatically(Some(index), cx);
+        true
+    }
+
+    /// Starts a video on the source that fits best: the one saved for it, or
+    /// else one like the source being played.
+    fn play_automatically(&mut self, episode: Option<usize>, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.starting = true;
+        self.message = None;
+        self.auto_resume = false;
+        let transition = self.transition;
+        let video_id = match episode.and_then(|index| self.videos().get(index).cloned()) {
+            Some(video) => video.core.id,
+            None => self.open.item.id.clone(),
+        };
+        let streams = find_streams(
+            self.addons.clone(),
+            self.open.item.media_type.clone(),
+            video_id,
+        );
+        cx.spawn(async move |this, cx| {
+            let streams = streams.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.transition != transition {
+                    return;
+                }
+                this.starting = false;
+                this.episode = episode;
+                this.sources_scroll = ScrollHandle::new();
+                let ranked = rank_streams(&streams, this.playing.as_ref(), this.saved_source());
+                this.streams = Some(streams);
+                match ranked.first() {
+                    Some(index) => this.play(*index, cx),
+                    None => {
+                        this.message =
+                            Some("No automatic source was available. Choose a source below.");
+                        cx.emit(DetailsEvent::PickSource);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Playback ended or was closed.
+    pub fn player_closed(&mut self, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.open.start = Start::Browse;
+        self.playing = None;
+        self.episodes
+            .update(cx, |list, cx| list.set_current(None, cx));
+        // An automatic start was canceled before its sources arrived.
+        if std::mem::take(&mut self.starting) && self.streams.is_none() {
+            self.load_streams(cx);
+        }
+        cx.notify();
     }
 
     fn is_series(&self) -> bool {
@@ -150,7 +294,7 @@ impl Details {
     /// The season of the episode to watch next. Rows arrive newest first.
     fn next_season(&self) -> i32 {
         let Some(meta) = &self.meta else { return 1 };
-        let first = meta.seasons().first().copied().unwrap_or(1);
+        let first = seasons(&meta.videos).first().copied().unwrap_or(1);
         let Some(latest) = self.progress.first() else {
             return first;
         };
@@ -218,6 +362,9 @@ impl Details {
     }
 
     fn choose_episode(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.starting = false;
+        self.message = None;
         self.episode = index;
         self.auto_resume = false;
         self.open.video_id = None;
@@ -230,26 +377,14 @@ impl Details {
     fn load_streams(&mut self, cx: &mut Context<Self>) {
         self.streams = None;
         self.sources_scroll = ScrollHandle::new();
-        let addons = self.addons.clone();
-        let media_type = self.open.item.media_type.clone();
         let video_id = self.video_id().to_owned();
+        let streams = find_streams(
+            self.addons.clone(),
+            self.open.item.media_type.clone(),
+            video_id.clone(),
+        );
         cx.spawn(async move |this, cx| {
-            let requests = addons
-                .iter()
-                .filter(|addon| addon.manifest.supports("stream", &media_type, &video_id))
-                .map(|addon| async {
-                    let streams = addon.streams(&media_type, &video_id).await;
-                    let streams = streams.unwrap_or_else(|error| {
-                        eprintln!("{} has no sources: {error:#}", addon.manifest.name);
-                        Vec::new()
-                    });
-                    streams.into_iter().map(|stream| StreamCandidate {
-                        addon_id: addon.id.clone(),
-                        addon_name: addon.manifest.name.clone(),
-                        stream,
-                    })
-                });
-            let streams: Vec<_> = join_all(requests).await.into_iter().flatten().collect();
+            let streams = streams.await;
             let _ = this.update(cx, |this, cx| {
                 // Another episode may have been chosen meanwhile.
                 if this.video_id() != video_id {
@@ -275,7 +410,11 @@ impl Details {
         let Some(url) = candidate.stream.url.clone() else {
             return;
         };
+        let source = playback_source(candidate.addon_id.clone(), &candidate.stream);
+        self.playing = Some(source.clone());
+        self.message = None;
         let video = self.video();
+        let current = video.map(|video| video.core.id.clone());
         let name = self.name().to_owned();
         let title = match video {
             Some(video) => format!("{name} · {} · {}", video.label(), video.title),
@@ -301,12 +440,11 @@ impl Details {
                 video_title: video.map(|video| video.title.clone()),
                 season: video.and_then(|video| video.core.season),
                 episode: video.and_then(|video| video.core.episode),
-                source: Some(playback_source(
-                    candidate.addon_id.clone(),
-                    &candidate.stream,
-                )),
+                source: Some(source),
             },
         };
+        self.episodes
+            .update(cx, |list, cx| list.set_current(current, cx));
         cx.emit(DetailsEvent::Play(Box::new(playback)));
     }
 
@@ -323,6 +461,28 @@ impl Details {
         } else {
             cx.emit(DetailsEvent::Closed);
         }
+    }
+
+    /// Adds the title or episode to the queue, or takes it out again.
+    fn queue_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let video = self.video();
+        let item = QueueItem::new(&self.item(), video)?;
+        let offered = Action::offered(
+            self.queue.read(cx).items(),
+            &item,
+            video.is_none_or(is_released),
+        );
+        let action = offered.into_iter().find(|action| *action != Action::Next)?;
+        let label = icon(action.icon(), px(16.)).text_color(theme::zinc_100());
+        Some(
+            theme::secondary_button("queue-toggle", label)
+                .child(action.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let item = item.clone();
+                    this.queue
+                        .update(cx, |queue, cx| queue.apply(action, item, cx));
+                })),
+        )
     }
 
     fn summary(&self) -> Div {
@@ -418,157 +578,6 @@ impl Details {
             .children(meta.and_then(|meta| people("Director", &meta.director)))
     }
 
-    fn episodes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let empty = Meta::default();
-        let meta = self.meta.as_ref().unwrap_or(&empty);
-        let seasons = meta.seasons();
-        let mut episodes: Vec<_> = meta
-            .videos
-            .iter()
-            .enumerate()
-            .filter(|(_, video)| video.season() == self.season)
-            .collect();
-        episodes.sort_by_key(|(_, video)| video.core.episode);
-        let season_name = |season: i32| match season {
-            0 => "Specials".to_owned(),
-            season => format!("Season {season}"),
-        };
-        let tabs = seasons.iter().map(|&season| {
-            let selected = season == self.season;
-            pill(("season", season as usize), season_name(season), selected).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.season = season;
-                    this.episodes_scroll = ScrollHandle::new();
-                    cx.notify();
-                },
-            ))
-        });
-        let count = format!(
-            "{} episodes in {}",
-            episodes.len(),
-            season_name(self.season)
-        );
-        let header = div()
-            .p(px(24.))
-            .border_b_1()
-            .border_color(alpha(theme::white(), 0.08))
-            .child(
-                div()
-                    .text_size(px(24.))
-                    .line_height(px(30.))
-                    .font_weight(theme::SEMIBOLD)
-                    .child("Episodes"),
-            )
-            .child(
-                div()
-                    .mt(px(8.))
-                    .text_size(px(12.))
-                    .text_color(theme::zinc_400())
-                    .child(count),
-            )
-            .child(
-                div()
-                    .mt(px(16.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children(tabs),
-            );
-        let rows = episodes.into_iter().map(|(index, video)| {
-            self.episode_row(index, video)
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_episode(Some(index), cx)))
-        });
-        let body = div().p(px(8.)).children(rows);
-        rail("episodes", header, body, &self.episodes_scroll, window, cx)
-    }
-
-    fn episode_row(&self, index: usize, video: &Video) -> Stateful<Div> {
-        const THUMBNAIL: (f32, f32) = (96., 54.);
-        let progress = self.progress_for(&video.core.id).map(|row| &row.core);
-        let watched = episode_watch_state(progress) == EpisodeWatchState::Watched;
-        let fraction = if watched {
-            1.
-        } else {
-            episode_progress(progress) as f32
-        };
-        let released = video.core.released.as_deref().map(display_date);
-        let started = (!watched && fraction > 0.).then(|| format!("{:.0}%", fraction * 100.));
-        let facts: Vec<_> = [started, released, video.runtime.clone()]
-            .into_iter()
-            .flatten()
-            .collect();
-        let thumbnail = div()
-            .relative()
-            .flex_none()
-            .w(px(THUMBNAIL.0))
-            .h(px(THUMBNAIL.1))
-            .rounded(px(8.))
-            .overflow_hidden()
-            .bg(theme::zinc_900())
-            .children(
-                video
-                    .thumbnail
-                    .clone()
-                    .map(|url| artwork(url, THUMBNAIL).size_full().rounded(px(8.))),
-            )
-            .when(watched, |thumbnail| {
-                thumbnail.child(
-                    div()
-                        .absolute()
-                        .top(px(4.))
-                        .right(px(4.))
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(theme::amber_400())
-                        .child(icon("check", px(11.)).text_color(theme::zinc_950())),
-                )
-            })
-            .when(fraction > 0., |thumbnail| {
-                thumbnail.child(
-                    progress_line(fraction, 2.)
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0(),
-                )
-            });
-        div()
-            .id(("episode", index))
-            .flex()
-            .gap(px(12.))
-            .p(px(10.))
-            .rounded(px(12.))
-            .cursor_pointer()
-            .hover(|row| row.bg(alpha(theme::white(), 0.07)))
-            .child(thumbnail)
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .line_clamp(2)
-                            .text_size(px(14.))
-                            .line_height(px(20.))
-                            .font_weight(theme::MEDIUM)
-                            .child(match video.core.episode {
-                                Some(episode) => format!("{episode}. {}", video.title),
-                                None => video.title.clone(),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .text_size(px(11.))
-                            .text_color(theme::zinc_400())
-                            .child(facts.join("  ")),
-                    ),
-            )
-    }
-
     fn sources(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let resume = self.resume_seconds();
         let title = self
@@ -620,6 +629,18 @@ impl Details {
             .flex()
             .flex_col()
             .gap(px(8.))
+            .children(self.message.map(|text| {
+                div()
+                    .p(px(12.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(alpha(theme::amber_400(), 0.2))
+                    .bg(alpha(theme::amber_400(), 0.05))
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .text_color(theme::amber_300())
+                    .child(text)
+            }))
             .when(resume >= 1., |body| {
                 let from = format!("Resume from {}", format_time(resume));
                 body.child(div().flex().child(pill("resume", from, false)))
@@ -638,6 +659,8 @@ impl Details {
                 )
             })),
         };
+        // The scrolling element must not shrink its rows to fit.
+        let body = div().child(body);
         rail("sources", header, body, &self.sources_scroll, window, cx)
     }
 
@@ -738,7 +761,7 @@ impl Render for Details {
         let rail = if self.loading {
             div().into_any_element()
         } else if self.is_series() && self.episode.is_none() && self.open.video_id.is_none() {
-            self.episodes(window, cx)
+            self.episodes.clone().into_any_element()
         } else {
             self.sources(window, cx)
         };
@@ -775,12 +798,21 @@ impl Render for Details {
                             .flex()
                             .flex_col()
                             .justify_end()
-                            .child(self.summary()),
+                            .child(self.summary())
+                            .children(
+                                self.queue_button(cx)
+                                    .map(|button| div().mt(px(20.)).flex().child(button)),
+                            ),
                     )
                     .child(
                         div()
                             .w(px((width * 0.36).max(390.)))
                             .flex_none()
+                            .overflow_hidden()
+                            .rounded(px(16.))
+                            .border_1()
+                            .border_color(alpha(theme::white(), 0.1))
+                            .bg(alpha(theme::zinc_950(), 0.95))
                             .child(rail),
                     ),
             )
@@ -794,60 +826,28 @@ impl Render for Details {
     }
 }
 
-/// The bordered column on the right. Its header stays while the body scrolls.
-fn rail(
-    id: &'static str,
-    header: impl IntoElement,
-    body: impl IntoElement,
-    scroll: &ScrollHandle,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let body = div()
-        .id(id)
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .child(body);
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .rounded(px(16.))
-        .border_1()
-        .border_color(alpha(theme::white(), 0.1))
-        .bg(alpha(theme::zinc_950(), 0.95))
-        .child(header)
-        .child(scrollbar((id, 0_usize), scroll, body, window, cx).flex_1())
-        .into_any_element()
-}
-
-fn pill(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(32.))
-        .px(px(14.))
-        .flex()
-        .items_center()
-        .rounded_full()
-        .cursor_pointer()
-        .text_size(px(12.))
-        .font_weight(theme::MEDIUM)
-        .bg(if selected {
-            theme::amber_400()
-        } else {
-            theme::zinc_800()
-        })
-        .text_color(if selected {
-            theme::zinc_950()
-        } else {
-            theme::zinc_100()
-        })
-        .child(label.into())
+/// Every source the add-ons have for a video.
+async fn find_streams(
+    addons: Arc<[Addon]>,
+    media_type: String,
+    video_id: String,
+) -> Vec<StreamCandidate> {
+    let requests = addons
+        .iter()
+        .filter(|addon| addon.manifest.supports("stream", &media_type, &video_id))
+        .map(|addon| async {
+            let streams = addon.streams(&media_type, &video_id).await;
+            let streams = streams.unwrap_or_else(|error| {
+                eprintln!("{} has no sources: {error:#}", addon.manifest.name);
+                Vec::new()
+            });
+            streams.into_iter().map(|stream| StreamCandidate {
+                addon_id: addon.id.clone(),
+                addon_name: addon.manifest.name.clone(),
+                stream,
+            })
+        });
+    join_all(requests).await.into_iter().flatten().collect()
 }
 
 fn icon_button(id: &'static str, name: &'static str) -> Stateful<Div> {

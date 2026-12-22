@@ -7,21 +7,26 @@ mod api;
 mod browser_sign_in;
 mod chrome;
 mod details;
+mod episodes;
 mod home;
 mod images;
 mod input;
 mod languages;
+mod menu;
 mod meta;
 mod player;
+mod queue;
+mod queue_panel;
 mod scrollbar;
 mod sign_in;
 mod store;
 mod theme;
+mod up_next;
 mod video;
 
 use anyhow::{Context as _, Result};
 use api::{Addon, Api, Profile, Session, Watching};
-use conduit_core::playback::is_playable_stream_url;
+use conduit_core::{CatalogItem, playback::is_playable_stream_url};
 use details::{Details, DetailsEvent, Playback};
 use futures::future::join_all;
 use gpui::{
@@ -29,8 +34,10 @@ use gpui::{
     SharedString, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowDecorations,
     WindowOptions, div, prelude::*, px, size,
 };
-use home::{Home, OpenTitle};
-use player::{PlayerEvent, PlayerView, Progress};
+use home::{Home, OpenTitle, Start};
+use player::{Extras, PlayerEvent, PlayerView, Progress};
+use queue::{Queue, QueueItem};
+use queue_panel::{QueueEvent, QueuePanel};
 use sign_in::SignIn;
 use std::{
     path::Path,
@@ -49,6 +56,8 @@ struct Conduit {
     /// Covers everything while open.
     player: Option<Entity<PlayerView>>,
     checkpoints: Option<Checkpoints>,
+    /// The drawer over Home.
+    queue_panel: Option<Entity<QueuePanel>>,
 }
 
 enum Page {
@@ -61,6 +70,7 @@ enum Page {
 struct Account {
     api: Api,
     profile: Arc<Profile>,
+    queue: Entity<Queue>,
 }
 
 /// Saves one playback's position to the server.
@@ -79,7 +89,17 @@ impl Conduit {
             details: None,
             player: None,
             checkpoints: None,
+            queue_panel: None,
         };
+        menu::observe(cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active()
+                && let Page::Home(_, account) = &this.page
+            {
+                account.queue.update(cx, |queue, cx| queue.reload(cx));
+            }
+        })
+        .detach();
         match (file, Session::load()) {
             (Some(url), _) => {
                 let name = Path::new(&url).file_name().and_then(|name| name.to_str());
@@ -133,17 +153,11 @@ impl Conduit {
                     .next()
                     .context("This account has no profile.")?;
                 let addons: Arc<[Addon]> = api.addons(&profile.id).await?.into();
-                Ok((
-                    Account {
-                        api,
-                        profile: Arc::new(profile),
-                    },
-                    addons,
-                ))
+                Ok((api, Arc::new(profile), addons))
             }
             .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((account, addons)) => this.show_home(account, addons, window, cx),
+                Ok((api, profile, addons)) => this.show_home(api, profile, addons, window, cx),
                 Err(error) => this.show_sign_in(Some(format!("{error:#}").into()), window, cx),
             });
         })
@@ -152,31 +166,56 @@ impl Conduit {
 
     fn show_home(
         &mut self,
-        account: Account,
+        api: Api,
+        profile: Arc<Profile>,
         addons: Arc<[Addon]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Account { api, profile } = account.clone();
-        let home = cx.new(|cx| Home::new(api, profile, addons, cx));
+        let queue = cx.new(|cx| Queue::new(api.clone(), profile.clone(), cx));
+        cx.observe(&queue, |this, _, cx| {
+            this.update_up_next(cx);
+            cx.notify();
+        })
+        .detach();
+        let home = cx.new(|cx| Home::new(api.clone(), profile.clone(), addons, queue.clone(), cx));
         cx.subscribe_in(&home, window, |this, _, open: &OpenTitle, window, cx| {
             this.show_details(open.clone(), window, cx);
         })
         .detach();
+        let account = Account {
+            api,
+            profile,
+            queue,
+        };
         self.page = Page::Home(home, account);
         cx.notify();
     }
 
     fn show_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
-        let Page::Home(home, Account { api, profile }) = &self.page else {
+        let Page::Home(home, account) = &self.page else {
             return;
         };
-        let (api, profile, addons) = (api.clone(), profile.clone(), home.read(cx).addons());
-        let details = cx.new(|cx| Details::new(api, profile, addons, open, window, cx));
+        let (account, addons) = (account.clone(), home.read(cx).addons());
+        let Account {
+            api,
+            profile,
+            queue,
+        } = account;
+        let details = cx.new(|cx| Details::new(api, profile, addons, open, queue, cx));
+        // A player on top keeps the keyboard.
+        if self.player.is_none() {
+            window.focus(&details.focus_handle(cx), cx);
+        }
         cx.subscribe_in(&details, window, |this, _, event, window, cx| match event {
             DetailsEvent::Closed => {
                 this.details = None;
                 cx.notify();
+            }
+            DetailsEvent::PickSource => {
+                if let Some(player) = this.player.clone() {
+                    player.update(cx, |player, cx| player.close(window, cx));
+                }
             }
             DetailsEvent::Play(playback) => {
                 let Playback { source, watching } = &**playback;
@@ -187,13 +226,19 @@ impl Conduit {
                     saved_at: Instant::now(),
                     latest: None,
                 });
-                let title = match &this.page {
-                    Page::Home(_, account) => {
-                        Some(format!("{}:{}", account.profile.id, watching.media_id))
-                    }
-                    _ => None,
+                let (Page::Home(_, account), Some(details)) = (&this.page, &this.details) else {
+                    return;
                 };
-                this.play(source.clone(), title, window, cx);
+                let title = format!("{}:{}", account.profile.id, watching.media_id);
+                let extras = Extras {
+                    queue: account.queue.clone(),
+                    episodes: details.read(cx).episode_list(),
+                };
+                account.queue.update(cx, |queue, cx| {
+                    queue.started(&watching.media_id, &watching.video_id, cx)
+                });
+                this.play(source.clone(), Some((title, extras)), window, cx);
+                this.update_up_next(cx);
                 this.load_subtitles(watching, cx);
             }
         })
@@ -202,21 +247,123 @@ impl Conduit {
         cx.notify();
     }
 
-    /// `title` is the key that audio and subtitle languages are remembered under.
+    /// `title` is the key that audio and subtitle languages are remembered
+    /// under, and what the player offers besides the video.
     fn play(
         &mut self,
-        source: video::Source,
-        title: Option<String>,
+        mut source: video::Source,
+        title: Option<(String, Extras)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The next video replaces this one in place.
+        if let Some(previous) = self.player.take() {
+            source.volume = Some(previous.read(cx).volume());
+            previous.update(cx, |player, _| player.stop());
+        }
+        self.queue_panel = None;
         let player = cx.new(|cx| PlayerView::new(source, title, window, cx));
         cx.subscribe_in(&player, window, |this, _, event, window, cx| match event {
             PlayerEvent::Progress(progress) => this.record_progress(*progress, cx),
+            PlayerEvent::Next => this.play_next(window, cx),
+            PlayerEvent::PlayQueued(item) => {
+                this.leave_video(cx);
+                this.play_queued(item, window, cx);
+            }
             PlayerEvent::Closed => this.close_player(window, cx),
         })
         .detach();
         self.player = Some(player);
+        cx.notify();
+    }
+
+    fn update_up_next(&self, cx: &mut Context<Self>) {
+        let (Page::Home(_, account), Some(details), Some(player)) =
+            (&self.page, &self.details, &self.player)
+        else {
+            return;
+        };
+        let up_next = details.read(cx).up_next(account.queue.read(cx).items());
+        player.update(cx, |player, cx| player.set_up_next(up_next, cx));
+    }
+
+    /// Moves on to the queue, or else to the next episode. The current video
+    /// counts as watched, as in the web player.
+    fn play_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Page::Home(_, account), Some(details)) = (&self.page, self.details.clone()) else {
+            return;
+        };
+        let items = account.queue.read(cx).items();
+        let queued = details.read(cx).queued_next(items).cloned();
+        if let Some(latest) = self.checkpoints.as_mut().and_then(|c| c.latest.as_mut()) {
+            latest.position = latest.duration;
+        }
+        self.leave_video(cx);
+        match queued {
+            Some(item) => self.play_queued(&item, window, cx),
+            None => details.update(cx, |details, cx| details.play_next_episode(cx)),
+        }
+    }
+
+    /// Queued episodes of the open title play in place. Anything else opens
+    /// under its own title. The player stays until the new video is found.
+    fn play_queued(&mut self, item: &QueueItem, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(details) = &self.details
+            && details.update(cx, |details, cx| details.play_queued(item, cx))
+        {
+            return;
+        }
+        let movie = item.media_type == "movie";
+        let open = OpenTitle {
+            item: CatalogItem {
+                id: item.media_id.clone(),
+                media_type: item.media_type.clone(),
+                name: item.name.clone(),
+                poster: item.poster.clone(),
+                // An episode's picture is not the title's background.
+                background: item.artwork.clone().filter(|_| movie),
+                description: None,
+            },
+            video_id: Some(item.video_id.clone()),
+            start: Start::Automatic,
+        };
+        self.show_details(open, window, cx);
+    }
+
+    /// Saves the position for the last time and shows it on the pages below.
+    fn leave_video(&mut self, cx: &mut Context<Self>) {
+        let saved = self.save_progress(cx);
+        self.checkpoints = None;
+        let Page::Home(home, _) = &self.page else {
+            return;
+        };
+        let (home, details) = (home.clone(), self.details.clone());
+        cx.spawn(async move |_, cx| {
+            saved.await;
+            home.update(cx, |home, cx| home.refresh_progress(cx));
+            if let Some(details) = details {
+                details.update(cx, |details, cx| details.refresh_progress(cx));
+            }
+        })
+        .detach();
+    }
+
+    fn open_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let queue = account.queue.clone();
+        let panel = cx.new(|cx| QueuePanel::new(queue, queue_panel::Style::Browse, cx));
+        cx.subscribe_in(&panel, window, |this, _, event, window, cx| {
+            this.queue_panel = None;
+            if let QueueEvent::Play(item) = event {
+                this.play_queued(item, window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        window.focus(&panel.focus_handle(cx), cx);
+        self.queue_panel = Some(panel);
         cx.notify();
     }
 
@@ -285,24 +432,15 @@ impl Conduit {
 
     fn close_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.player = None;
-        let saved = self.save_progress(cx);
-        self.checkpoints = None;
-        let Page::Home(home, _) = &self.page else {
+        if !matches!(self.page, Page::Home(..)) {
             window.remove_window();
             return;
-        };
+        }
+        self.leave_video(cx);
         if let Some(details) = &self.details {
             window.focus(&details.focus_handle(cx), cx);
+            details.update(cx, |details, cx| details.player_closed(cx));
         }
-        let (home, details) = (home.clone(), self.details.clone());
-        cx.spawn(async move |_, cx| {
-            saved.await;
-            home.update(cx, |home, cx| home.refresh_progress(cx));
-            if let Some(details) = details {
-                details.update(cx, |details, cx| details.refresh_progress(cx));
-            }
-        })
-        .detach();
         cx.notify();
     }
 
@@ -318,10 +456,12 @@ impl Conduit {
         }
         Session::forget();
         self.details = None;
+        self.queue_panel = None;
         self.show_sign_in(None, window, cx);
     }
 
     fn shell(&self, home: &Entity<Home>, account: &Account, cx: &mut Context<Self>) -> Div {
+        let queued = account.queue.read(cx).items().len();
         let header = div()
             .h(px(64.))
             .flex_none()
@@ -343,10 +483,31 @@ impl Conduit {
             )
             .child(
                 div()
-                    .text_size(px(14.))
-                    .font_weight(theme::MEDIUM)
-                    .text_color(theme::zinc_300())
-                    .child(account.profile.name.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .children((queued > 0).then(|| {
+                        div()
+                            .id("open-queue")
+                            .size(px(40.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(12.))
+                            .cursor_pointer()
+                            .hover(|button| button.bg(theme::zinc_900()))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_queue(window, cx)),
+                            )
+                            .child(queue_panel::queue_icon(queued, 18., theme::zinc_400()))
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(theme::MEDIUM)
+                            .text_color(theme::zinc_300())
+                            .child(account.profile.name.clone()),
+                    ),
             );
         let item = |name: &'static str| {
             div()
@@ -393,13 +554,69 @@ impl Conduit {
             .flex()
             .child(sidebar)
             .child(div().flex_1().min_w_0().child(home.clone()));
+        let drawer = self.queue_panel.clone().map(|panel| {
+            div()
+                .absolute()
+                .top(px(64.))
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .occlude()
+                .bg(alpha(theme::black(), 0.5))
+                .child(
+                    div()
+                        .id("queue-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.queue_panel = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(400.))
+                        .occlude()
+                        .border_l_1()
+                        .border_color(theme::zinc_800())
+                        .bg(theme::zinc_950())
+                        .shadow_2xl()
+                        .child(panel),
+                )
+        });
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme::zinc_950())
             .child(header)
             .child(content)
+            .children(drawer)
+    }
+
+    /// What the queue last had to say: at the bottom, or below the player's title.
+    fn notice(&self, cx: &App) -> Option<Div> {
+        let Page::Home(_, account) = &self.page else {
+            return None;
+        };
+        let notice = queue_panel::notice(account.queue.read(cx).notice()?);
+        let place = div().absolute();
+        Some(if self.player.is_some() {
+            place.left(px(24.)).top(px(64.)).child(notice)
+        } else {
+            place
+                .bottom(px(24.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(notice)
+        })
     }
 }
 
@@ -416,6 +633,12 @@ impl Render for Conduit {
                 Page::Home(home, account) => self.shell(home, account, cx).into_any_element(),
             }
         };
+        let page = div()
+            .size_full()
+            .relative()
+            .child(page)
+            .children(self.notice(cx))
+            .children(menu::layer(cx));
         chrome::frame("Conduit".into(), page, window)
     }
 }
@@ -453,6 +676,8 @@ fn main() {
             theme::load_fonts(cx).expect("bundled fonts");
             player::bind_keys(cx);
             details::bind_keys(cx);
+            queue_panel::bind_keys(cx);
+            menu::bind_keys(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()

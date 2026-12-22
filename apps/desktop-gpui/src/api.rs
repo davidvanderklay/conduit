@@ -6,6 +6,7 @@
 
 use crate::{
     meta::{Meta, normalize_meta},
+    queue::QueueItem,
     store,
 };
 use anyhow::{Context as _, Result, bail};
@@ -267,6 +268,18 @@ impl Api {
         let body = without_nulls(body);
         let path = format!("/v1/profiles/{profile}/progress/operations");
         let request = self.request(Method::POST, &path).json(&body);
+        on_runtime(async move { check(request.send().await?).await.map(drop) }).await
+    }
+
+    pub async fn queue(&self, profile: &str) -> Result<Vec<QueueItem>> {
+        let queue: Value = self.get(format!("/v1/profiles/{profile}/queue")).await?;
+        Ok(entries(queue, "items"))
+    }
+
+    pub async fn save_queue(&self, profile: &str, items: &[QueueItem]) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/queue");
+        let request = self.request(Method::PUT, &path);
+        let request = request.json(&json!({ "items": items }));
         on_runtime(async move { check(request.send().await?).await.map(drop) }).await
     }
 

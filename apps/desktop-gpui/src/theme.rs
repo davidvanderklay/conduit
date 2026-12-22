@@ -35,6 +35,7 @@ colors! {
     amber_400 = 0xffb900,
     blue_600 = 0x155dfc,
     red_200 = 0xffc9c9,
+    red_300 = 0xffa2a2,
     red_950 = 0x460809,
     // Chromium's dark scrollbar on Windows.
     scrollbar = 0x9f9f9f,
@@ -86,6 +87,13 @@ pub fn button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
     filled_button(id, amber_400(), amber_300()).child(label)
 }
 
+/// The grey button.
+pub fn secondary_button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+    filled_button(id, zinc_800(), zinc_700())
+        .text_color(zinc_100())
+        .child(label)
+}
+
 /// The white button for signing in with another service.
 pub fn light_button(id: &'static str) -> Stateful<Div> {
     filled_button(id, white(), zinc_100())
@@ -125,19 +133,30 @@ icons![
     "captions",
     "check",
     "chevron-left",
+    "chevron-right",
     "clock-3",
     "compass",
     "copy",
+    "ellipsis",
+    "ellipsis-vertical",
     "film",
+    "grip-vertical",
     "house",
+    "info",
     "languages",
     "library",
+    "list-end",
+    "list-plus",
+    "list-start",
+    "list-video",
+    "list-x",
     "log-out",
     "maximize",
     "minimize",
     "minus",
     "pause",
     "play",
+    "skip-forward",
     "square",
     "star",
     "volume-2",

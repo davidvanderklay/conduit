@@ -36,6 +36,8 @@ pub struct Source {
     pub start: f64,
     /// Starts with this audio language when the file has it.
     pub audio_language: Option<String>,
+    /// 0 to 100. Full volume when not given.
+    pub volume: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -104,7 +106,7 @@ impl Player {
         let surface = Surface::new(mpv.clone(), window)?;
 
         let snapshot = Arc::new(Mutex::new(Snapshot {
-            volume: 100.0,
+            volume: source.volume.unwrap_or(100.0),
             ..Default::default()
         }));
         let (sender, changed) = async_channel::bounded(1);
@@ -282,6 +284,9 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
         init.set_option("start", format!("{:.3}", source.start).as_str())?;
         if let Some(language) = &source.audio_language {
             init.set_option("alang", language.as_str())?;
+        }
+        if let Some(volume) = source.volume {
+            init.set_option("volume", format!("{volume:.0}").as_str())?;
         }
         // Test hook, such as CONDUIT_GPUI_MPV="ao=null,video-sync=display-resample".
         if let Ok(overrides) = std::env::var("CONDUIT_GPUI_MPV") {

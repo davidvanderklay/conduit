@@ -2,9 +2,13 @@
 
 use crate::{
     api::Subtitle,
+    episodes::{EpisodeList, Picked},
     languages::{self, Candidate, Choices, Languages, Pick},
+    queue::{Queue, QueueItem, UpNext},
+    queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
+    up_next::{Prompt, PromptEvent, is_near_end},
     video::{Player, Snapshot, Source, Track, TrackKind},
 };
 use conduit_core::{
@@ -12,7 +16,7 @@ use conduit_core::{
     media::{AudioTrackInfo, audio_track_display},
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
     IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Render, ScrollHandle, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas,
     div, linear_color_stop, linear_gradient, prelude::*, px, relative,
@@ -56,7 +60,34 @@ const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
 pub enum PlayerEvent {
     /// Sent whenever mpv reports a new state, about four times a second.
     Progress(Progress),
+    /// Play what is up next.
+    Next,
+    PlayQueued(QueueItem),
     Closed,
+}
+
+/// What the player of a signed-in title offers besides the video.
+pub struct Extras {
+    pub queue: Entity<Queue>,
+    /// Only series have one.
+    pub episodes: Option<Entity<EpisodeList>>,
+}
+
+/// The drawer on the right edge.
+struct Drawer {
+    queue: Entity<Queue>,
+    panel: Entity<QueuePanel>,
+    episodes: Option<Entity<EpisodeList>>,
+    open: DrawerOpen,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DrawerOpen {
+    Closed,
+    /// The episodes, and the queue beside them when it is not empty.
+    Episodes,
+    /// Always with the queue.
+    Queue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +154,10 @@ pub struct PlayerView {
     /// Updates that reported a duration but no embedded subtitles.
     updates_without_subtitles: u32,
     updates: Option<Task<()>>,
+    prompt: Entity<Prompt>,
+    drawer: Option<Drawer>,
+    /// Another video was asked for, and this one waits to be replaced.
+    leaving: bool,
 }
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
@@ -139,10 +174,18 @@ impl Drop for PlayerView {
 impl PlayerView {
     pub fn new(
         mut source: Source,
-        title_key: Option<String>,
+        title: Option<(String, Extras)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (title_key, extras) = title.unzip();
+        let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
+        let prompt = cx.new(|_| Prompt::default());
+        cx.subscribe_in(&prompt, window, |this, _, event, _, cx| match event {
+            PromptEvent::WatchNow => this.go_next(cx),
+            PromptEvent::Dismissed => this.show_controls(cx),
+        })
+        .detach();
         let languages = languages::for_title(Languages::default(), title_key.as_deref());
         source.audio_language = Some(languages.audio.clone());
         // Lets the video below the window through.
@@ -191,7 +234,68 @@ impl PlayerView {
             choose_subtitle: true,
             updates_without_subtitles: 0,
             updates,
+            prompt,
+            drawer,
+            leaving: false,
         }
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.snapshot.volume
+    }
+
+    pub fn set_up_next(&mut self, up_next: Option<UpNext>, cx: &mut Context<Self>) {
+        self.prompt
+            .update(cx, |prompt, cx| prompt.set_up_next(up_next, cx));
+        cx.notify();
+    }
+
+    fn go_next(&mut self, cx: &mut Context<Self>) {
+        if self.prompt.read(cx).up_next().is_some() {
+            self.leave(PlayerEvent::Next, cx);
+        }
+    }
+
+    /// Asks for another video, once. This one pauses until it is replaced.
+    fn leave(&mut self, event: PlayerEvent, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.leaving, true) {
+            return;
+        }
+        self.set("pause", "yes");
+        self.set_drawer(DrawerOpen::Closed, cx);
+        self.follow_playback(cx);
+        cx.emit(event);
+        cx.notify();
+    }
+
+    fn follow_playback(&mut self, cx: &mut Context<Self>) {
+        let Snapshot {
+            position, duration, ..
+        } = self.snapshot;
+        let due = !self.leaving && !self.drawer_open() && is_near_end(position, duration);
+        let paused = self.snapshot.paused;
+        self.prompt
+            .update(cx, |prompt, cx| prompt.follow(due, paused, cx));
+    }
+
+    fn drawer_open(&self) -> bool {
+        let drawer = self.drawer.as_ref();
+        drawer.is_some_and(|drawer| drawer.open != DrawerOpen::Closed)
+    }
+
+    fn set_drawer(&mut self, open: DrawerOpen, cx: &mut Context<Self>) {
+        let Some(drawer) = &mut self.drawer else {
+            return;
+        };
+        if open != DrawerOpen::Closed
+            && drawer.open == DrawerOpen::Closed
+            && let Some(episodes) = &drawer.episodes
+        {
+            episodes.update(cx, |list, cx| list.show_current(cx));
+        }
+        drawer.open = open;
+        self.menu = None;
+        cx.notify();
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -214,9 +318,14 @@ impl PlayerView {
             duration: self.snapshot.duration,
             paused: self.snapshot.paused,
         }));
-        if self.snapshot.ended {
-            return self.close(window, cx);
+        if self.snapshot.ended && !self.leaving {
+            let prompt = self.prompt.read(cx);
+            if prompt.up_next().is_none() || prompt.dismissed() {
+                return self.close(window, cx);
+            }
+            return self.go_next(cx);
         }
+        self.follow_playback(cx);
         self.choose_automatically(cx);
         if started {
             self.show_controls(cx);
@@ -231,6 +340,7 @@ impl PlayerView {
             || self.snapshot.paused
             || !self.snapshot.first_frame
             || self.menu.is_some()
+            || self.drawer_open()
             || self.dragging.is_some()
     }
 
@@ -444,11 +554,16 @@ impl PlayerView {
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Ends playback but leaves the window as it is, for the next video.
+    pub fn stop(&mut self) {
         self.updates = None;
         if let Some(player) = self.player.take() {
             player.close();
         }
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop();
         if window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -608,7 +723,116 @@ impl PlayerView {
                     )
                     .child(heading),
             )
-            .child(control(fullscreen, false).on_click(|_, window, _| window.toggle_fullscreen()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(self.drawer.as_ref().map(|drawer| {
+                        let count = drawer.queue.read(cx).items().len();
+                        control_with("queue", false, queue_icon(count, 20., theme::zinc_100()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let open = if this.drawer_open() {
+                                    DrawerOpen::Closed
+                                } else {
+                                    DrawerOpen::Queue
+                                };
+                                this.set_drawer(open, cx);
+                            }))
+                    }))
+                    .child(
+                        control(fullscreen, false)
+                            .on_click(|_, window, _| window.toggle_fullscreen()),
+                    ),
+            )
+    }
+
+    /// The drawer, or the handle that opens it. Movies have no handle.
+    fn drawer_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let drawer = self.drawer.as_ref()?;
+        let open = drawer.open != DrawerOpen::Closed;
+        if !open && (drawer.episodes.is_none() || !self.controls_shown()) {
+            return None;
+        }
+        let surface = alpha(theme::zinc_950(), 0.95);
+        let handle = div()
+            .id("drawer-handle")
+            .occlude()
+            .flex_none()
+            .w(px(44.))
+            .h(px(112.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_l(px(44.))
+            .border_1()
+            .border_r_0()
+            .border_color(alpha(theme::white(), 0.1))
+            .bg(surface)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let open = if open {
+                    DrawerOpen::Closed
+                } else {
+                    DrawerOpen::Episodes
+                };
+                this.set_drawer(open, cx);
+            }))
+            .child(
+                icon(
+                    if open {
+                        "chevron-right"
+                    } else {
+                        "chevron-left"
+                    },
+                    px(26.),
+                )
+                .text_color(theme::zinc_300()),
+            );
+        let place = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .flex()
+            .items_center();
+        if !open {
+            return Some(place.child(handle).into_any_element());
+        }
+        let width = f32::from(window.viewport_size().width);
+        let series = drawer.episodes.is_some();
+        let queue_shown = drawer.open == DrawerOpen::Queue
+            || !series
+            || !drawer.queue.read(cx).items().is_empty();
+        let column = |width: f32| {
+            div()
+                .w(px(width))
+                .h_full()
+                .flex_none()
+                .border_l_1()
+                .border_color(alpha(theme::white(), 0.1))
+                .bg(surface)
+        };
+        let columns = div()
+            .id("drawer")
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .h_full()
+            .flex()
+            .when(queue_shown, |columns| {
+                let width = if series {
+                    192.
+                } else {
+                    (width * 0.8).min(360.)
+                };
+                columns.child(column(width).child(drawer.panel.clone()))
+            })
+            .children(drawer.episodes.clone().map(|episodes| {
+                let width = (width * 0.3).clamp(288., 576.).min(width * 0.8);
+                column(width).child(episodes)
+            }));
+        Some(place.child(handle).child(columns).into_any_element())
     }
 
     fn bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -618,6 +842,7 @@ impl PlayerView {
             paused,
             ..
         } = self.snapshot;
+        let up_next = self.prompt.read(cx).up_next().is_some();
         let position = self.seek_target.unwrap_or(self.snapshot.position);
         let progress = if duration > 0. {
             (position / duration) as f32
@@ -646,6 +871,12 @@ impl PlayerView {
                 control(if paused { "play" } else { "pause" }, true)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx))),
             )
+            .when(up_next, |buttons| {
+                buttons.child(
+                    control("skip-forward", true)
+                        .on_click(cx.listener(|this, _, _, cx| this.go_next(cx))),
+                )
+            })
             .child(
                 control(if volume == 0. { "volume-x" } else { "volume-2" }, true)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
@@ -678,7 +909,7 @@ impl PlayerView {
                 div().relative().child(buttons).child(
                     div()
                         .absolute()
-                        .left(px(124.))
+                        .left(px(if up_next { 186. } else { 124. }))
                         .top(px(18.))
                         .w(px(128.))
                         .child(volume_slider),
@@ -842,7 +1073,7 @@ impl PlayerView {
             let title = heading(self.title.clone());
             return Some(page().bg(theme::black()).child(title).into_any_element());
         }
-        self.snapshot.buffering.then(|| {
+        (self.snapshot.buffering || self.leaving).then(|| {
             page()
                 .bg(alpha(theme::black(), 0.55))
                 .child(theme::spinner(48.))
@@ -895,6 +1126,8 @@ impl Render for PlayerView {
             .on_action(cx.listener(|this, _: &Back, window, cx| {
                 if this.menu.take().is_some() {
                     cx.notify();
+                } else if this.drawer_open() {
+                    this.set_drawer(DrawerOpen::Closed, cx);
                 } else if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 } else {
@@ -905,6 +1138,8 @@ impl Render for PlayerView {
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.menu.take().is_some() {
                     cx.notify();
+                } else if this.drawer_open() {
+                    this.set_drawer(DrawerOpen::Closed, cx);
                 } else {
                     this.toggle_playback(cx);
                 }
@@ -930,12 +1165,61 @@ impl Render for PlayerView {
                     .child(self.bottom_bar(cx))
             })
             .children(self.menu.map(|menu| self.track_menu(menu, window, cx)))
+            .when(!self.drawer_open(), |page| {
+                page.child(
+                    div()
+                        .absolute()
+                        .right(px(24.))
+                        .bottom(px(144.))
+                        .child(self.prompt.clone()),
+                )
+            })
+            .children(self.drawer_view(window, cx))
+    }
+}
+
+impl Drawer {
+    fn new(extras: Extras, window: &mut Window, cx: &mut Context<PlayerView>) -> Self {
+        let Extras { queue, episodes } = extras;
+        let style = if episodes.is_some() {
+            queue_panel::Style::Compact
+        } else {
+            queue_panel::Style::Wide
+        };
+        let panel = cx.new(|cx| QueuePanel::new(queue.clone(), style, cx));
+        cx.subscribe(&panel, |this, _, event, cx| match event {
+            QueueEvent::Play(item) => this.leave(PlayerEvent::PlayQueued(item.clone()), cx),
+            QueueEvent::Close => this.set_drawer(DrawerOpen::Closed, cx),
+        })
+        .detach();
+        // The title's page lists the sources of an episode picked here.
+        if let Some(episodes) = &episodes {
+            cx.subscribe_in(episodes, window, |this, _, _: &Picked, window, cx| {
+                this.close(window, cx)
+            })
+            .detach();
+        }
+        Self {
+            queue,
+            panel,
+            episodes,
+            open: DrawerOpen::Closed,
+        }
     }
 }
 
 /// A square icon button over the video.
 fn control(name: &'static str, large: bool) -> gpui::Stateful<gpui::Div> {
-    let (size, glyph) = if large { (50., 27.) } else { (40., 20.) };
+    let glyph = icon(name, px(if large { 27. } else { 20. }));
+    control_with(name, large, glyph.text_color(theme::zinc_100()))
+}
+
+fn control_with(
+    name: &'static str,
+    large: bool,
+    glyph: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    let size = if large { 50. } else { 40. };
     div()
         .id(name)
         .occlude()
@@ -948,7 +1232,7 @@ fn control(name: &'static str, large: bool) -> gpui::Stateful<gpui::Div> {
         .bg(alpha(theme::black(), 0.4))
         .cursor_pointer()
         .hover(|button| button.bg(alpha(theme::white(), 0.15)))
-        .child(icon(name, px(glyph)).text_color(theme::zinc_100()))
+        .child(glyph)
 }
 
 /// The name and detail line of a track in the audio and subtitle menus.
