@@ -209,7 +209,7 @@ impl Render for Discover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let top = page::TOP + page::HEADER + select::HEIGHT + 36.;
         let view = page::view(&self.scroll, top, window);
-        let width = page::width(&self.scroll, window);
+        let width = page::width(&self.scroll, window, cx);
         let end = view.end;
         let (grid, height) = self.posters.update(cx, |posters, cx| {
             posters.grid(&self.items, Place::Browse, width, view, cx)

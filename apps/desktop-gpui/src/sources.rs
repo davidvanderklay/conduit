@@ -3,7 +3,7 @@
 use crate::{
     details::Details,
     episodes::rail,
-    scrollbar::{gutter, scrollbar},
+    scrollbar::{scrollbar, scrolls},
     theme::{self, alpha, icon},
     torrent,
 };
@@ -229,7 +229,7 @@ impl Render for SourceList {
             self.scroll.scroll_to_top_of_item(place);
             // The scrollbar comes after the first layout, and moves the rows:
             // names wrap onto more lines beside it.
-            if gutter(&self.scroll) > px(0.) {
+            if scrolls(&self.scroll) {
                 self.reveal = None;
             }
         }

@@ -258,7 +258,7 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width - gutter(&self.list))
+        let width = f32::from(window.viewport_size().width - gutter(&self.list, cx))
             - theme::SIDEBAR
             - PADDING * 2.;
         let rows = list(

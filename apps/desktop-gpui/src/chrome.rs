@@ -1,19 +1,25 @@
 //! The window frame. GNOME expects Wayland apps to draw their own title bar
-//! and resize edges.
+//! and resize edges. On macOS the title bar is the one of the Electron app, around
+//! the system's buttons.
 
 use crate::theme::{self, icon};
 use gpui::{
     App, Bounds, CursorStyle, Decorations, HitboxBehavior, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, ResizeEdge, SharedString, Size, Window, canvas, div, point,
-    prelude::*, px, size,
+    MouseDownEvent, Pixels, Point, ResizeEdge, Size, Window, canvas, div, point, prelude::*, px,
+    size,
 };
 
+const MAC: bool = cfg!(target_os = "macos");
+pub const TITLE: &str = if MAC { "conduit" } else { "Conduit" };
+/// Centers the buttons of macOS in the title bar.
+pub const TRAFFIC_LIGHTS: Point<Pixels> = point(px(16.), px(13.));
 const EDGE: Pixels = px(6.);
 
 /// Wraps a page in the title bar and resize edges. Fullscreen shows neither.
-pub fn frame(title: SharedString, page: impl IntoElement, window: &Window) -> impl IntoElement {
+pub fn frame(page: impl IntoElement, window: &Window) -> impl IntoElement {
     let own_frame = matches!(window.window_decorations(), Decorations::Client { .. })
         && !window.is_fullscreen();
+    let own_title = own_frame || MAC && !window.is_fullscreen();
     div()
         .size_full()
         .relative()
@@ -21,14 +27,14 @@ pub fn frame(title: SharedString, page: impl IntoElement, window: &Window) -> im
         .flex_col()
         .font(theme::ui_font())
         .text_color(theme::zinc_100())
-        .when(own_frame, |frame| frame.child(title_bar(title, window)))
+        .when(own_title, |frame| frame.child(title_bar(window)))
         .child(div().flex_1().min_h_0().w_full().child(page))
         .when(own_frame && !window.is_maximized(), |frame| {
             frame.child(resize_edges())
         })
 }
 
-fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
+fn title_bar(window: &Window) -> impl IntoElement {
     let button = |name: &'static str, action: fn(&mut Window, &mut App)| {
         div()
             .id(name)
@@ -44,7 +50,7 @@ fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
             .on_click(move |_, window, cx| action(window, cx))
     };
     div()
-        .h(px(36.))
+        .h(px(if MAC { 40. } else { 36. }))
         .flex_none()
         .w_full()
         .relative()
@@ -65,26 +71,35 @@ fn title_bar(title: SharedString, window: &Window) -> impl IntoElement {
                 .justify_center()
                 .text_size(px(13.))
                 .font_weight(theme::SEMIBOLD)
-                .text_color(theme::zinc_300())
-                .child(title),
+                .text_color(if MAC {
+                    theme::zinc_400()
+                } else {
+                    theme::zinc_300()
+                })
+                .child(TITLE),
         )
         .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
-            if event.click_count == 2 {
+            if event.click_count == 2 && MAC {
+                // Follows the user's setting for double clicks.
+                window.titlebar_double_click();
+            } else if event.click_count == 2 {
                 window.zoom_window();
             } else {
                 window.start_window_move();
             }
         })
-        .child(button("minus", |window, _| window.minimize_window()))
-        .child(button(
-            if window.is_maximized() {
-                "copy"
-            } else {
-                "square"
-            },
-            |window, _| window.zoom_window(),
-        ))
-        .child(button("x", |window, _| window.remove_window()))
+        .when(!MAC, |bar| {
+            bar.child(button("minus", |window, _| window.minimize_window()))
+                .child(button(
+                    if window.is_maximized() {
+                        "copy"
+                    } else {
+                        "square"
+                    },
+                    |window, _| window.zoom_window(),
+                ))
+                .child(button("x", |window, _| window.remove_window()))
+        })
 }
 
 fn resize_edges() -> impl IntoElement {

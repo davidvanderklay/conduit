@@ -181,7 +181,7 @@ impl Search {
             };
             return page::message("search", format!("No results for “{}”", self.query), why);
         }
-        let width = page::width(&self.scroll, window);
+        let width = page::width(&self.scroll, window, cx);
         let mut top = page::TOP + page::HEADER;
         let sections = found.sections.iter().enumerate().map(|(index, section)| {
             top += SECTION_TITLE;

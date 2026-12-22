@@ -5,7 +5,8 @@ use crate::{
     theme::{self, alpha, icon},
 };
 use gpui::{
-    Div, IntoElement, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px, relative,
+    App, Div, IntoElement, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px,
+    relative,
 };
 use std::ops::Range;
 
@@ -16,8 +17,8 @@ pub const TOP: f32 = 32.;
 pub const HEADER: f32 = 38. + 6. + 20. + 28.;
 
 /// The width between a scrolling page's paddings.
-pub fn width(scroll: &ScrollHandle, window: &Window) -> f32 {
-    f32::from(window.viewport_size().width - gutter(scroll)) - theme::SIDEBAR - PADDING * 2.
+pub fn width(scroll: &ScrollHandle, window: &Window, cx: &App) -> f32 {
+    f32::from(window.viewport_size().width - gutter(scroll, cx)) - theme::SIDEBAR - PADDING * 2.
 }
 
 /// The part of a scrolling page on screen, measured from `top`.

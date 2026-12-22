@@ -3,16 +3,30 @@
 use crate::theme::{self, alpha, icon};
 use gpui::{
     App, Bounds, BoxShadow, ClipboardItem, Context, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ShapedLine,
-    SharedString, Stateful, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas,
-    div, fill, point, prelude::*, px, relative, size,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding,
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, ShapedLine, SharedString, Stateful, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 const LINE: f32 = 20.;
 const HIDDEN: &str = "•";
+const MAC: bool = cfg!(target_os = "macos");
+
+actions!(input, [Cut, Copy, Paste, SelectAll]);
+
+pub fn bind_keys(cx: &mut App) {
+    let context = Some("TextField");
+    // `secondary` is Cmd on macOS and Ctrl elsewhere.
+    cx.bind_keys([
+        KeyBinding::new("secondary-x", Cut, context),
+        KeyBinding::new("secondary-c", Copy, context),
+        KeyBinding::new("secondary-v", Paste, context),
+        KeyBinding::new("secondary-a", SelectAll, context),
+    ]);
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Size {
@@ -194,6 +208,38 @@ impl TextField {
         self.move_to(range.start + text.len(), cx);
     }
 
+    /// Where an arrow or delete key goes. On macOS Option means a word and Cmd
+    /// the whole line. Elsewhere Ctrl means a word.
+    fn target(&self, forward: bool, modifiers: Modifiers) -> usize {
+        if MAC && modifiers.platform {
+            return if forward { self.text.len() } else { 0 };
+        }
+        let word = if MAC {
+            modifiers.alt
+        } else {
+            modifiers.control
+        };
+        self.step(forward, word)
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.move_to(0, cx);
+        self.select_to(self.text.len(), cx);
+    }
+
+    fn cut(&mut self, cx: &mut Context<Self>) {
+        if self.copy(cx) {
+            self.insert(self.selected.clone(), "", cx);
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let text = text.trim().replace(['\r', '\n'], " ");
+            self.insert(self.selected.clone(), &text, cx);
+        }
+    }
+
     fn copy(&self, cx: &mut Context<Self>) -> bool {
         if self.selected.is_empty() || self.kind == Kind::Password {
             return false;
@@ -209,8 +255,7 @@ impl TextField {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        let command = modifiers.control || modifiers.platform;
-        if modifiers.alt {
+        if modifiers.alt && !MAC {
             return;
         }
         let key = event.keystroke.key.as_str();
@@ -228,7 +273,7 @@ impl TextField {
                     // Without shift an arrow first leaves the selection.
                     "left" if !modifiers.shift && !self.selected.is_empty() => self.selected.start,
                     "right" if !modifiers.shift && !self.selected.is_empty() => self.selected.end,
-                    key => self.step(key == "right", command),
+                    key => self.target(key == "right", modifiers),
                 };
                 if modifiers.shift {
                     self.select_to(to, cx);
@@ -238,28 +283,10 @@ impl TextField {
             }
             "backspace" | "delete" => {
                 if self.selected.is_empty() {
-                    let to = self.step(key == "delete", command);
+                    let to = self.target(key == "delete", modifiers);
                     self.select_to(to, cx);
                 }
                 self.insert(self.selected.clone(), "", cx);
-            }
-            "a" if command => {
-                self.move_to(0, cx);
-                self.select_to(self.text.len(), cx);
-            }
-            "c" if command => {
-                self.copy(cx);
-            }
-            "x" if command => {
-                if self.copy(cx) {
-                    self.insert(self.selected.clone(), "", cx);
-                }
-            }
-            "v" if command => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let text = text.trim().replace(['\r', '\n'], " ");
-                    self.insert(self.selected.clone(), &text, cx);
-                }
             }
             // Typed text arrives through the input handler below.
             _ => return,
@@ -437,6 +464,12 @@ impl TextField {
             .key_context("TextField")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|this, _: &Cut, _, cx| this.cut(cx)))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                this.copy(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -453,8 +486,7 @@ impl TextField {
                             this.selecting = false;
                         }
                         _ => {
-                            this.move_to(0, cx);
-                            this.select_to(this.text.len(), cx);
+                            this.select_all(cx);
                             this.selecting = false;
                         }
                     }
@@ -685,7 +717,10 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
 
+    const WORD: &str = if MAC { "alt" } else { "ctrl" };
+
     fn field(kind: Kind, cx: &mut TestAppContext) -> (Entity<TextField>, &mut VisualTestContext) {
+        cx.update(bind_keys);
         let (field, cx) = cx.add_window_view(|_, cx| TextField::new("Field", "", kind, cx));
         field.update_in(cx, |field, window, cx| window.focus(&field.focus, cx));
         cx.run_until_parked();
@@ -707,11 +742,11 @@ mod tests {
     fn whole_words_are_selected_and_replaced(cx: &mut TestAppContext) {
         let (field, cx) = field(Kind::Text, cx);
         cx.simulate_input("the big film");
-        cx.simulate_keystrokes("ctrl-shift-left ctrl-x");
+        cx.simulate_keystrokes(&format!("{WORD}-shift-left secondary-x"));
         field.read_with(cx, |field, _| assert_eq!(field.text(), "the big "));
-        cx.simulate_keystrokes("ctrl-backspace ctrl-v");
+        cx.simulate_keystrokes(&format!("{WORD}-backspace secondary-v"));
         field.read_with(cx, |field, _| assert_eq!(field.text(), "the film"));
-        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("new");
         field.read_with(cx, |field, _| assert_eq!(field.text(), "new"));
     }
@@ -734,7 +769,7 @@ mod tests {
     fn passwords_are_never_shown_or_copied(cx: &mut TestAppContext) {
         let (field, cx) = field(Kind::Password, cx);
         cx.simulate_input("pässword");
-        cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-x");
+        cx.simulate_keystrokes("secondary-a secondary-c secondary-x");
         field.read_with(cx, |field, _| {
             assert_eq!(field.text(), "pässword");
             assert_eq!(field.shown().as_ref(), "••••••••");

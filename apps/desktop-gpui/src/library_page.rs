@@ -188,7 +188,7 @@ impl Render for LibraryPage {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Browse))),
             ),
             Some(items) => {
-                let width = page::width(&self.scroll, window);
+                let width = page::width(&self.scroll, window, cx);
                 let view = page::view(&self.scroll, top, window);
                 let start = (self.page * PAGE).min(items.len());
                 let shown = &items[start..(start + PAGE).min(items.len())];

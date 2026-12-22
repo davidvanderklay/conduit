@@ -7,6 +7,8 @@
 
 mod addons_page;
 mod api;
+#[cfg(target_os = "macos")]
+mod app_menu;
 mod app_update;
 mod browser_sign_in;
 mod calendar;
@@ -1367,7 +1369,7 @@ impl Render for Conduit {
                     .map(|(dialog, _)| div().absolute().inset_0().child(dialog)),
             )
             .children(menu::layer(window, cx));
-        chrome::frame("Conduit".into(), page, window)
+        chrome::frame(page, window)
     }
 }
 
@@ -1417,6 +1419,9 @@ fn main() {
         .with_assets(theme::Assets)
         .run(move |cx: &mut App| {
             theme::load_fonts(cx).expect("bundled fonts");
+            input::bind_keys(cx);
+            #[cfg(target_os = "macos")]
+            app_menu::install(cx);
             player::bind_keys(cx);
             details::bind_keys(cx);
             queue_panel::bind_keys(cx);
@@ -1435,9 +1440,12 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Conduit".into()),
-                        ..Default::default()
+                        title: Some(chrome::TITLE.into()),
+                        // `chrome` draws it on macOS, below the system's buttons.
+                        appears_transparent: cfg!(target_os = "macos"),
+                        traffic_light_position: Some(chrome::TRAFFIC_LIGHTS),
                     }),
+                    app_owns_titlebar_drag: true,
                     window_decorations: Some(WindowDecorations::Client),
                     window_min_size: Some(size(px(900.), px(560.))),
                     app_id: Some("media.conduit.gpui".into()),

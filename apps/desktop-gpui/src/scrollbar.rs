@@ -1,19 +1,26 @@
 //! The scrollbar Electron shows on Windows in dark mode: a gutter with a thumb
 //! and two arrows. It takes up space only while there is something to scroll.
+//! macOS has no arrows, and by default a thumb that lies over the content and
+//! shows only while it scrolls.
 
 use crate::theme;
 use gpui::{
-    App, Bounds, DispatchPhase, Div, ElementId, HitboxBehavior, IntoElement, ListState,
+    App, Bounds, Context, DispatchPhase, Div, ElementId, HitboxBehavior, IntoElement, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Rgba,
-    ScrollHandle, Window, canvas, div, fill, point, prelude::*, px, size,
+    ScrollHandle, Task, Window, canvas, div, fill, point, prelude::*, px, size,
 };
+use std::time::Duration;
 
 pub const WIDTH: Pixels = px(15.);
-const ARROW: Pixels = px(18.);
-const THUMB: Pixels = px(9.);
+const MAC: bool = cfg!(target_os = "macos");
+/// The space for an arrow at each end of the track.
+const ARROW: Pixels = if MAC { px(2.) } else { px(18.) };
+const THUMB: Pixels = if MAC { px(7.) } else { px(9.) };
 const MIN_THUMB: Pixels = px(17.);
 /// How far an arrow scrolls.
 const STEP: Pixels = px(40.);
+/// How long an overlaid thumb stays after the last scroll.
+const LINGER: Duration = Duration::from_millis(700);
 
 /// Something that scrolls down. Offsets are positive here.
 pub trait Scroll: Clone + 'static {
@@ -61,11 +68,25 @@ struct State {
     hovered: bool,
     /// Where on the thumb the drag began.
     grabbed: Option<Pixels>,
+    /// Where the last frame was, to notice that an overlaid bar has to show.
+    offset: Option<Pixels>,
+    /// Hides an overlaid bar. It is visible while this is set.
+    hide: Option<Task<()>>,
+}
+
+/// Whether the bar lies over the content, a setting of macOS.
+fn overlaid(cx: &App) -> bool {
+    MAC && cx.should_auto_hide_scrollbars()
+}
+
+/// Whether there is something to scroll.
+pub fn scrolls(handle: &impl Scroll) -> bool {
+    handle.max() >= px(1.)
 }
 
 /// The width the scrollbar takes from the content.
-pub fn gutter(handle: &impl Scroll) -> Pixels {
-    if handle.max() >= px(1.) {
+pub fn gutter(handle: &impl Scroll, cx: &App) -> Pixels {
+    if scrolls(handle) && !overlaid(cx) {
         WIDTH
     } else {
         px(0.)
@@ -82,14 +103,23 @@ pub fn scrollbar<S: Scroll>(
     cx: &mut App,
 ) -> Div {
     let state = window.use_keyed_state(id, cx, |_, _| State::default());
-    let State { shown, hovered, .. } = *state.read(cx);
-    let (handle, dragging) = (handle.clone(), state.read(cx).grabbed);
+    let overlaid = overlaid(cx);
+    let State {
+        shown,
+        hovered,
+        grabbed: dragging,
+        ref hide,
+        ..
+    } = *state.read(cx);
+    let visible = shown && (!overlaid || hide.is_some() || hovered || dragging.is_some());
+    let handle = handle.clone();
     let measured = handle.clone();
     let resized = state.clone();
+    let scrolled = state.clone();
     let bar = canvas(
         // Runs after `content` is laid out, so the sizes are this frame's.
-        move |bounds, window, _| {
-            let shows = gutter(&measured) > px(0.);
+        move |bounds, window, cx| {
+            let shows = scrolls(&measured);
             if shows != shown {
                 window.on_next_frame(move |_, cx| {
                     resized.update(cx, |state, cx| {
@@ -98,10 +128,21 @@ pub fn scrollbar<S: Scroll>(
                     });
                 });
             }
-            window.insert_hitbox(bounds, HitboxBehavior::BlockMouse)
+            let offset = measured.offset();
+            if overlaid && scrolled.read(cx).offset != Some(offset) {
+                window.on_next_frame(move |_, cx| {
+                    scrolled.update(cx, |state, cx| state.scrolled_to(offset, cx));
+                });
+            }
+            let behavior = if visible {
+                HitboxBehavior::BlockMouse
+            } else {
+                HitboxBehavior::Normal
+            };
+            window.insert_hitbox(bounds, behavior)
         },
         move |bounds, hitbox, window, _| {
-            if !shown {
+            if !visible {
                 return;
             }
             let track = Track::new(bounds, handle.offset(), handle.max());
@@ -111,10 +152,14 @@ pub fn scrollbar<S: Scroll>(
             } else {
                 theme::scrollbar()
             };
-            window.paint_quad(fill(bounds, theme::scrollbar_track()));
+            if !overlaid {
+                window.paint_quad(fill(bounds, theme::scrollbar_track()));
+            }
             window.paint_quad(fill(thumb, color).corner_radii(THUMB / 2.));
-            paint_arrow(bounds, true, theme::scrollbar(), window);
-            paint_arrow(bounds, false, theme::scrollbar(), window);
+            if !MAC {
+                paint_arrow(bounds, true, theme::scrollbar(), window);
+                paint_arrow(bounds, false, theme::scrollbar(), window);
+            }
 
             let view = window.current_view();
             window.on_mouse_event({
@@ -186,7 +231,34 @@ pub fn scrollbar<S: Scroll>(
         .flex()
         .min_h_0()
         .child(content.flex_1().min_w_0())
-        .child(bar.flex_none().w(if shown { WIDTH } else { px(0.) }))
+        .child(if overlaid {
+            // Next to the content, so that it stays above it, but without width.
+            let bar = bar.absolute().top_0().bottom_0().right_0().w(WIDTH);
+            div().relative().flex_none().child(bar)
+        } else {
+            let width = if shown { WIDTH } else { px(0.) };
+            div().flex().flex_none().child(bar.w(width))
+        })
+}
+
+impl State {
+    /// Shows an overlaid bar for a while, except on the first layout.
+    fn scrolled_to(&mut self, offset: Pixels, cx: &mut Context<Self>) {
+        if self
+            .offset
+            .replace(offset)
+            .is_some_and(|last| last != offset)
+        {
+            self.hide = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LINGER).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.hide = None;
+                    cx.notify();
+                });
+            }));
+            cx.notify();
+        }
+    }
 }
 
 /// Where the thumb is, and what each position on the track scrolls to.
@@ -250,6 +322,7 @@ mod tests {
         Track::new(bounds, px(offset), px(1200.))
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_thumb_matches_electron() {
         // 1500 px of content in 300 px: Electron draws 53 px from y = 18.
