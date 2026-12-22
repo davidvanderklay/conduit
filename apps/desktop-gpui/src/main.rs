@@ -39,6 +39,7 @@ mod slider;
 mod store;
 mod subtitle_sync;
 mod theme;
+mod torrent;
 mod up_next;
 mod video;
 

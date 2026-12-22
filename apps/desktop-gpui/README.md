@@ -45,6 +45,20 @@ touch the Electron app's data:
 - `preferences.json`: the settings of this device
 - `profile.json`: the profile that was open last
 
+### Torrents
+
+Torrents play through `conduit-p2p`, the same helper program the Electron app uses. Without it their sources
+show "Not supported yet". Build it once from the repository root, on Linux inside
+`nix develop ./apps/desktop-gpui`:
+
+```sh
+cargo build --release -p conduit-p2p --bin conduit-p2p --target-dir apps/desktop-gpui/target
+```
+
+This puts it next to the app, where the app looks for it. `CONDUIT_P2P_HELPER` names another place. What it
+downloads goes to `~/.cache/conduit-gpui/p2p`, or `%LOCALAPPDATA%\conduit-gpui\p2p`, and is deleted when the
+video closes. It is a separate program so that this app does not have to build a torrent engine.
+
 ## How video works
 
 mpv draws on its own thread into a surface that sits below the transparent GPUI window, and the system blends
@@ -86,6 +100,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Settings | `preferences.ts`, `settings-view.tsx`, `migrate-settings.tsx` in `components` | not compared | reduced |
 | Trakt, Simkl and MDBList | `integrations.ts` | not compared | full, the server does the syncing |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
+| Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |

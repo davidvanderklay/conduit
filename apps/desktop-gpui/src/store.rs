@@ -5,13 +5,24 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{fs, io::Write as _, path::PathBuf};
 
 fn path(name: &str) -> Option<PathBuf> {
+    Some(folder("XDG_CONFIG_HOME", ".config")?.join(name))
+}
+
+/// For files the app can lose.
+pub fn cache() -> Option<PathBuf> {
+    folder("XDG_CACHE_HOME", ".cache")
+}
+
+/// Windows has one place for both.
+#[cfg_attr(windows, allow(unused_variables))]
+fn folder(variable: &str, in_home: &str) -> Option<PathBuf> {
     #[cfg(windows)]
-    let config = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    let parent = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     #[cfg(not(windows))]
-    let config = std::env::var_os("XDG_CONFIG_HOME")
+    let parent = std::env::var_os(variable)
         .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-    Some(config.join("conduit-gpui").join(name))
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(in_home)))?;
+    Some(parent.join("conduit-gpui"))
 }
 
 /// `None` when the file is missing or damaged.

@@ -12,12 +12,13 @@ use crate::{
     preferences,
     queue::{self, Action, Queue, QueueItem, UpNext},
     theme::{self, alpha, icon},
+    torrent,
     video::Source,
 };
 use conduit_core::{
     CatalogItem, PlaybackSource, StreamCandidate,
     media::continue_watching,
-    playback::{is_playable_stream_url, playback_source, rank_streams, select_saved_stream},
+    playback::{playback_source, rank_streams_with_p2p, select_saved_stream_with_p2p},
 };
 use futures::future::join_all;
 use gpui::{
@@ -246,7 +247,12 @@ impl Details {
                 this.starting = false;
                 this.episode = episode;
                 this.sources_scroll = ScrollHandle::new();
-                let ranked = rank_streams(&streams, this.playing.as_ref(), this.saved_source());
+                let ranked = rank_streams_with_p2p(
+                    &streams,
+                    this.playing.as_ref(),
+                    this.saved_source(),
+                    torrent::available(),
+                );
                 this.streams = Some(streams);
                 match ranked.first() {
                     Some(index) => this.play(*index, cx),
@@ -382,7 +388,11 @@ impl Details {
                 if this.video_id() != video_id {
                     return;
                 }
-                let saved = select_saved_stream(&streams, this.saved_source());
+                let saved = select_saved_stream_with_p2p(
+                    &streams,
+                    this.saved_source(),
+                    torrent::available(),
+                );
                 this.streams = Some(streams);
                 if std::mem::take(&mut this.auto_resume)
                     && let Some(index) = saved
@@ -399,7 +409,7 @@ impl Details {
         let Some(candidate) = self.streams.as_ref().and_then(|streams| streams.get(index)) else {
             return;
         };
-        let Some(url) = candidate.stream.url.clone() else {
+        let Some(url) = torrent::playback_url(&candidate.stream) else {
             return;
         };
         let source = playback_source(candidate.addon_id.clone(), &candidate.stream);
@@ -688,7 +698,7 @@ impl Details {
             Some(streams) if streams.is_empty() => body.child(message("No sources found.")),
             Some(streams) => body.children(streams.iter().enumerate().map(|(index, candidate)| {
                 self.source_row(index, candidate).when(
-                    is_playable_stream_url(candidate.stream.url.as_deref()),
+                    torrent::playback_url(&candidate.stream).is_some(),
                     |row| {
                         row.hover(|row| row.bg(alpha(theme::white(), 0.065)))
                             .cursor_pointer()
@@ -716,7 +726,7 @@ impl Details {
             .as_ref()
             .or(stream.title.as_ref())
             .cloned();
-        let playable = is_playable_stream_url(stream.url.as_deref());
+        let playable = torrent::playback_url(stream).is_some();
         div()
             .id(("source", index))
             .p(px(14.))

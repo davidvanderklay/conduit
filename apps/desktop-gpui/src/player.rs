@@ -12,6 +12,7 @@ use crate::{
     skip::{self, Segment, Skip, SkipButton},
     slider,
     theme::{self, alpha, icon},
+    torrent::{self, Torrent},
     up_next::{self, Prompt, PromptEvent, Then},
     video::{Player, Snapshot, Source, TrackKind},
 };
@@ -114,8 +115,11 @@ enum Slider {
 pub struct PlayerView {
     focus: FocusHandle,
     title: SharedString,
+    /// What mpv opened.
     url: String,
     player: Option<Player>,
+    /// Where the video comes from when it is a torrent.
+    torrent: Option<Torrent>,
     snapshot: Snapshot,
     /// When `snapshot` was taken.
     snapshot_at: Instant,
@@ -194,31 +198,18 @@ impl PlayerView {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
-        let (player, error) = match Player::open(&source, window) {
-            Ok(player) => (Some(player), None),
-            Err(error) => (None, Some(format!("{error:#}").into())),
-        };
-        let updates = player.as_ref().map(|player| {
-            let changes = player.changes();
-            cx.spawn_in(window, async move |this, cx| {
-                while changes.recv().await.is_ok() {
-                    if this
-                        .update_in(cx, |this, window, cx| this.refresh(window, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-        });
-        Self {
+        let mut view = Self {
             focus,
-            title: source.title.into(),
-            url: source.url,
-            player,
-            snapshot: Snapshot::default(),
+            title: source.title.clone().into(),
+            url: String::new(),
+            player: None,
+            torrent: None,
+            snapshot: Snapshot {
+                volume: source.volume.unwrap_or(100.),
+                ..Default::default()
+            },
             snapshot_at: Instant::now(),
-            error,
+            error: None,
             controls: true,
             hide_controls: None,
             menus: TrackMenus::new(delay),
@@ -235,13 +226,64 @@ impl PlayerView {
             choose_audio: true,
             choose_subtitle: true,
             updates_without_subtitles: 0,
-            updates,
+            updates: None,
             prompt,
             segments: Vec::new(),
             skip_button,
             drawer,
             leaving: false,
+        };
+        if torrent::is_magnet(&source.url) {
+            view.open_torrent(source, window, cx);
+        } else {
+            view.open(&source, window, cx);
         }
+        view
+    }
+
+    fn open(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
+        self.url = source.url.clone();
+        match Player::open(source, window) {
+            Ok(player) => {
+                let changes = player.changes();
+                self.updates = Some(cx.spawn_in(window, async move |this, cx| {
+                    while changes.recv().await.is_ok() {
+                        if this
+                            .update_in(cx, |this, window, cx| this.refresh(window, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
+                self.player = Some(player);
+            }
+            Err(error) => self.error = Some(format!("{error:#}").into()),
+        }
+    }
+
+    /// Opens the video once enough of the torrent is there.
+    fn open_torrent(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        let (torrent, address) = Torrent::start(&source.url);
+        self.torrent = Some(torrent);
+        self.updates = Some(cx.spawn_in(window, async move |this, cx| {
+            let address = address.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match address {
+                    Ok(url) => {
+                        let volume = Some(this.snapshot.volume);
+                        let source = Source {
+                            url,
+                            volume,
+                            ..source
+                        };
+                        this.open(&source, window, cx);
+                    }
+                    Err(error) => this.error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub fn volume(&self) -> f64 {
@@ -592,6 +634,7 @@ impl PlayerView {
         if let Some(player) = self.player.take() {
             player.close();
         }
+        self.torrent = None;
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -895,6 +938,11 @@ impl PlayerView {
                 .child(text)
         };
         if let Some(error) = &self.error {
+            let title = if self.torrent.is_some() {
+                "Could not stream torrent"
+            } else {
+                "This source could not be played"
+            };
             let detail = div()
                 .text_size(px(14.))
                 .text_color(theme::zinc_400())
@@ -904,7 +952,7 @@ impl PlayerView {
                     .flex_col()
                     .gap(px(8.))
                     .bg(theme::black())
-                    .child(heading("This source could not be played".into()))
+                    .child(heading(title.into()))
                     .child(detail)
                     .into_any_element(),
             );
