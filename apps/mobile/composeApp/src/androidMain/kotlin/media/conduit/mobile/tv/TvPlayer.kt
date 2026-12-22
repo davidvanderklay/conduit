@@ -78,6 +78,7 @@ import media.conduit.mobile.TvStreamsModel
 import media.conduit.mobile.account.PlaybackQueueItem
 import media.conduit.mobile.account.ProfileMutation
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.queueAfterSkip
 import media.conduit.mobile.removeFromQueue
 import media.conduit.mobile.skipSegmentLabel
 
@@ -391,12 +392,9 @@ private fun BoxScope.TvPlayerError(model: TvPlayerModel, message: String) {
                 modifier = Modifier.focusRequester(first),
             )
             TvButton("Choose source", onClick = controller::openSources)
-            val queue = model.snapshot?.queue.orEmpty()
-            val target = model.session.targetIdentity
-            queue.firstOrNull { it.mediaId == target?.mediaId && it.videoId == target?.videoId }?.let { failed ->
+            queueAfterSkip(model.snapshot?.queue.orEmpty(), model.session.targetIdentity, model.session.failedMidPlay)?.let { remaining ->
                 TvButton("Skip item", onClick = {
                     scope.launch {
-                        val remaining = queue.removeFromQueue(failed.key)
                         if (model.onMutation(ProfileMutation.SetQueue(remaining)).isSuccess) {
                             remaining.firstOrNull()?.let(controller::playQueueItem) ?: controller.close()
                         }

@@ -510,6 +510,69 @@ class PlaybackSessionTest {
         assertEquals(PlaybackCommand.RetryVideoOutput, controller.state.command?.command)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aSourceThatFailsMidPlayShowsTheErrorAndKeepsThePosition() = runTest {
+        val identity = PlaybackIdentity("profile", "series", "show", "s1e2")
+        val request = PlaybackRequest(identity, "https://example.test/two.mp4", title = "Two", mediaName = "Show", startPositionMs = 5_000)
+        val playing = PlaybackState(loading = false, playing = true, positionMs = 600_000, durationMs = 1_200_000, videoWidth = 1920, videoHeight = 1080)
+        val failures = listOf(
+            PlaybackState(error = "Source failed"), // Android libmpv
+            PlaybackState(loading = false, playing = true, error = "Source failed"), // iOS
+            playing.copy(playing = false, error = "Source failed"), // Media3
+            playing.copy(positionMs = 0, error = "Source failed"),
+        )
+        for (picked in listOf(request.copy(autoRecoveryAttempt = true), request.copy(manualSourceSwitch = true), request)) for (failed in failures) {
+            val controller = PlaybackSessionController(this)
+            val saved = mutableListOf<Long>()
+            var sourceChanges = 0
+            controller.start(
+                picked,
+                PlaybackSessionCallbacks(
+                    persist = { _, playback -> saved += requireNotNull(resolveProgressState(playback, existing = null)).positionMs },
+                    playNext = {}, openEpisodes = {}, minimized = {}, closed = {},
+                    retryLoad = { sourceChanges += 1 },
+                    autoRecoveryFailed = { sourceChanges += 1 },
+                    manualSourceSwitchFailed = { sourceChanges += 1 },
+                ),
+            )
+            controller.updatePlayback(playing)
+            // Retry a second time too, when the source is still down.
+            repeat(2) {
+                controller.updatePlayback(failed)
+                controller.autoRecoveryFailed(controller.state.sessionId, "Source failed")
+                controller.manualSourceSwitchFailed(controller.state.sessionId)
+                assertEquals("Source failed", controller.state.presentedError)
+                assertEquals(600_000, sourceSwitchStartPosition(controller.state, identity, savedPositionMs = 5_000))
+                controller.persist()
+                advanceUntilIdle()
+
+                val failedSession = controller.state.sessionId
+                controller.retry()
+                assertNull(controller.state.presentedError)
+                assertNotEquals(failedSession, controller.state.sessionId)
+                assertEquals(600_000, controller.state.request?.startPositionMs)
+            }
+            assertEquals(listOf(600_000L, 600_000L), saved)
+            assertEquals(0, sourceChanges)
+
+            // Another source that never starts saves nothing over the place that was already kept.
+            saved.clear()
+            controller.start(
+                request.copy(url = "https://example.test/other.mp4"),
+                PlaybackSessionCallbacks(
+                    persist = { _, playback -> saved += playback.positionMs },
+                    playNext = {}, openEpisodes = {}, minimized = {}, closed = {},
+                ),
+            )
+            advanceUntilIdle()
+            controller.updatePlayback(PlaybackState(error = "Source failed"))
+            controller.persist()
+            advanceUntilIdle()
+            assertEquals(listOf(600_000L), saved)
+        }
+    }
+
     @Test
     fun choosingASourceStopsAutomaticFailover() {
         val controller = PlaybackSessionController(TestScope())
@@ -745,9 +808,9 @@ class PlaybackSessionTest {
             ),
         )
 
-        controller.updatePlayback(PlaybackState(playing = true, positionMs = 15_000, durationMs = 120_000))
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 15_000, durationMs = 120_000))
         controller.persist()
-        controller.updatePlayback(PlaybackState(playing = true, positionMs = 45_000, durationMs = 120_000))
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 45_000, durationMs = 120_000))
         controller.persist()
         advanceUntilIdle()
 
@@ -780,10 +843,10 @@ class PlaybackSessionTest {
         )
 
         controller.start(first, callbacks)
-        controller.updatePlayback(PlaybackState(playing = true, positionMs = 15_000, durationMs = 100_000))
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 15_000, durationMs = 100_000))
         controller.persist()
         controller.start(second, callbacks)
-        controller.updatePlayback(PlaybackState(playing = true, positionMs = 25_000, durationMs = 100_000))
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 25_000, durationMs = 100_000))
         controller.persist()
         advanceUntilIdle()
 
