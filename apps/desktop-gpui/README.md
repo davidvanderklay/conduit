@@ -45,6 +45,7 @@ touch the Electron app's data:
 - `preferences.json`: the settings of this device
 - `profile.json`: the profile that was open last
 - `updates.json`: the dismissed update notices
+- `party.json`: the watch party to return to
 
 ### Torrents
 
@@ -103,7 +104,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
 | Versions and updates | `updates.ts`, `updates-view.tsx` in `components` | not compared | full for the server, this app has no releases |
 | Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
-| Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
+| Watch party | `watch-party.ts`, `watch-party-dialog.tsx` in `components` | `WatchPartySession.kt` | full, invitation links are pasted, not opened |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |
 | Browser sign-in | `desktop-auth.ts` | not compared | full |

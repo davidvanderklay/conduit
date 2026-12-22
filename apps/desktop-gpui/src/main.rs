@@ -22,6 +22,8 @@ mod menu;
 mod meta;
 mod opening;
 mod page;
+mod party;
+mod party_dialog;
 mod player;
 mod posters;
 mod preferences;
@@ -37,6 +39,7 @@ mod settings;
 mod sign_in;
 mod skip;
 mod slider;
+mod socket;
 mod store;
 mod subtitle_sync;
 mod theme;
@@ -54,14 +57,16 @@ use details::{Details, DetailsEvent, Playback};
 use discover::Discover;
 use futures::future::join_all;
 use gpui::{
-    App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, IntoElement, MouseButton,
-    Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window, WindowBounds,
+    App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, IntoElement,
+    MouseButton, Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, deferred, div, prelude::*, px, size,
 };
 use home::Home;
 use household::{HouseholdEvent, HouseholdSetup};
 use library::Library;
 use library_page::{Browse, LibraryPage};
+use party::{Media, Party, PartyEvent};
+use party_dialog::PartyDialog;
 use player::{Extras, PlayerEvent, PlayerView, Progress};
 use posters::{OpenTitle, Posters, Start};
 use profiles::{CreateEvent, CreateProfile, MenuEvent, ProfileMenu};
@@ -94,6 +99,8 @@ struct Conduit {
     profile_menu: Option<Entity<ProfileMenu>>,
     /// The dialog that adds a profile.
     create_profile: Option<Entity<CreateProfile>>,
+    /// The dialog for watching together, and what had the keyboard before it.
+    party_dialog: Option<(Entity<PartyDialog>, Option<FocusHandle>)>,
     /// Opens a profile. Replacing it cancels the previous one.
     connecting: Task<()>,
     /// Home and Discover show add-ons or rows that have changed since.
@@ -168,6 +175,7 @@ struct Account {
     library: Entity<Library>,
     search: Entity<Search>,
     updates: Entity<Updates>,
+    party: Entity<Party>,
 }
 
 /// Saves one playback's position to the server.
@@ -190,6 +198,7 @@ impl Conduit {
             queue_panel: None,
             profile_menu: None,
             create_profile: None,
+            party_dialog: None,
             connecting: Task::ready(()),
             outdated: false,
             hovered: None,
@@ -438,6 +447,14 @@ impl Conduit {
         let discover = cx.new(|cx| Discover::new(&library, posters.clone(), cx));
         let updates = cx.new(|cx| Updates::new(api.clone(), &accounts.email, cx));
         cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+        let party = cx.new(|cx| Party::new(api.clone(), profile.id.clone(), cx));
+        cx.observe(&party, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&party, window, |this, _, event, window, cx| {
+            if let PartyEvent::Media(media) = event {
+                this.open_shared(media, window, cx);
+            }
+        })
+        .detach();
         let account = Account {
             posters,
             discover,
@@ -449,11 +466,13 @@ impl Conduit {
             library,
             search,
             updates,
+            party,
         };
         self.page = Page::Home(home, account);
         self.outdated = false;
         self.profile_menu = None;
         self.create_profile = None;
+        self.party_dialog = None;
         // Its page belongs to the previous profile.
         self.navigate(self.section.index(), window, cx);
     }
@@ -688,11 +707,23 @@ impl Conduit {
                     episodes: details.read(cx).episode_list(),
                     artwork: details.read(cx).artwork(),
                     automatic: *automatic,
+                    party: account.party.clone(),
+                    video_id: watching.video_id.clone(),
                 };
+                account.party.update(cx, |party, _| {
+                    party.set_playing(Some(Media::new(watching)));
+                });
+                let mut source = source.clone();
+                let party = account.party.read(cx);
+                if party.is_led(&watching.video_id) {
+                    // Not where this profile stopped, but where the host is.
+                    let target = party.target(&watching.video_id);
+                    source.start = target.map_or(0., |target| target.position);
+                }
                 account.queue.update(cx, |queue, cx| {
                     queue.started(&watching.media_id, &watching.video_id, cx)
                 });
-                this.play(source.clone(), Some((title, extras)), window, cx);
+                this.play(source, Some((title, extras)), window, cx);
                 this.update_up_next(cx);
                 this.load_subtitles(watching, cx);
                 this.load_segments(watching, cx);
@@ -726,6 +757,7 @@ impl Conduit {
                 this.leave_video(cx);
                 this.play_queued(item, window, cx);
             }
+            PlayerEvent::WatchTogether => this.open_party_dialog(window, cx),
             PlayerEvent::Failed => {
                 this.checkpoints = None;
                 if let Some(details) = this.details.clone() {
@@ -791,6 +823,40 @@ impl Conduit {
             start: Start::Automatic,
         };
         self.show_details(open, window, cx);
+    }
+
+    /// Opens what the host of the party plays, unless it is open already.
+    fn open_shared(&mut self, media: &Media, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = self.player.clone() {
+            let checkpoints = self.checkpoints.as_ref();
+            if checkpoints.is_some_and(|c| c.watching.video_id == media.video_id) {
+                return;
+            }
+            player.update(cx, |player, cx| player.wait_for_next(cx));
+            self.leave_video(cx);
+        }
+        self.party_dialog = None;
+        self.play_queued(&media.queue_item(), window, cx);
+    }
+
+    fn open_party_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let (api, profile) = (account.api.clone(), account.profile.id.clone());
+        let (party, beside) = (account.party.clone(), self.player.is_some());
+        let dialog = cx.new(|cx| PartyDialog::new(api, profile, party, beside, cx));
+        cx.subscribe_in(&dialog, window, |this, _, _, window, cx| {
+            if let Some((_, Some(previous))) = this.party_dialog.take() {
+                window.focus(&previous, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let previous = window.focused(cx);
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.party_dialog = Some((dialog, previous));
+        cx.notify();
     }
 
     /// Saves the position for the last time and shows it on the pages below.
@@ -924,6 +990,10 @@ impl Conduit {
             return;
         }
         self.leave_video(cx);
+        if let Page::Home(_, account) = &self.page {
+            let party = account.party.clone();
+            party.update(cx, |party, _| party.set_playing(None));
+        }
         if let Some(details) = &self.details {
             window.focus(&details.focus_handle(cx), cx);
             details.update(cx, |details, cx| details.player_closed(cx));
@@ -950,6 +1020,7 @@ impl Conduit {
         self.section = Section::Home;
         self.details = None;
         self.queue_panel = None;
+        self.party_dialog = None;
         self.close_profile_menu(cx);
         self.show_sign_in(None, window, cx);
     }
@@ -1004,6 +1075,12 @@ impl Conduit {
                             )
                             .child(queue_panel::queue_icon(queued, 18., theme::zinc_400()))
                     }))
+                    .child({
+                        let active = account.party.read(cx).status().is_some();
+                        party_dialog::button(active).on_click(
+                            cx.listener(|this, _, window, cx| this.open_party_dialog(window, cx)),
+                        )
+                    })
                     .child(
                         profiles::trigger(&account.profile, self.profile_menu.is_some()).on_click(
                             cx.listener(|this, _, window, cx| this.open_profile_menu(window, cx)),
@@ -1217,6 +1294,11 @@ impl Render for Conduit {
             .capture_any_mouse_down(|_, _, _| up_next::note_input())
             .child(page)
             .children(self.notice(cx))
+            .children(
+                self.party_dialog
+                    .clone()
+                    .map(|(dialog, _)| div().absolute().inset_0().child(dialog)),
+            )
             .children(menu::layer(window, cx));
         chrome::frame("Conduit".into(), page, window)
     }

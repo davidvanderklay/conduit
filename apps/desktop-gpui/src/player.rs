@@ -7,6 +7,7 @@ use crate::{
     episodes::{EpisodeList, Picked},
     languages::{self, Candidate, Choices, Languages, Pick},
     opening::{self, Artwork},
+    party::{Command, Party, PartyEvent, Playback},
     preferences::{self, Side},
     queue::{Queue, QueueItem, UpNext},
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
@@ -62,6 +63,9 @@ const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
 /// `desktop-player.tsx`.
 const START_WITHIN: Duration = Duration::from_secs(8);
 const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
+/// How often a party's players compare notes, and how far apart they may be.
+const PARTY_EVERY: Duration = Duration::from_secs(1);
+const PARTY_DRIFT: f64 = 0.75;
 
 pub enum PlayerEvent {
     /// Sent whenever mpv reports a new state, about four times a second.
@@ -69,6 +73,8 @@ pub enum PlayerEvent {
     /// Play what is up next.
     Next,
     PlayQueued(QueueItem),
+    /// Open the party dialog.
+    WatchTogether,
     /// An automatic start came to nothing. The loading page stays until the
     /// player is replaced or closed.
     Failed,
@@ -83,6 +89,15 @@ pub struct Extras {
     pub artwork: Artwork,
     /// Nobody picked this source, so another one is tried when it fails.
     pub automatic: bool,
+    pub party: Entity<Party>,
+    pub video_id: String,
+}
+
+/// The party this device may be in, and the video being played.
+struct Shared {
+    party: Entity<Party>,
+    video_id: String,
+    _follow: Task<()>,
 }
 
 /// The drawer on the right edge.
@@ -167,6 +182,7 @@ pub struct PlayerView {
     segments: Vec<Segment>,
     skip_button: Entity<SkipButton>,
     drawer: Option<Drawer>,
+    shared: Option<Shared>,
     /// Another video was asked for, and this one waits to be replaced.
     leaving: bool,
 }
@@ -195,6 +211,7 @@ impl PlayerView {
         let (title_key, extras) = title.unzip();
         let artwork = extras.as_ref().map(|extras| extras.artwork.clone());
         let automatic = extras.as_ref().is_some_and(|extras| extras.automatic);
+        let shared = extras.as_ref().map(|extras| Shared::new(extras, cx));
         let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
         let prompt = cx.new(|_| Prompt::default());
         cx.subscribe_in(&prompt, window, |this, _, event, _, cx| match event {
@@ -250,6 +267,7 @@ impl PlayerView {
             segments: Vec::new(),
             skip_button,
             drawer,
+            shared,
             leaving: false,
         }
     }
@@ -355,23 +373,99 @@ impl PlayerView {
         }
     }
 
-    /// Asks for another video, once. This one pauses until it is replaced.
+    /// Asks for another video, once.
     fn leave(&mut self, event: PlayerEvent, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.leaving, true) {
-            return;
+        if !self.leaving {
+            self.wait_for_next(cx);
+            cx.emit(event);
         }
+    }
+
+    /// Pauses this video until another one replaces it.
+    pub fn wait_for_next(&mut self, cx: &mut Context<Self>) {
+        self.leaving = true;
         self.set("pause", "yes");
         self.set_drawer(DrawerOpen::Closed, cx);
         self.follow_playback(cx);
-        cx.emit(event);
         cx.notify();
+    }
+
+    /// Whether this is a guest, for whom nothing is skipped or started.
+    fn is_guest(&self, cx: &App) -> bool {
+        let shared = self.shared.as_ref();
+        shared.is_some_and(|shared| shared.party.read(cx).is_guest())
+    }
+
+    /// Whether the host of a party decides what this video does.
+    fn is_led(&self, cx: &App) -> bool {
+        let shared = self.shared.as_ref();
+        shared.is_some_and(|shared| shared.party.read(cx).is_led(&shared.video_id))
+    }
+
+    /// Tells guests what was just done here.
+    fn command_party(&self, command: Command, cx: &mut Context<Self>) {
+        if let Some(Shared {
+            party, video_id, ..
+        }) = &self.shared
+        {
+            party.update(cx, |party, _| party.command(video_id, command));
+        }
+    }
+
+    /// Sends this playback to the party, or brings it in line with the host's.
+    fn sync_party(&mut self, cx: &mut Context<Self>) {
+        let Some(shared) = &self.shared else { return };
+        let Snapshot {
+            duration,
+            rate,
+            paused,
+            buffering,
+            first_frame,
+            ..
+        } = self.snapshot;
+        let ready = first_frame && !buffering && !self.leaving;
+        let playback = Playback {
+            position: self.position(),
+            duration,
+            playing: !paused && ready,
+            rate,
+        };
+        let target = shared.party.update(cx, |party, _| {
+            party.set_ready(ready);
+            if first_frame && duration > 0. && !self.leaving {
+                party.publish(&shared.video_id, playback);
+            }
+            party.target(&shared.video_id)
+        });
+        let Some(target) = target.filter(|_| ready) else {
+            // Only a party changes the speed, and this one is over.
+            if first_frame && rate != 1. && !self.is_led(cx) {
+                self.set("speed", "1");
+            }
+            return;
+        };
+        if (playback.position - target.position).abs() > PARTY_DRIFT {
+            self.command(
+                "seek",
+                &[&format!("{:.2}", target.position), "absolute+exact"],
+            );
+            self.snapshot.position = target.position;
+            self.snapshot_at = Instant::now();
+        }
+        if paused == target.playing {
+            self.set("pause", if target.playing { "no" } else { "yes" });
+        }
+        if (rate - target.rate).abs() > 0.001 {
+            self.set("speed", &target.rate.to_string());
+        }
     }
 
     fn follow_playback(&mut self, cx: &mut Context<Self>) {
         let Snapshot {
             position, duration, ..
         } = self.snapshot;
-        let free = self.snapshot.first_frame && !self.leaving && !self.drawer_open();
+        let free =
+            self.snapshot.first_frame && !self.leaving && !self.drawer_open() && !self.is_guest(cx);
         let segment = skip::active(position, &self.segments).filter(|_| free);
         let controls = self.controls_shown();
         self.skip_button
@@ -437,7 +531,8 @@ impl PlayerView {
                 return self.fail("The connection was lost. Go back and try again.".into(), cx);
             }
             let prompt = self.prompt.read(cx);
-            let stop = prompt.up_next().is_none() || prompt.dismissed();
+            // A guest waits for what the host plays next.
+            let stop = prompt.up_next().is_none() || prompt.dismissed() || self.is_guest(cx);
             if stop || up_next::then() != Then::Continue {
                 return self.close(window, cx);
             }
@@ -639,17 +734,30 @@ impl PlayerView {
     }
 
     fn toggle_playback(&mut self, cx: &mut Context<Self>) {
-        self.set("pause", if self.snapshot.paused { "no" } else { "yes" });
+        if !self.is_led(cx) {
+            let (value, command) = if self.snapshot.paused {
+                ("no", Command::Play)
+            } else {
+                ("yes", Command::Pause)
+            };
+            self.set("pause", value);
+            self.command_party(command, cx);
+        }
         self.show_controls(cx);
     }
 
     fn seek_by(&mut self, seconds: i32, cx: &mut Context<Self>) {
-        self.command("seek", &[&seconds.to_string(), "relative+exact"]);
+        if !self.is_led(cx) {
+            self.command("seek", &[&seconds.to_string(), "relative+exact"]);
+            let position = self.position() + f64::from(seconds);
+            self.command_party(Command::Seek(position), cx);
+        }
         self.show_controls(cx);
     }
 
     fn seek_to(&mut self, position: f64, cx: &mut Context<Self>) {
         self.command("seek", &[&format!("{position:.2}"), "absolute+exact"]);
+        self.command_party(Command::Seek(position), cx);
         self.show_controls(cx);
     }
 
@@ -708,6 +816,9 @@ impl PlayerView {
     }
 
     fn drag(&mut self, slider: Slider, fraction: f32, done: bool, cx: &mut Context<Self>) {
+        if slider == Slider::Seek && self.is_led(cx) {
+            return self.show_controls(cx);
+        }
         self.dragging = (!done).then_some(slider);
         match slider {
             Slider::Volume => self.set_volume(f64::from(fraction) * 100.0, cx),
@@ -767,6 +878,20 @@ impl PlayerView {
                                 };
                                 this.set_drawer(open, cx);
                             }))
+                    }))
+                    .children(self.shared.as_ref().map(|shared| {
+                        let active = shared.party.read(cx).status().is_some();
+                        let color = if active {
+                            theme::amber_300()
+                        } else {
+                            theme::zinc_100()
+                        };
+                        control_with(
+                            "watch-together",
+                            false,
+                            icon("users-round", px(20.)).text_color(color),
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::WatchTogether)))
                     }))
                     .child(
                         control(fullscreen, false)
@@ -1098,6 +1223,31 @@ impl Render for PlayerView {
             })
             .children(self.sync_card(cx))
             .children(self.drawer_view(window, cx))
+    }
+}
+
+impl Shared {
+    fn new(extras: &Extras, cx: &mut Context<PlayerView>) -> Self {
+        let party = extras.party.clone();
+        cx.observe(&party, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&party, |this, _, event, cx| match event {
+            PartyEvent::Playback => this.sync_party(cx),
+            PartyEvent::HostLost if this.is_led(cx) => this.set("pause", "yes"),
+            PartyEvent::HostLost | PartyEvent::Media(_) => {}
+        })
+        .detach();
+        Self {
+            party,
+            video_id: extras.video_id.clone(),
+            _follow: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(PARTY_EVERY).await;
+                    if this.update(cx, |this, cx| this.sync_party(cx)).is_err() {
+                        return;
+                    }
+                }
+            }),
+        }
     }
 }
 

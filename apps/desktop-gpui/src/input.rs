@@ -22,6 +22,8 @@ enum Size {
     Compact,
     /// Looks like plain text until it is used.
     Inline,
+    /// Someone else draws the box.
+    Bare,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -90,6 +92,12 @@ impl TextField {
     /// Text that can be edited in place.
     pub fn inline(mut self) -> Self {
         self.size = Size::Inline;
+        self
+    }
+
+    /// Only the text. The caller draws a box around it.
+    pub fn bare(mut self) -> Self {
+        self.size = Size::Bare;
         self
     }
 
@@ -423,6 +431,7 @@ impl TextField {
     fn frame(&self, focused: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let search = self.kind == Kind::Search;
         let (compact, inline) = (self.size == Size::Compact, self.size == Size::Inline);
+        let bare = self.size == Size::Bare;
         div()
             .id(self.label.clone())
             .key_context("TextField")
@@ -471,10 +480,14 @@ impl TextField {
                 }
             }))
             .h(px(match self.size {
-                Size::Inline => 28.,
+                Size::Inline | Size::Bare => 28.,
                 _ => 40.,
             }))
-            .px(px(if inline { 5. } else { 12. }))
+            .px(px(match self.size {
+                Size::Inline => 5.,
+                Size::Bare => 7.,
+                _ => 12.,
+            }))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -485,13 +498,14 @@ impl TextField {
             }))
             .border_1()
             .border_color(match focused {
+                _ if bare => alpha(theme::white(), 0.),
                 true => alpha(theme::amber_400(), 0.7),
                 false if inline => alpha(theme::white(), 0.),
                 false => theme::zinc_800(),
             })
             .bg(if search && !compact {
                 alpha(theme::zinc_900(), 0.8)
-            } else if inline && !focused {
+            } else if bare || inline && !focused {
                 alpha(theme::zinc_950(), 0.)
             } else {
                 theme::zinc_950()

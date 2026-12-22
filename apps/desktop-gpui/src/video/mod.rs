@@ -81,6 +81,8 @@ pub struct Snapshot {
     pub first_frame: bool,
     pub position: f64,
     pub duration: f64,
+    /// 1 is normal speed.
+    pub rate: f64,
     pub volume: f64,
     pub tracks: Vec<Track>,
     pub container: Option<String>,
@@ -415,6 +417,7 @@ fn read_snapshot(mpv: &Mpv) -> Snapshot {
         first_frame: text("video-frame-info/picture-type").is_some(),
         position: number("time-pos").max(0.0),
         duration: number("duration"),
+        rate: number("speed"),
         volume: number("volume"),
         tracks: text("track-list")
             .and_then(|json| serde_json::from_str(&json).ok())

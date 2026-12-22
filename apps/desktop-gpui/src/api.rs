@@ -7,9 +7,11 @@
 use crate::{
     library,
     meta::{Meta, normalize_meta},
+    party::{Joined, Media, Summary, Ticket},
     queue::QueueItem,
     server,
     skip::{self, Segment},
+    socket::{self, Socket},
     store, updates,
 };
 use anyhow::{Context as _, Result, bail};
@@ -23,6 +25,7 @@ use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    fmt,
     future::Future,
     sync::{Arc, LazyLock},
     time::Duration,
@@ -860,6 +863,84 @@ impl Api {
         Ok(skip::parse(&self.get(path).await?))
     }
 
+    /// The parties this profile can join.
+    pub async fn parties(&self, profile: &str) -> Result<Vec<Summary>> {
+        let path = format!("/v1/watch-parties?profileId={profile}");
+        let response = self.get(path).await?;
+        Ok(entries(response, "parties"))
+    }
+
+    /// `shared` parties take guests from other households.
+    pub async fn start_party(
+        &self,
+        profile: &str,
+        shared: bool,
+        media: Option<&Media>,
+    ) -> Result<Joined> {
+        let mode = if shared { "shared" } else { "private" };
+        let body = json!({ "profileId": profile, "mode": mode, "media": media });
+        let request = self.request(Method::POST, "/v1/watch-parties");
+        self.receive(request.json(&without_nulls(body))).await
+    }
+
+    pub async fn join_party(&self, party: &str, profile: &str) -> Result<Joined> {
+        self.receive(self.for_party(party, "join", profile)).await
+    }
+
+    pub async fn accept_party_invite(&self, token: &str, profile: &str) -> Result<Joined> {
+        let invite = format!("invites/{}", path_segment(token));
+        self.receive(self.for_party(&invite, "accept", profile))
+            .await
+    }
+
+    /// A link that lets one more account in. It replaces the previous one.
+    pub async fn invite_to_party(&self, party: &str, profile: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Response {
+            invite: crate::party::Invite,
+        }
+        let request = self.for_party(party, "invites", profile);
+        Ok(self.receive::<Response>(request).await?.invite.url)
+    }
+
+    /// Lets this device connect to the party once more.
+    pub async fn party_ticket(&self, party: &str, profile: &str) -> Result<Ticket> {
+        self.receive(self.for_party(party, "ticket", profile)).await
+    }
+
+    pub async fn leave_party(&self, party: &str, profile: &str) -> Result<()> {
+        self.send(self.for_party(party, "leave", profile)).await
+    }
+
+    pub async fn end_party(&self, party: &str, profile: &str) -> Result<()> {
+        self.send(self.for_party(party, "end", profile)).await
+    }
+
+    /// Tells the party what its host is playing.
+    pub async fn share_media(
+        &self,
+        party: &str,
+        profile: &str,
+        media: Option<&Media>,
+    ) -> Result<()> {
+        let path = format!("/v1/watch-parties/{party}/media");
+        let body = json!({ "profileId": profile, "media": media });
+        self.send(self.request(Method::PATCH, &path).json(&body))
+            .await
+    }
+
+    pub async fn party_socket(&self, ticket: &Ticket) -> Result<Socket> {
+        let address = format!("{}{}", self.session.server, ticket.socket_path);
+        let url = Url::parse_with_params(&address, [("ticket", &ticket.ticket)])?;
+        socket::open(url.into()).await
+    }
+
+    fn for_party(&self, party: &str, action: &str, profile: &str) -> RequestBuilder {
+        let path = format!("/v1/watch-parties/{party}/{action}");
+        self.request(Method::POST, &path)
+            .json(&json!({ "profileId": profile }))
+    }
+
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         HTTP.request(method, format!("{}{path}", self.session.server))
             .bearer_auth(&self.session.token)
@@ -1012,17 +1093,33 @@ fn without_nulls(value: Value) -> Value {
     }
 }
 
+/// The server answered, but not with what was asked for.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: StatusCode,
+    message: String,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 pub async fn check(response: reqwest::Response) -> Result<reqwest::Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
     let body: Value = response.json().await.unwrap_or_default();
-    match body["message"].as_str() {
-        Some(message) => bail!("{message}"),
-        None if status == StatusCode::UNAUTHORIZED => bail!("Sign in again."),
-        None => bail!("The server responded with status {}.", status.as_u16()),
-    }
+    let message = match body["message"].as_str() {
+        Some(message) => message.to_owned(),
+        None if status == StatusCode::UNAUTHORIZED => "Sign in again.".to_owned(),
+        None => format!("The server responded with status {}.", status.as_u16()),
+    };
+    bail!(Refused { status, message })
 }
 
 /// The same rules as `normalizeServerUrl` in `apps/web/src/lib/server.ts`.

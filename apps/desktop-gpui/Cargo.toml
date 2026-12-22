@@ -29,7 +29,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+# Without its own handshake and TLS: `reqwest` opens the connection.
+tokio-tungstenite = { version = "0.30", default-features = false }
 unicode-segmentation = "1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
