@@ -70,10 +70,25 @@ enum Menu {
     Subtitles,
 }
 
+/// A row in the audio or subtitle menu.
+#[derive(Debug)]
+enum Choice {
+    /// None turns subtitles off.
+    Track(Option<i64>),
+    Addon(String),
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Slider {
     Seek,
     Volume,
+}
+
+struct AddonSubtitle {
+    url: String,
+    lang: String,
+    /// The language, with a number when there are several: "English 2".
+    name: String,
 }
 
 pub struct PlayerView {
@@ -89,6 +104,11 @@ pub struct PlayerView {
     /// Where the seek bar is held during a drag.
     seek_target: Option<f64>,
     muted_volume: f64,
+    /// Offered by add-ons. Each one is downloaded only when picked.
+    addon_subtitles: Vec<AddonSubtitle>,
+    /// The latest pick from `addon_subtitles`, as request number and URL.
+    picked_subtitle: Option<(u64, String)>,
+    subtitle_requests: u64,
     updates: Option<Task<()>>,
 }
 
@@ -130,6 +150,9 @@ impl PlayerView {
             dragging: None,
             seek_target: None,
             muted_volume: 100.0,
+            addon_subtitles: Vec::new(),
+            picked_subtitle: None,
+            subtitle_requests: 0,
             updates,
         }
     }
@@ -187,10 +210,34 @@ impl PlayerView {
         }));
     }
 
-    pub fn add_subtitles(&self, subtitles: &[Subtitle]) {
-        // Listed in the menu, and never selected on their own.
-        for subtitle in subtitles {
-            self.command("sub-add", &[&subtitle.url, "auto", "", &subtitle.lang]);
+    /// Lists subtitles from add-ons in the menu, sorted by language.
+    pub fn offer_subtitles(&mut self, subtitles: Vec<Subtitle>, cx: &mut Context<Self>) {
+        self.addon_subtitles = name_subtitles(subtitles);
+        cx.notify();
+    }
+
+    fn pick_addon_subtitle(&mut self, url: &str, cx: &mut Context<Self>) {
+        let loaded = self
+            .snapshot
+            .tracks
+            .iter()
+            .find(|track| track.external_filename.as_deref() == Some(url));
+        if let Some(id) = loaded.map(|track| track.id) {
+            return self.select_track(TrackKind::Sub, Some(id), cx);
+        }
+        self.cancel_picked_subtitle();
+        let subtitle = self.addon_subtitles.iter().find(|item| item.url == url);
+        if let (Some(player), Some(subtitle)) = (&self.player, subtitle) {
+            self.subtitle_requests += 1;
+            player.add_subtitle(self.subtitle_requests, url, &subtitle.name, &subtitle.lang);
+            self.picked_subtitle = Some((self.subtitle_requests, url.to_owned()));
+        }
+        cx.notify();
+    }
+
+    fn cancel_picked_subtitle(&mut self) {
+        if let (Some(player), Some((request, _))) = (&self.player, self.picked_subtitle.take()) {
+            player.cancel_subtitle(request);
         }
     }
 
@@ -240,6 +287,7 @@ impl PlayerView {
         let property = if kind == TrackKind::Audio {
             "aid"
         } else {
+            self.cancel_picked_subtitle();
             "sid"
         };
         self.set(property, &id.map_or("no".into(), |id| id.to_string()));
@@ -505,14 +553,17 @@ impl PlayerView {
             .iter()
             .filter(|track| track.kind == kind)
             .collect();
-        let row = |id: Option<i64>, selected: bool, name: String, detail: String| {
+        // Loaded add-on subtitles keep their place in the add-on list.
+        let (loaded, tracks): (Vec<_>, Vec<_>) =
+            tracks.into_iter().partition(|track| track.external);
+        let row = |choice: Choice, selected: bool, name: String, detail: String| {
             let muted = if selected {
                 theme::zinc_800()
             } else {
                 theme::zinc_400()
             };
             div()
-                .id(SharedString::from(format!("track-{id:?}")))
+                .id(SharedString::from(format!("{choice:?}")))
                 .px(px(12.))
                 .py(px(8.))
                 .rounded(px(8.))
@@ -522,7 +573,10 @@ impl PlayerView {
                 .when(selected, |row| {
                     row.bg(theme::amber_400()).text_color(theme::zinc_950())
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.select_track(kind, id, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| match &choice {
+                    Choice::Track(id) => this.select_track(kind, *id, cx),
+                    Choice::Addon(url) => this.pick_addon_subtitle(url, cx),
+                }))
                 .child(
                     div()
                         .truncate()
@@ -566,13 +620,32 @@ impl PlayerView {
                     .child(title),
             )
             .when(menu == Menu::Subtitles, |menu| {
-                let off = !tracks.iter().any(|track| track.selected);
-                menu.child(row(None, off, "Off".into(), String::new()))
+                let off = !tracks.iter().chain(&loaded).any(|track| track.selected);
+                menu.child(row(Choice::Track(None), off, "Off".into(), String::new()))
             })
             .children(tracks.iter().map(|track| {
                 let (name, detail) = track_label(track);
-                row(Some(track.id), track.selected, name, detail)
+                row(Choice::Track(Some(track.id)), track.selected, name, detail)
             }))
+            .when(menu == Menu::Subtitles, |menu| {
+                menu.children(self.addon_subtitles.iter().map(|subtitle| {
+                    let selected = loaded.iter().any(|track| {
+                        track.selected && track.external_filename.as_ref() == Some(&subtitle.url)
+                    });
+                    let detail = match &self.picked_subtitle {
+                        Some((request, url)) if *url == subtitle.url && !selected => {
+                            if self.snapshot.failed_subtitle == Some(*request) {
+                                "Could not be loaded"
+                            } else {
+                                "Loading…"
+                            }
+                        }
+                        _ => "Add-on",
+                    };
+                    let choice = Choice::Addon(subtitle.url.clone());
+                    row(choice, selected, subtitle.name.clone(), detail.into())
+                }))
+            })
     }
 
     /// What covers the video: an error, the loading page or the spinner.
@@ -613,7 +686,7 @@ impl PlayerView {
         self.snapshot.buffering.then(|| {
             page()
                 .bg(alpha(theme::black(), 0.55))
-                .child(theme::spinner(px(48.)))
+                .child(theme::spinner(48.))
                 .into_any_element()
         })
     }
@@ -722,7 +795,7 @@ fn control(name: &'static str, large: bool) -> gpui::Stateful<gpui::Div> {
 /// The name and detail line of a track in the audio and subtitle menus.
 fn track_label(track: &Track) -> (String, String) {
     let title = track.title.clone().unwrap_or_default();
-    let language = language_name(track);
+    let language = language_name(track.lang.as_deref(), track.title.as_deref());
     let fallback = format!("Track {}", track.id);
     if track.kind == TrackKind::Audio {
         let info = AudioTrackInfo {
@@ -741,25 +814,47 @@ fn track_label(track: &Track) -> (String, String) {
         .into_iter()
         .find(|name| !name.is_empty())
         .unwrap_or_default();
-    let location = if track.external {
-        "External"
-    } else {
-        "Embedded"
-    };
     let detail = [
         track.codec.as_ref().map(|codec| codec.to_uppercase()),
         track.lang.clone(),
     ]
     .into_iter()
     .flatten()
-    .chain([location.to_owned()])
+    .chain(["Embedded".to_owned()])
     .collect::<Vec<_>>()
     .join(" · ");
     (name, detail)
 }
 
-fn language_name(track: &Track) -> Option<String> {
-    let code = language::track_language_code(track.lang.as_deref(), track.title.as_deref())?;
+/// Sorts by language and numbers the ones that share a language.
+fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
+    let mut named: Vec<AddonSubtitle> = subtitles
+        .into_iter()
+        .map(|Subtitle { url, lang }| AddonSubtitle {
+            name: language_name(Some(&lang), None).unwrap_or_else(|| match lang.as_str() {
+                "" => "Unknown language".into(),
+                lang => lang.into(),
+            }),
+            url,
+            lang,
+        })
+        .collect();
+    named.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut previous = (String::new(), 0);
+    for subtitle in &mut named {
+        if subtitle.name != previous.0 {
+            previous = (subtitle.name.clone(), 0);
+        }
+        previous.1 += 1;
+        if previous.1 > 1 {
+            subtitle.name = format!("{} {}", subtitle.name, previous.1);
+        }
+    }
+    named
+}
+
+fn language_name(lang: Option<&str>, title: Option<&str>) -> Option<String> {
+    let code = language::track_language_code(lang, title)?;
     let known = language::playback_languages()
         .iter()
         .find(|language| language.code == code);
@@ -800,5 +895,26 @@ pub fn format_time(seconds: f64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes}:{seconds:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subtitles_are_sorted_and_numbered_by_language() {
+        let subtitles = ["spa", "eng", "", "spa"].map(|lang| Subtitle {
+            url: String::new(),
+            lang: lang.into(),
+        });
+        let names: Vec<_> = name_subtitles(subtitles.into())
+            .into_iter()
+            .map(|subtitle| subtitle.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["English", "Spanish", "Spanish 2", "Unknown language"]
+        );
     }
 }

@@ -3,8 +3,9 @@
 
 use anyhow::Result;
 use gpui::{
-    App, AssetSource, Div, Font, FontFeatures, FontWeight, Image, ImageFormat, IntoElement, Pixels,
-    Rgba, SharedString, Stateful, Svg, div, font, img, prelude::*, px, rgb, svg,
+    App, AssetSource, Div, Font, FontFeatures, FontWeight, Image, ImageFormat, IntoElement,
+    LineCap, PathBuilder, PathStyle, Pixels, Rgba, SharedString, Stateful, StrokeOptions, Svg,
+    canvas, div, font, img, point, prelude::*, px, rgb, svg,
 };
 use std::{
     borrow::Cow,
@@ -127,7 +128,6 @@ icons![
     "house",
     "languages",
     "library",
-    "loader-circle",
     "log-out",
     "maximize",
     "minimize",
@@ -164,15 +164,48 @@ pub fn load_fonts(cx: &App) -> Result<()> {
 }
 
 /// A spinner. It repaints only while it is on screen.
-pub fn spinner(size: impl Into<Pixels>) -> impl IntoElement {
-    use gpui::{Animation, AnimationExt as _, Transformation, percentage};
-    icon("loader-circle", size)
-        .text_color(white())
-        .with_animation(
-            "spinner",
-            Animation::new(std::time::Duration::from_millis(900))
-                .repeat()
-                .with_max_fps(30.),
-            |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
-        )
+///
+/// Drawn as a path: GPUI keeps icons side by side in one texture, and rotating
+/// one shows specks of its neighbors along the edge.
+pub fn spinner(size: f32) -> impl IntoElement {
+    use gpui::{Animation, AnimationExt as _};
+    div().size(px(size)).with_animation(
+        "spinner",
+        Animation::new(std::time::Duration::from_millis(900))
+            .repeat()
+            .with_max_fps(30.),
+        move |spinner, turn| {
+            spinner.child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let radius = size * 0.375;
+                        let at = |turns: f32| {
+                            let angle = turns * std::f32::consts::TAU;
+                            bounds.center()
+                                + point(px(radius * angle.cos()), px(radius * angle.sin()))
+                        };
+                        let mut arc =
+                            PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+                                line_width: size / 12.,
+                                line_cap: LineCap::Round,
+                                ..Default::default()
+                            }));
+                        arc.move_to(at(turn));
+                        arc.arc_to(
+                            point(px(radius), px(radius)),
+                            px(0.),
+                            true,
+                            true,
+                            at(turn + 0.8),
+                        );
+                        if let Ok(arc) = arc.build() {
+                            window.paint_path(arc, white());
+                        }
+                    },
+                )
+                .size_full(),
+            )
+        },
+    )
 }

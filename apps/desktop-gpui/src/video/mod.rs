@@ -12,7 +12,11 @@ use gpui::{Bounds, Pixels, Window};
 use libmpv2::Mpv;
 use parking_lot::Mutex;
 use serde::Deserialize;
-use std::{ffi::CStr, sync::Arc, thread::JoinHandle};
+use std::{
+    ffi::{CStr, CString},
+    sync::Arc,
+    thread::JoinHandle,
+};
 
 mod wayland;
 use wayland::Surface;
@@ -49,6 +53,7 @@ pub struct Track {
     pub selected: bool,
     #[serde(default)]
     pub external: bool,
+    pub external_filename: Option<String>,
 }
 
 /// What the controls show. Refreshed about four times a second.
@@ -67,6 +72,8 @@ pub struct Snapshot {
     pub audio_codec: Option<String>,
     pub hardware_decoder: Option<String>,
     pub error: Option<String>,
+    /// The last `add_subtitle` request that failed.
+    pub failed_subtitle: Option<u64>,
 }
 
 pub struct Player {
@@ -74,7 +81,8 @@ pub struct Player {
     // the last mpv handle goes away.
     surface: Surface,
     events: Option<JoinHandle<()>>,
-    mpv: Arc<Mpv>,
+    /// Sends commands. The event thread reads its replies.
+    client: Arc<Mpv>,
     snapshot: Arc<Mutex<Snapshot>>,
     changed: async_channel::Receiver<()>,
 }
@@ -89,21 +97,22 @@ impl Player {
             ..Default::default()
         }));
         let (sender, changed) = async_channel::bounded(1);
+        let client = Arc::new(
+            mpv.create_client(Some("conduit_events"))
+                .map_err(mpv_error)?,
+        );
         let events = std::thread::Builder::new()
             .name("mpv-events".into())
             .spawn({
-                let client = mpv
-                    .create_client(Some("conduit_events"))
-                    .map_err(mpv_error)?;
-                let snapshot = snapshot.clone();
-                move || watch(client, &snapshot, &sender)
+                let (client, snapshot) = (client.clone(), snapshot.clone());
+                move || watch(&client, &snapshot, &sender)
             })?;
 
         mpv.command("loadfile", &[&source.url]).map_err(mpv_error)?;
         Ok(Self {
             surface,
             events: Some(events),
-            mpv,
+            client,
             snapshot,
             changed,
         })
@@ -124,9 +133,44 @@ impl Player {
         self.surface.place(bounds, window);
     }
 
+    /// Runs an mpv command without waiting for it. Some take as long as a
+    /// download, so the UI thread must never wait. Failures are logged.
     pub fn command(&self, name: &str, args: &[&str]) {
-        if let Err(error) = self.mpv.command(name, args) {
-            eprintln!("mpv {name} {args:?} failed: {error}");
+        self.send(0, name, args);
+    }
+
+    /// Downloads and selects a subtitle. `request` must be new and not 0. The
+    /// track list or `Snapshot::failed_subtitle` tells how it went.
+    pub fn add_subtitle(&self, request: u64, url: &str, title: &str, lang: &str) {
+        self.send(request, "sub-add", &[url, "select", title, lang]);
+    }
+
+    /// Stops a subtitle download, so it cannot replace a newer choice.
+    pub fn cancel_subtitle(&self, request: u64) {
+        unsafe { libmpv2_sys::mpv_abort_async_command(self.client.ctx.as_ptr(), request) };
+    }
+
+    fn send(&self, request: u64, name: &str, args: &[&str]) {
+        // mpv copies the arguments, so they only need to live for this call. A
+        // string with a NUL inside cannot be sent.
+        let Ok(words) = std::iter::once(&name)
+            .chain(args)
+            .map(|word| CString::new(*word))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return;
+        };
+        let mut words: Vec<_> = words.iter().map(|word| word.as_ptr()).collect();
+        words.push(std::ptr::null());
+        let status = unsafe {
+            libmpv2_sys::mpv_command_async(
+                self.client.ctx.as_ptr(),
+                request,
+                words.as_mut_ptr().cast(),
+            )
+        };
+        if status < 0 {
+            eprintln!("mpv did not accept {name}: {}", error_text(status));
         }
     }
 }
@@ -139,6 +183,11 @@ impl Drop for Player {
             let _ = events.join();
         }
     }
+}
+
+fn error_text(code: i32) -> String {
+    let text = unsafe { CStr::from_ptr(libmpv2_sys::mpv_error_string(code)) };
+    text.to_string_lossy().into_owned()
 }
 
 fn mpv_error(error: libmpv2::Error) -> anyhow::Error {
@@ -166,9 +215,19 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
             ("audio-channels", "auto-safe"),
             ("keep-open", "yes"),
             ("cache-pause-initial", "yes"),
+            // Refill this many seconds after running dry. With mpv's 1 second a
+            // slow source stops again right away.
+            ("cache-pause-wait", "3"),
             ("demuxer-max-bytes", "150MiB"),
             ("demuxer-max-back-bytes", "75MiB"),
             ("network-timeout", "30"),
+            // Servers drop long downloads. `%23%` is mpv's quoting: the next 23
+            // characters are one value, commas included.
+            (
+                "stream-lavf-o",
+                "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,\
+                 reconnect_on_http_error=%23%408,429,500,502,503,504,reconnect_delay_max=5",
+            ),
         ] {
             init.set_option(name, value)?;
         }
@@ -196,7 +255,7 @@ fn use_c_numeric_locale() {
 
 /// Runs until mpv shuts down. Wakes on the listed properties at once and polls
 /// the position four times a second, as the Electron player does.
-fn watch(client: Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Sender<()>) {
+fn watch(client: &Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Sender<()>) {
     use libmpv2_sys as sys;
     let handle = client.ctx.as_ptr();
     for name in [
@@ -212,6 +271,7 @@ fn watch(client: Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Sende
         };
     }
     let mut error = None;
+    let mut failed_subtitle = None;
     loop {
         let mut timeout = 0.25;
         loop {
@@ -223,14 +283,24 @@ fn watch(client: Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Sende
                 sys::mpv_event_id_MPV_EVENT_END_FILE => {
                     let end = unsafe { &*event.data.cast::<sys::mpv_event_end_file>() };
                     if end.reason == sys::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
-                        let message = unsafe { CStr::from_ptr(sys::mpv_error_string(end.error)) };
-                        error = Some(message.to_string_lossy().into_owned());
+                        error = Some(error_text(end.error));
+                    }
+                }
+                sys::mpv_event_id_MPV_EVENT_COMMAND_REPLY if event.error < 0 => {
+                    if event.reply_userdata == 0 {
+                        eprintln!("an mpv command failed: {}", error_text(event.error));
+                    } else {
+                        failed_subtitle = Some(event.reply_userdata);
                     }
                 }
                 _ => {}
             }
         }
-        let next = read_snapshot(&client, error.clone());
+        let next = Snapshot {
+            error: error.clone(),
+            failed_subtitle,
+            ..read_snapshot(client)
+        };
         let mut current = snapshot.lock();
         if *current != next {
             *current = next;
@@ -241,7 +311,7 @@ fn watch(client: Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Sende
     }
 }
 
-fn read_snapshot(mpv: &Mpv, error: Option<String>) -> Snapshot {
+fn read_snapshot(mpv: &Mpv) -> Snapshot {
     let text = |name: &str| {
         mpv.get_property::<String>(name)
             .ok()
@@ -264,6 +334,6 @@ fn read_snapshot(mpv: &Mpv, error: Option<String>) -> Snapshot {
         video_codec: text("video-format"),
         audio_codec: text("audio-codec-name"),
         hardware_decoder: text("hwdec-current").filter(|decoder| decoder != "no"),
-        error,
+        ..Default::default()
     }
 }

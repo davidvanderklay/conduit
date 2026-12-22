@@ -200,7 +200,7 @@ impl Conduit {
         cx.notify();
     }
 
-    /// Adds subtitles from add-ons once they answer. Playback does not wait.
+    /// Offers subtitles from add-ons once they answer. Playback does not wait.
     fn load_subtitles(&self, watching: &Watching, cx: &mut Context<Self>) {
         let (Page::Home(home, _), Some(player)) = (&self.page, &self.player) else {
             return;
@@ -218,7 +218,7 @@ impl Conduit {
                 .flat_map(Result::unwrap_or_default)
                 .filter(|subtitle| is_playable_stream_url(Some(&subtitle.url)))
                 .collect();
-            let _ = player.update(cx, |player, _| player.add_subtitles(&subtitles));
+            let _ = player.update(cx, |player, cx| player.offer_subtitles(subtitles, cx));
         })
         .detach();
     }
