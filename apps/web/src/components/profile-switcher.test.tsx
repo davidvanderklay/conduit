@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Profile } from "../lib/api"
-import { ProfileColorPicker, ProfileSwitcher } from "./profile-switcher"
+import { ProfileColorPicker, ProfileSwitcher, type CreateProfileValues } from "./profile-switcher"
 
 ;(
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -83,8 +84,7 @@ describe("ProfileSwitcher", () => {
     expect(onCreate).toHaveBeenCalledWith({
       name: "Taylor",
       isKids: false,
-      copyAddons: true,
-      usesPrimaryAddons: false,
+      addons: { action: "merge", sourceId: "profile-one" },
       avatarColor: "#FFC107",
       avatarUrl: null,
     })
@@ -129,16 +129,18 @@ describe("ProfileSwitcher", () => {
 
   function render(
     onSelect: (profileId: string) => void,
-    onCreate?: (values: { name: string; isKids: boolean; copyAddons: boolean }) => Promise<void>,
+    onCreate?: (values: CreateProfileValues) => Promise<void>,
   ) {
     act(() => {
       root.render(
-        <ProfileSwitcher
-          profiles={profiles}
-          activeProfile={profiles[0]!}
-          onSelect={onSelect}
-          onCreate={onCreate}
-        />,
+        <QueryClientProvider client={new QueryClient()}>
+          <ProfileSwitcher
+            profiles={profiles}
+            activeProfile={profiles[0]!}
+            onSelect={onSelect}
+            onCreate={onCreate}
+          />
+        </QueryClientProvider>,
       )
     })
   }

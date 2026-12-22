@@ -10,9 +10,11 @@ import io.ktor.client.request.post
 import io.ktor.client.request.patch
 import io.ktor.client.request.put
 import io.ktor.client.request.delete
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.plugins.timeout
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
@@ -77,6 +79,8 @@ data class ProfileSummary(
     val avatarColor: String? = null,
     val avatarUrl: String? = null,
     val homeRows: List<HomeRowSetting> = emptyList(),
+    /** The profile whose add-ons this one uses, null for its own, or [UNSUPPORTED_ADDON_SOURCE]. */
+    val addonSourceProfileId: String? = UNSUPPORTED_ADDON_SOURCE,
 )
 
 @Serializable
@@ -882,13 +886,14 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
 
     suspend fun createProfile(
         baseUrl: String, token: String, householdId: String, name: String,
-        isKids: Boolean, usesPrimaryAddons: Boolean, avatarColor: String?, avatarUrl: String?,
+        isKids: Boolean, addons: JsonObject, avatarColor: String?, avatarUrl: String?,
     ): ProfileSummary {
         val response = client.post("$baseUrl/v1/households/$householdId/profiles") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
-                put("name", name.trim()); put("isKids", isKids); put("usesPrimaryAddons", usesPrimaryAddons); avatarColor?.let { put("avatarColor", it) }
+                put("name", name.trim()); put("isKids", isKids); avatarColor?.let { put("avatarColor", it) }
                 avatarUrl?.let { put("avatarUrl", it) }
+                addons.forEach { (key, value) -> put(key, value) }
             })
         }
         if (!response.status.isSuccess()) throw ServerRequestException("Profile creation returned HTTP ${response.status.value}", response.status.value)
@@ -897,17 +902,40 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
 
     suspend fun updateProfile(
         baseUrl: String, token: String, profileId: String, name: String,
-        isKids: Boolean, usesPrimaryAddons: Boolean, avatarColor: String?, avatarUrl: String?,
+        isKids: Boolean, avatarColor: String?, avatarUrl: String?,
     ): ProfileSummary {
         val response = client.patch("$baseUrl/v1/profiles/$profileId") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
-                put("name", name.trim()); put("isKids", isKids); put("usesPrimaryAddons", usesPrimaryAddons); if (avatarColor == null) put("avatarColor", kotlinx.serialization.json.JsonNull) else put("avatarColor", avatarColor)
+                put("name", name.trim()); put("isKids", isKids); if (avatarColor == null) put("avatarColor", kotlinx.serialization.json.JsonNull) else put("avatarColor", avatarColor)
                 if (avatarUrl == null) put("avatarUrl", kotlinx.serialization.json.JsonNull) else put("avatarUrl", avatarUrl)
             })
         }
         if (!response.status.isSuccess()) throw ServerRequestException("Profile update returned HTTP ${response.status.value}", response.status.value)
         return response.body<ProfileResponse>().profile
+    }
+
+    suspend fun addonCount(baseUrl: String, token: String, profileId: String): Int {
+        val response = client.get("$baseUrl/v1/profiles/$profileId/addons") { bearerAuth(token) }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Add-on list")
+        return response.body<AddonsResponse>().addons.size
+    }
+
+    /** Links, copies, or with a null [choice] stops linking. */
+    suspend fun applyAddonChoice(baseUrl: String, token: String, profileId: String, choice: AddonChoice?, profiles: List<ProfileSummary>) {
+        val copy = choice != null && choice.action != AddonAction.Link
+        val url = "$baseUrl/v1/profiles/$profileId"
+        val response = client.request(if (copy) "$url/addons/copy" else url) {
+            method = if (copy) HttpMethod.Post else HttpMethod.Patch
+            bearerAuth(token); contentType(ContentType.Application.Json)
+            setBody(
+                if (copy) buildJsonObject {
+                    put("sourceProfileId", choice.sourceId)
+                    put("mode", if (choice.action == AddonAction.Replace) "replace" else "merge")
+                } else addonLinkFields(choice?.sourceId, profiles),
+            )
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Add-on change")
     }
 
     suspend fun updateHomeRows(baseUrl: String, token: String, profileId: String, homeRows: List<HomeRowSetting>): ProfileSummary {
@@ -959,12 +987,14 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         if (!response.status.isSuccess()) throw profileTransferError(response)
     }
 
-    private suspend fun profileTransferError(response: HttpResponse): ServerRequestException {
+    private suspend fun profileTransferError(response: HttpResponse) = serverMessage(response, "Profile transfer")
+
+    private suspend fun serverMessage(response: HttpResponse, action: String): ServerRequestException {
         val body = response.bodyAsText()
         val message = runCatching {
             Json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.contentOrNull
         }.getOrNull()
-        return ServerRequestException(message ?: "Profile transfer returned HTTP ${response.status.value}", response.status.value)
+        return ServerRequestException(message ?: "$action returned HTTP ${response.status.value}", response.status.value)
     }
 
     suspend fun installAddon(baseUrl: String, token: String, profileId: String, rawUrl: String) {
