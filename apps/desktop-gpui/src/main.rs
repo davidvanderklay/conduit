@@ -42,6 +42,7 @@ mod subtitle_sync;
 mod theme;
 mod torrent;
 mod up_next;
+mod updates;
 mod video;
 
 use addons_page::{AddonsPage, Installed};
@@ -75,6 +76,7 @@ use std::{
     time::{Duration, Instant},
 };
 use theme::{alpha, icon};
+use updates::Updates;
 
 /// The interval the web player saves at.
 const SAVE_EVERY: Duration = Duration::from_secs(15);
@@ -100,6 +102,7 @@ struct Conduit {
     hovered: Option<&'static str>,
 }
 
+#[expect(clippy::large_enum_variant, reason = "there is only one page")]
 enum Page {
     Loading,
     SignIn(Entity<SignIn>),
@@ -116,22 +119,25 @@ enum Section {
     Library(Entity<LibraryPage>),
     Calendar(Entity<Calendar>),
     Addons(Entity<AddonsPage>),
+    Updates,
     Settings(Entity<SettingsPage>),
 }
 
 /// The sidebar's entries: icon and label.
-const SECTIONS: [(&str, &str); 6] = [
+const SECTIONS: [(&str, &str); 7] = [
     ("house", "Home"),
     ("compass", "Discover"),
     ("library", "Library"),
     ("calendar-days", "Calendar"),
     ("puzzle", "Add-ons"),
+    ("download", "Updates"),
     ("settings", "Settings"),
 ];
 /// Places in `SECTIONS` that other pages open.
 const DISCOVER: usize = 1;
 const ADDONS: usize = 4;
-const SETTINGS: usize = 5;
+const UPDATES: usize = 5;
+const SETTINGS: usize = 6;
 
 impl Section {
     /// Its place in `SECTIONS`.
@@ -142,6 +148,7 @@ impl Section {
             Self::Library(_) => 2,
             Self::Calendar(_) => 3,
             Self::Addons(_) => ADDONS,
+            Self::Updates => UPDATES,
             Self::Settings(_) => SETTINGS,
         }
     }
@@ -160,6 +167,7 @@ struct Account {
     queue: Entity<Queue>,
     library: Entity<Library>,
     search: Entity<Search>,
+    updates: Entity<Updates>,
 }
 
 /// Saves one playback's position to the server.
@@ -428,6 +436,8 @@ impl Conduit {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let home = cx.new(|cx| Home::new(&profile, library.clone(), posters.clone(), cx));
         let discover = cx.new(|cx| Discover::new(&library, posters.clone(), cx));
+        let updates = cx.new(|cx| Updates::new(api.clone(), &accounts.email, cx));
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         let account = Account {
             posters,
             discover,
@@ -438,6 +448,7 @@ impl Conduit {
             queue,
             library,
             search,
+            updates,
         };
         self.page = Page::Home(home, account);
         self.outdated = false;
@@ -610,6 +621,7 @@ impl Conduit {
                 .detach();
                 Section::Addons(page)
             }
+            UPDATES => Section::Updates,
             SETTINGS => {
                 let Account {
                     api,
@@ -998,6 +1010,12 @@ impl Conduit {
                         ),
                     ),
             );
+        let outdated = account.updates.read(cx).server_is_outdated().then(|| {
+            let details = div()
+                .id("server-outdated")
+                .on_click(cx.listener(|this, _, window, cx| this.navigate(UPDATES, window, cx)));
+            updates::outdated_banner(details)
+        });
         let hovered = self.hovered;
         let entry = |name: &'static str, label: &'static str, selected: bool| {
             let (glyph, fill) = if selected {
@@ -1047,9 +1065,21 @@ impl Conduit {
                     )
                 }))
         };
+        let update_count = account.updates.read(cx).count();
         let shown = (!searching).then(|| self.section.index());
         let sections = SECTIONS.iter().enumerate().map(|(index, (name, label))| {
+            let count = if index == UPDATES { update_count } else { 0 };
             entry(name, label, shown == Some(index))
+                .children((count > 0).then(|| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .text_size(px(10.))
+                        .line_height(px(15.))
+                        .text_color(theme::white())
+                        .child(count.to_string())
+                }))
                 .on_click(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)))
         });
         let sidebar = div()
@@ -1079,6 +1109,7 @@ impl Conduit {
                         Section::Library(library) => page.child(library.clone()),
                         Section::Calendar(calendar) => page.child(calendar.clone()),
                         Section::Addons(addons) => page.child(addons.clone()),
+                        Section::Updates => page.child(account.updates.clone()),
                         Section::Settings(settings) => page.child(settings.clone()),
                     }
                 }));
@@ -1138,6 +1169,7 @@ impl Conduit {
             .flex_col()
             .bg(theme::background())
             .child(header)
+            .children(outdated)
             .child(content)
             .children(drawer)
             .children(profile_menu)

@@ -187,6 +187,15 @@ pub fn loading(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// A moment as the server writes it, in this device's time zone.
+pub fn local_time(at: &str) -> String {
+    let Ok(at) = at.parse::<jiff::Timestamp>() else {
+        return at.to_owned();
+    };
+    let at = at.to_zoned(jiff::tz::TimeZone::system());
+    at.strftime("%b %-d, %Y, %-I:%M %p").to_string()
+}
+
 /// Something went wrong, but the page still works.
 pub fn error(text: SharedString) -> Div {
     div()

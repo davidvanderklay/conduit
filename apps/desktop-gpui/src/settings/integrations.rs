@@ -4,6 +4,7 @@ use super::{SettingsEvent, SettingsPage, info_row, labeled, sections, titled};
 use crate::{
     api::{Api, DeviceSignIn, Integration, IntegrationAuth, SignInStatus},
     input::{Kind, Submitted, TextField},
+    page,
     profiles::is_web_address,
     theme,
 };
@@ -374,18 +375,10 @@ fn status(integration: &Integration) -> String {
     };
     let name = &connection.account_name;
     match (&connection.last_synced_at, &connection.last_error) {
-        (Some(at), _) => format!("{name} · synced {}", local_time(at)),
+        (Some(at), _) => format!("{name} · synced {}", page::local_time(at)),
         (None, Some(_)) => name.clone(),
         (None, None) => format!("{name} · syncing"),
     }
-}
-
-fn local_time(at: &str) -> String {
-    let Ok(at) = at.parse::<jiff::Timestamp>() else {
-        return at.to_owned();
-    };
-    let at = at.to_zoned(jiff::tz::TimeZone::system());
-    at.strftime("%b %-d, %Y, %-I:%M %p").to_string()
 }
 
 fn code(sign_in: &DeviceSignIn) -> Div {

@@ -10,7 +10,7 @@ use crate::{
     queue::QueueItem,
     server,
     skip::{self, Segment},
-    store,
+    store, updates,
 };
 use anyhow::{Context as _, Result, bail};
 use conduit_core::{
@@ -483,6 +483,10 @@ impl Api {
         }
     }
 
+    pub fn server(&self) -> &str {
+        &self.session.server
+    }
+
     /// The server's address without the parts that are always the same.
     pub fn server_name(&self) -> &str {
         server::display_name(&self.session.server)
@@ -529,6 +533,20 @@ impl Api {
             email: bootstrap.user.email,
             profiles: profiles.collect(),
         })
+    }
+
+    /// The server's version. Only its owner may ask in a way that says so.
+    pub async fn server_status(&self) -> Result<updates::ServerStatus> {
+        match self.get("/v1/admin/updates".into()).await {
+            Ok(status) => Ok(status),
+            Err(_) => self.get("/v1/system/info".into()).await,
+        }
+    }
+
+    /// Has the server look for a new release.
+    pub async fn check_for_server_update(&self) -> Result<updates::ServerStatus> {
+        self.receive(self.request(Method::POST, "/v1/admin/updates/check"))
+            .await
     }
 
     /// Creates the household of a new account, with one profile.

@@ -32,6 +32,7 @@ colors! {
     zinc_100 = 0xf4f4f5,
     white = 0xffffff,
     black = 0x000000,
+    amber_100 = 0xfef3c6,
     amber_300 = 0xffd230,
     amber_400 = 0xffb900,
     amber_950 = 0x461901,

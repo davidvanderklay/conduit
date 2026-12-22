@@ -44,6 +44,7 @@ touch the Electron app's data:
 - `titles.json`: the audio, subtitles and subtitle delay picked per title
 - `preferences.json`: the settings of this device
 - `profile.json`: the profile that was open last
+- `updates.json`: the dismissed update notices
 
 ### Torrents
 
@@ -100,6 +101,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Settings | `preferences.ts`, `settings-view.tsx`, `migrate-settings.tsx` in `components` | not compared | reduced |
 | Trakt, Simkl and MDBList | `integrations.ts` | not compared | full, the server does the syncing |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
+| Versions and updates | `updates.ts`, `updates-view.tsx` in `components` | not compared | full for the server, this app has no releases |
 | Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
