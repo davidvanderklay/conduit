@@ -385,8 +385,6 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: wasm-pack
-      - name: Install macOS packaging dependencies
-        run: brew install pkg-config
       - run: pnpm install --frozen-lockfile
       - name: Download pinned libmpv
         run: pnpm --filter @conduit/desktop setup:macos
