@@ -376,6 +376,10 @@ impl PlayerView {
             paused: self.snapshot.paused,
         }));
         if self.snapshot.ended && !self.leaving {
+            if stopped_early(self.snapshot.position, self.snapshot.duration) {
+                self.error = Some("The connection was lost. Go back and try again.".into());
+                return cx.notify();
+            }
             let prompt = self.prompt.read(cx);
             let stop = prompt.up_next().is_none() || prompt.dismissed();
             if stop || up_next::then() != Then::Continue {
@@ -1132,6 +1136,11 @@ fn control_with(
         .child(glyph)
 }
 
+/// mpv also calls it the end when a source stops sending.
+fn stopped_early(position: f64, duration: f64) -> bool {
+    position < duration * 0.9
+}
+
 fn describe(snapshot: &Snapshot) -> String {
     let codecs = [&snapshot.video_codec, &snapshot.audio_codec]
         .into_iter()
@@ -1166,5 +1175,17 @@ pub fn format_time(seconds: f64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes}:{seconds:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_connection_is_not_the_end() {
+        assert!(stopped_early(83., 150.));
+        assert!(!stopped_early(149.5, 150.));
+        assert!(!stopped_early(12., 0.));
     }
 }
