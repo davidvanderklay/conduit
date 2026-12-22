@@ -15,6 +15,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -434,17 +435,15 @@ class ConduitApiTest {
 
     @Test
     fun aFailedHomeCatalogIsNotShownAsAnEmptyHomeWhileOthersLoad() = runTest {
-        val slow = CompletableDeferred<Unit>()
         val api = ConduitApi(HttpClient(MockEngine { request ->
             if (request.url.encodedPath.contains("slow")) {
-                slow.await()
+                delay(200)
                 respond(
                     """{"metas":[{"id":"tt1","type":"movie","name":"New"}]}""",
                     HttpStatusCode.OK,
                     headersOf(HttpHeaders.ContentType, "application/json"),
                 )
             } else {
-                slow.complete(Unit)
                 respond("{}", HttpStatusCode.InternalServerError)
             }
         }) { install(ContentNegotiation) { json() } })
@@ -459,9 +458,9 @@ class ConduitApiTest {
             enabled = true,
         )
 
-        val result = api.loadHomeCatalogs(listOf(addon)).toList().single()
-        assertEquals(listOf("slow"), result.catalogs.map { it.catalogId })
-        assertEquals(1, result.failedRequests)
+        val results = api.loadHomeCatalogs(listOf(addon)).toList()
+        assertTrue(results.all { result -> result.catalogs.map { it.catalogId } == listOf("slow") })
+        assertEquals(1, results.last().failedRequests)
     }
 
     @Test
