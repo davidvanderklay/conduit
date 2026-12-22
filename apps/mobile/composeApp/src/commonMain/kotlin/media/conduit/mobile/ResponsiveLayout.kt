@@ -1,7 +1,13 @@
 package media.conduit.mobile
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal const val TABLET_LAYOUT_MIN_WIDTH_DP = 600
@@ -25,3 +31,14 @@ internal class EqualColumns(private val count: Int) : GridCells {
 
 // Match the search field's height so large text never overlaps the page heading.
 internal fun mainTopBarHeight(fontScale: Float) = (48f + 20f * (fontScale - 1f).coerceAtLeast(0f)).dp
+
+/** Space between the status bar and the floating header. */
+internal val HeaderTopPadding = 6.dp
+
+/**
+ * Bottom edge of the floating header, measured from the top of the screen. Pages scroll under the header and
+ * status bar, so they add this to their content padding instead of insetting themselves.
+ */
+@Composable
+internal fun headerBottom(): Dp =
+    WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + HeaderTopPadding + mainTopBarHeight(LocalDensity.current.fontScale)
