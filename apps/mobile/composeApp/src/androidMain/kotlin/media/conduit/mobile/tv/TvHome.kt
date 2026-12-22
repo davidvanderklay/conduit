@@ -51,6 +51,7 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import media.conduit.mobile.ContinueWatchingCard
 import media.conduit.mobile.ContinueWatchingEntry
+import media.conduit.mobile.KeepHomeAtTop
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
 import media.conduit.mobile.MediaActionTarget
@@ -114,9 +115,15 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
     val catalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
     val posterWatches = rememberPosterWatches(remember(catalogs) { catalogs.flatMap { it.items } }, sync.snapshot, metadataCache)
     val hasRows = continueWatching.isNotEmpty() || catalogs.isNotEmpty()
-    LaunchedEffect(hasRows) {
-        if (hasRows && memory.key == null) firstTile.requestFocusWhenReady()
+    // Focus waits until Continue Watching is known, because that row comes first.
+    val ready = hasRows && loadedContinueWatching != null
+    LaunchedEffect(ready) {
+        if (ready && memory.key == null) firstTile.requestFocusWhenReady()
     }
+    KeepHomeAtTop(
+        listState,
+        rowKeys = listOf(continueWatching.isEmpty(), sync.offline, sync.issue != null, catalogError) + catalogs.map { it.key },
+    )
     // Enrich the hero after focus settles so fast scrolling does not fan out requests.
     LaunchedEffect(hero?.item?.id) {
         val focused = hero?.item ?: return@LaunchedEffect

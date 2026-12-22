@@ -80,13 +80,10 @@ internal fun HomeScreen(
     val posterWatches = rememberPosterWatches(
         remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,
     )
-    // Rows arrive in any order. Once scrolled, the list holds its place by row key. At the very top it
-    // stays at the top, so a first row that arrives late is not hidden above the screen.
-    val rowKeys = listOf(sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key }
-    DisposableEffect(rowKeys) {
-        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
-        onDispose { }
-    }
+    KeepHomeAtTop(
+        listState,
+        rowKeys = listOf(sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
+    )
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().statusBarsPadding(),
@@ -201,6 +198,18 @@ internal fun HomeScreen(
         },
         onMutation = onMutation,
     )
+}
+
+/**
+ * Home rows arrive in any order. Once scrolled, a list holds its place by row key. At the very top this
+ * keeps it at the top when [rowKeys] change, so a first row that arrives late is not hidden above the screen.
+ */
+@Composable
+internal fun KeepHomeAtTop(listState: LazyListState, rowKeys: List<Any?>) {
+    DisposableEffect(rowKeys) {
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
+        onDispose { }
+    }
 }
 
 /**
