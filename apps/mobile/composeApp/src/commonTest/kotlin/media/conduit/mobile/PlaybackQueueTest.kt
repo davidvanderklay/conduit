@@ -18,6 +18,17 @@ class PlaybackQueueTest {
     }
 
     @Test
+    fun skippingAFailedItemMovesOnThroughTheQueue() {
+        val failed = PlaybackIdentity("profile", first.mediaType, first.mediaId, first.videoId)
+
+        assertEquals(listOf(second), queueAfterSkip(listOf(first, second), failed, midPlay = false))
+        // It left the queue when it started, so the rest is what comes next.
+        assertEquals(listOf(second), queueAfterSkip(listOf(second), failed, midPlay = true))
+        assertEquals(null, queueAfterSkip(listOf(second), failed, midPlay = false))
+        assertEquals(null, queueAfterSkip(emptyList(), failed, midPlay = true))
+    }
+
+    @Test
     fun dragReordersWithoutDroppingItems() {
         val third = PlaybackQueueItem("series", "other", "s2e1", "Other")
 

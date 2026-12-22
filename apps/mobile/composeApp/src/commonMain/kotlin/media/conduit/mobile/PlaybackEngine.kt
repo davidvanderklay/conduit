@@ -1,5 +1,8 @@
 package media.conduit.mobile
 
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
+
 /** User-selectable Android engine mode. Automatic keeps Media3 as the primary path. */
 enum class AndroidPlaybackEngine(
     val label: String,
@@ -90,6 +93,55 @@ internal fun canFallbackToLibmpv(
 
 internal fun fallbackPositionMs(currentPositionMs: Long, requestedPositionMs: Long): Long =
     maxOf(currentPositionMs, requestedPositionMs).coerceAtLeast(0L)
+
+/** How far mpv may land from a requested position, and how close to the duration a real end is. */
+private const val MpvPositionToleranceMs = 30_000L
+
+/** How many playing states may miss a requested position before the stream clearly ignored the seek. */
+private const val MpvSeekChecks = 40
+
+/**
+ * mpv reports a lost source as a normal end of the video, after jumping to the end or to its last
+ * buffered part. This remembers where the viewer really was and turns that end into an error.
+ */
+internal class MpvSourceMonitor {
+    @Volatile private var positionMs = 0L
+    @Volatile private var seekChecksLeft = 0
+
+    fun reset(startPositionMs: Long) {
+        positionMs = startPositionMs
+        seekChecksLeft = 0
+    }
+
+    fun seekTo(targetMs: Long) {
+        positionMs = targetMs.coerceAtLeast(0L)
+        seekChecksLeft = MpvSeekChecks
+    }
+
+    fun seekBy(offsetMs: Long) = seekTo(positionMs + offsetMs)
+
+    fun check(next: PlaybackState): PlaybackState {
+        if (next.loading || next.error != null || next.durationMs <= 0) return next
+        val near = abs(next.positionMs - positionMs) < MpvPositionToleranceMs
+        val playing = next.playing && !next.buffering && !next.ended
+        if (!next.ended && (near || (playing && seekChecksLeft == 0))) {
+            positionMs = next.positionMs
+            seekChecksLeft = 0
+        } else if (playing) {
+            seekChecksLeft -= 1
+        }
+        return when {
+            !next.ended -> next.copy(positionMs = positionMs)
+            next.durationMs - positionMs < MpvPositionToleranceMs -> next
+            else -> next.copy(
+                positionMs = positionMs,
+                playing = false,
+                ended = false,
+                error = "This source stopped before the video ended.",
+            )
+        }
+    }
+}
 
 private val playbackUrlPattern = Regex("""(?i)\b(?:https?|rtmp|rtsp|file)://[^\s\"'<>]+""")
 private val sensitiveParameterPattern = Regex(

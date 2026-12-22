@@ -1861,7 +1861,7 @@ private fun BoxScope.PlaybackSessionHost(
     var miniDockedLeft by remember(request.identity, request.url) { mutableStateOf(false) }
     var miniDockedTop by remember(request.identity, request.url) { mutableStateOf(false) }
     var miniGestureActive by remember(request.identity, request.url) { mutableStateOf(false) }
-    var playbackHasStarted by remember(request.identity, request.url) { mutableStateOf(false) }
+    var playbackHasStarted by remember(session.sessionId, request.identity, request.url) { mutableStateOf(false) }
     var consumedQueueItemKey by remember(session.sessionId) { mutableStateOf<String?>(null) }
     var startupRecoveryRequested by remember(session.sessionId) { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2336,13 +2336,10 @@ private fun BoxScope.PlaybackSessionHost(
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(onClick = controller::retry) { Text("Retry") }
                                 OutlinedButton(onClick = controller::openSources) { Text("Choose source") }
-                                val failedQueued = snapshot?.queue?.firstOrNull { queued ->
-                                    queued.mediaId == session.targetIdentity?.mediaId && queued.videoId == session.targetIdentity?.videoId
-                                }
-                                if (failedQueued != null) {
+                                val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
+                                if (remaining != null) {
                                     OutlinedButton(onClick = {
                                         scope.launch {
-                                            val remaining = snapshot.queue.removeFromQueue(failedQueued.key)
                                             if (onMutation(ProfileMutation.SetQueue(remaining)).isSuccess) {
                                                 remaining.firstOrNull()?.let(controller::playQueueItem) ?: controller.close()
                                             }

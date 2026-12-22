@@ -169,6 +169,11 @@ actual fun NativePlayer(
     }
 
     val screenReader = LocalScreenReader.current
+    val sourceMonitor = remember(bridge) { MpvSourceMonitor() }
+    val seekTo: (Long) -> Unit = { position ->
+        sourceMonitor.seekTo(position)
+        bridge.seekTo(position)
+    }
     var controlsVisible by remember(bridge, loadId) { mutableStateOf(true) }
     val seekFeedback = remember(bridge, loadId) { DoubleTapSeekFeedback() }
     var dragging by remember(bridge, loadId) { mutableStateOf(false) }
@@ -216,6 +221,7 @@ actual fun NativePlayer(
             bridge.setAudioMixingEnabled(playbackTuning.mixAudioWithOtherApps)
             bridge.setSubtitlePreferences(preferredSubtitleLanguage, secondarySubtitleLanguage, subtitlesResolved, forcedSubtitlesOnly)
             bridge.setSubtitleDelay(subtitleDelayMs)
+            sourceMonitor.reset(startPositionMs)
             bridge.loadFile(
                 url = it,
                 loadId = loadId,
@@ -265,13 +271,13 @@ actual fun NativePlayer(
     LaunchedEffect(bridge, command?.sequence) {
         when (val next = command?.command) {
             is PlaybackCommand.PartyState -> {
-                next.seekMs?.let(bridge::seekTo)
+                next.seekMs?.let(seekTo)
                 bridge.setPlaybackSpeed(next.rate)
                 if (next.playing) bridge.play() else bridge.pause()
             }
             PlaybackCommand.Play -> bridge.play()
             PlaybackCommand.Pause -> bridge.pause()
-            is PlaybackCommand.SeekTo -> bridge.seekTo(next.positionMs.coerceAtLeast(0))
+            is PlaybackCommand.SeekTo -> seekTo(next.positionMs.coerceAtLeast(0))
             PlaybackCommand.EnterSystemPip -> bridge.startPictureInPicture()
             PlaybackCommand.RetryVideoOutput -> bridge.retryVideoOutput()
             null -> Unit
@@ -301,7 +307,7 @@ actual fun NativePlayer(
                 delay(50)
                 continue
             }
-            val next = PlaybackState(
+            val next = sourceMonitor.check(PlaybackState(
                 loading = bridge.getIsLoading(),
                 buffering = bridge.getIsBuffering(),
                 playing = bridge.getIsPlaying(),
@@ -318,7 +324,7 @@ actual fun NativePlayer(
                     bridge.getVideoWidth() > 0 &&
                     bridge.getVideoHeight() > 0 &&
                     bridge.getErrorMessage().isBlank(),
-            )
+            ))
             callback(next)
             val diagnosticState = "loading=${next.loading} buffering=${next.buffering} playing=${next.playing} " +
                 "positionMs=${next.positionMs} durationMs=${next.durationMs} video=${next.videoWidth}x${next.videoHeight} " +
@@ -420,6 +426,7 @@ actual fun NativePlayer(
                     onDoubleTap = { offset ->
                         val forwardTap = offset.x >= size.width / 2f
                         seekFeedback.record(forwardTap)
+                        sourceMonitor.seekBy(if (forwardTap) 10_000 else -10_000)
                         bridge.seekBy(if (forwardTap) 10_000 else -10_000)
                     },
                 )
@@ -508,7 +515,7 @@ actual fun NativePlayer(
                             draggedPosition = it.toLong()
                         },
                         onValueChangeFinished = {
-                            bridge.seekTo(draggedPosition)
+                            seekTo(draggedPosition)
                             positionMs = draggedPosition
                             dragging = false
                             controlsVisible = true

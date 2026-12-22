@@ -78,6 +78,15 @@ internal fun queueAfterPlaybackStarted(
     videoId: String,
 ): List<PlaybackQueueItem> = queue.filterNot { it.mediaId == mediaId && it.videoId == videoId }
 
+/**
+ * The queue after Skip item, or null when there is nothing to skip to. An item leaves the queue once it
+ * starts, so one that fails [midPlay] skips to whatever is queued next.
+ */
+internal fun queueAfterSkip(queue: List<PlaybackQueueItem>, failed: PlaybackIdentity?, midPlay: Boolean): List<PlaybackQueueItem>? {
+    val queued = queue.firstOrNull { it.mediaId == failed?.mediaId && it.videoId == failed.videoId }
+    return if (queued != null) queue.removeFromQueue(queued.key) else queue.takeIf { midPlay && it.isNotEmpty() }
+}
+
 internal fun nextQueuedItem(
     queue: List<PlaybackQueueItem>,
     mediaId: String,
