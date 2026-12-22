@@ -5,8 +5,8 @@ use crate::{
     input::{Kind, TextField},
     meta::media_type_label,
     page::{self, PADDING},
-    posters::Posters,
-    scrollbar::{gutter, scrollbar},
+    posters::{Place, Posters},
+    scrollbar::scrollbar,
     theme::{self, icon},
 };
 use anyhow::Result;
@@ -151,7 +151,7 @@ impl Search {
     }
 
     /// The part of the page below its header.
-    fn results(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+    fn results(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         if !can_search(&self.addons) {
             return page::message(
                 "search",
@@ -175,14 +175,13 @@ impl Search {
             };
             return page::message("search", format!("No results for “{}”", self.query), why);
         }
+        let width = page::width(&self.scroll, window);
         let mut top = page::TOP + page::HEADER;
-        // A fast wheel puts the offset past the end until the next layout.
-        let scrolled = f32::from((-self.scroll.offset().y).min(self.scroll.max_offset().y));
         let sections = found.sections.iter().enumerate().map(|(index, section)| {
             top += SECTION_TITLE;
-            let view = scrolled - top..scrolled + height - top;
+            let view = page::view(&self.scroll, top, window);
             let (grid, height) = self.posters.update(cx, |posters, cx| {
-                posters.grid(&section.items, width, view, cx)
+                posters.grid(&section.items, Place::Browse, width, view, cx)
             });
             top += height + SECTION_GAP;
             let title = div()
@@ -209,8 +208,6 @@ impl Search {
 
 impl Render for Search {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window.viewport_size();
-        let width = f32::from(size.width - gutter(&self.scroll)) - theme::SIDEBAR - PADDING * 2.;
         let page = div()
             .id("search")
             .size_full()
@@ -219,7 +216,7 @@ impl Render for Search {
             .px(px(PADDING))
             .pt(px(page::TOP))
             .child(self.header())
-            .child(self.results(width, size.height.into(), cx));
+            .child(self.results(window, cx));
         scrollbar("search-scrollbar", &self.scroll, page, window, cx).size_full()
     }
 }

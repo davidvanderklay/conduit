@@ -1,13 +1,53 @@
 //! What the pages have in common, as in `apps/web/src/components/ui`.
 
-use crate::theme::{self, alpha, icon};
-use gpui::{Div, IntoElement, SharedString, div, prelude::*, px, relative};
+use crate::{
+    scrollbar::gutter,
+    theme::{self, alpha, icon},
+};
+use gpui::{
+    Div, IntoElement, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px, relative,
+};
+use std::ops::Range;
 
 pub const PADDING: f32 = 24.;
 /// The space above a page's title.
 pub const TOP: f32 = 32.;
 /// The height of a `header`, with the space below it.
 pub const HEADER: f32 = 38. + 6. + 20. + 28.;
+
+/// The width between a scrolling page's paddings.
+pub fn width(scroll: &ScrollHandle, window: &Window) -> f32 {
+    f32::from(window.viewport_size().width - gutter(scroll)) - theme::SIDEBAR - PADDING * 2.
+}
+
+/// The part of a scrolling page on screen, measured from `top`.
+pub fn view(scroll: &ScrollHandle, top: f32, window: &Window) -> Range<f32> {
+    // A fast wheel puts the offset past either end until the next layout.
+    let scrolled = f32::from((-scroll.offset().y).clamp(px(0.), scroll.max_offset().y));
+    scrolled - top..scrolled + f32::from(window.viewport_size().height) - top
+}
+
+/// Turns to the previous or next page.
+pub fn turn_button(id: &'static str, name: &'static str, disabled: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(theme::zinc_800())
+        .map(|button| {
+            if disabled {
+                return button.opacity(0.4);
+            }
+            button
+                .cursor_pointer()
+                .hover(|button| button.border_color(theme::zinc_700()).bg(theme::zinc_900()))
+        })
+        .child(icon(name, px(18.)).text_color(theme::zinc_300()))
+}
 
 /// A page's title and a line about it, with `actions` on the right.
 pub fn header(

@@ -1,0 +1,371 @@
+//! One catalog at a time, as in `apps/web/src/components/discover-view.tsx`.
+
+use crate::{
+    api::Addon,
+    library::{self, Library},
+    meta::media_type_label,
+    page::{self, PADDING},
+    posters::{Place, Posters},
+    scrollbar::scrollbar,
+    select::{self, select},
+    theme,
+};
+use conduit_core::{CatalogDescriptor, CatalogItem};
+use gpui::{
+    Context, Entity, IntoElement, Render, ScrollHandle, SharedString, Task, Window, div, point,
+    prelude::*, px,
+};
+use std::{collections::HashSet, sync::Arc};
+
+/// More titles are fetched this far before the end.
+const AHEAD: f32 = 600.;
+const FOOTER: f32 = 112.;
+
+pub struct Discover {
+    addons: Arc<[Addon]>,
+    posters: Entity<Posters>,
+    /// The catalogs to choose from, each with its add-on.
+    catalogs: Vec<(usize, CatalogDescriptor)>,
+    /// The place of the shown one in `catalogs`.
+    chosen: usize,
+    genre: Option<String>,
+    items: Vec<CatalogItem>,
+    /// How many titles the add-on sent, which is where the next page starts.
+    received: usize,
+    /// The catalog may have more.
+    more: bool,
+    /// Replacing it cancels the previous request.
+    loading: Option<Task<()>>,
+    error: Option<SharedString>,
+    scroll: ScrollHandle,
+}
+
+impl Discover {
+    pub fn new(
+        library: &Entity<Library>,
+        posters: Entity<Posters>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&posters, |_, _, cx| cx.notify()).detach();
+        let addons = library.read(cx).addons();
+        let catalogs = addons
+            .iter()
+            .enumerate()
+            .flat_map(|(index, addon)| {
+                let catalogs = addon.manifest.catalogs.iter();
+                let catalogs = catalogs.filter(|catalog| is_browsable(catalog));
+                catalogs.map(move |catalog| (index, catalog.clone()))
+            })
+            .collect();
+        let mut discover = Self {
+            addons,
+            posters,
+            catalogs,
+            chosen: 0,
+            genre: None,
+            items: Vec::new(),
+            received: 0,
+            more: false,
+            loading: None,
+            error: None,
+            scroll: ScrollHandle::new(),
+        };
+        discover.choose(0, None, cx);
+        discover
+    }
+
+    /// Shows a catalog from its beginning.
+    fn choose(&mut self, catalog: usize, genre: Option<String>, cx: &mut Context<Self>) {
+        self.chosen = catalog;
+        let required = self.catalogs.get(catalog).and_then(|(_, catalog)| {
+            let genres = catalog.extra.iter().find(|extra| extra.name == "genre")?;
+            genres.options.first().filter(|_| genres.is_required)
+        });
+        self.genre = genre.or(required.cloned());
+        self.items.clear();
+        self.received = 0;
+        self.more = !self.catalogs.is_empty();
+        self.loading = None;
+        self.error = None;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let Some((addon, catalog)) = self.catalogs.get(self.chosen).cloned() else {
+            return;
+        };
+        let genre = self.genre.clone().map(|genre| ("genre", genre));
+        let skip = (self.received > 0).then(|| ("skip", self.received.to_string()));
+        let extras: Vec<_> = [genre, skip].into_iter().flatten().collect();
+        let addons = self.addons.clone();
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let addon = &addons[addon];
+            let result = addon
+                .catalog(&catalog.media_type, &catalog.id, extras)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = None;
+                match result {
+                    Ok(items) => {
+                        this.received += items.len();
+                        // An add-on without pages sends the same titles again.
+                        this.more = append(&mut this.items, items);
+                    }
+                    Err(error) => {
+                        this.more = false;
+                        this.error = Some(format!("{error:#}").into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn selects(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut types: Vec<&str> = Vec::new();
+        for (_, catalog) in &self.catalogs {
+            if !types.contains(&catalog.media_type.as_str()) {
+                types.push(&catalog.media_type);
+            }
+        }
+        let current = self.catalogs.get(self.chosen).map(|(_, catalog)| catalog);
+        let media_type = current.map_or("", |catalog| &catalog.media_type);
+        // The place of each type's first catalog.
+        let firsts: Vec<_> = types
+            .iter()
+            .filter_map(|kind| {
+                let mut catalogs = self.catalogs.iter();
+                catalogs.position(|(_, catalog)| catalog.media_type == *kind)
+            })
+            .collect();
+        let this = cx.weak_entity();
+        let type_select = select(
+            "discover-type",
+            types
+                .iter()
+                .map(|kind| media_type_label(kind).into())
+                .collect(),
+            types
+                .iter()
+                .position(|kind| *kind == media_type)
+                .unwrap_or(0),
+            types.is_empty(),
+            move |chosen, _, cx| {
+                let catalog = firsts[chosen];
+                let _ = this.update(cx, |this, cx| this.choose(catalog, None, cx));
+            },
+        );
+
+        let of_type: Vec<_> = (0..self.catalogs.len())
+            .filter(|index| self.catalogs[*index].1.media_type == media_type)
+            .collect();
+        let names = of_type.iter().map(|index| {
+            let (addon, catalog) = &self.catalogs[*index];
+            let name = catalog.name.clone();
+            let name = name.unwrap_or_else(|| readable(&catalog.id));
+            format!("{name} · {}", self.addons[*addon].manifest.name).into()
+        });
+        let names: Vec<SharedString> = names.collect();
+        let place = of_type.iter().position(|index| *index == self.chosen);
+        let this = cx.weak_entity();
+        let catalog_select = select(
+            "discover-catalog",
+            names,
+            place.unwrap_or(0),
+            of_type.is_empty(),
+            move |chosen, _, cx| {
+                let catalog = of_type[chosen];
+                let _ = this.update(cx, |this, cx| this.choose(catalog, None, cx));
+            },
+        );
+
+        let genres = genres(current);
+        let place = genres.iter().position(|(genre, _)| *genre == self.genre);
+        let labels = genres.iter().map(|(_, label)| label.clone().into());
+        let has_genres =
+            current.is_some_and(|catalog| catalog.extra.iter().any(|extra| extra.name == "genre"));
+        let (this, catalog) = (cx.weak_entity(), self.chosen);
+        let genre_select = select(
+            "discover-genre",
+            labels.collect(),
+            place.unwrap_or(0),
+            !has_genres,
+            move |chosen, _, cx| {
+                let genre = genres[chosen].0.clone();
+                let _ = this.update(cx, |this, cx| this.choose(catalog, genre, cx));
+            },
+        );
+        div()
+            .flex()
+            .gap(px(12.))
+            .child(type_select)
+            .child(catalog_select)
+            .child(genre_select)
+    }
+}
+
+impl Render for Discover {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let top = page::TOP + page::HEADER + select::HEIGHT + 36.;
+        let view = page::view(&self.scroll, top, window);
+        let width = page::width(&self.scroll, window);
+        let end = view.end;
+        let (grid, height) = self.posters.update(cx, |posters, cx| {
+            posters.grid(&self.items, Place::Browse, width, view, cx)
+        });
+        if self.more && self.loading.is_none() && end + AHEAD >= height {
+            self.load_more(cx);
+        }
+        let content = if self.catalogs.is_empty() {
+            page::message(
+                "compass",
+                "No catalogs yet",
+                "Install an add-on with catalogs to start discovering.",
+            )
+        } else if !self.items.is_empty() {
+            let footer = div()
+                .h(px(FOOTER))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.));
+            let footer = if self.loading.is_some() {
+                footer
+                    .text_size(px(14.))
+                    .text_color(theme::zinc_400())
+                    .child(theme::spinner(18., theme::amber_400()))
+                    .child("Loading more…")
+            } else if self.more {
+                footer
+            } else {
+                footer
+                    .text_size(px(12.))
+                    .text_color(theme::zinc_600())
+                    .child("You’ve reached the end")
+            };
+            div().child(grid).child(footer)
+        } else if self.loading.is_some() {
+            page::loading("Loading catalog…")
+        } else if self.error.is_none() {
+            page::message("film", "No titles", "This catalog returned no titles.")
+        } else {
+            div()
+        };
+        let page = div()
+            .id("discover")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(PADDING))
+            .py(px(page::TOP))
+            .child(page::header(
+                "Discover",
+                "Browse catalogs from your add-ons.",
+                div(),
+            ))
+            .child(self.selects(cx))
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| page::error(error).mt(px(36.))),
+            )
+            .child(content.mt(px(36.)));
+        scrollbar("discover-scrollbar", &self.scroll, page, window, cx).size_full()
+    }
+}
+
+/// Whether a catalog can be listed with nothing but a genre.
+fn is_browsable(catalog: &CatalogDescriptor) -> bool {
+    let mut extras = catalog.extra.iter();
+    extras.all(|extra| !extra.is_required || extra.name == "genre")
+}
+
+/// The genres to choose from, with their labels.
+fn genres(catalog: Option<&CatalogDescriptor>) -> Vec<(Option<String>, String)> {
+    let mut extras = catalog.into_iter().flat_map(|catalog| &catalog.extra);
+    let Some(genres) = extras.find(|extra| extra.name == "genre") else {
+        return vec![(None, "Not available".into())];
+    };
+    let all = (!genres.is_required).then(|| (None, "All genres".into()));
+    let options = genres.options.iter();
+    let options = options.map(|genre| (Some(genre.clone()), genre.clone()));
+    all.into_iter().chain(options).collect()
+}
+
+/// Adds the titles that are new. `false` when there were none.
+fn append(items: &mut Vec<CatalogItem>, page: Vec<CatalogItem>) -> bool {
+    let before = items.len();
+    let mut seen: HashSet<_> = items.iter().map(library::key).collect();
+    items.extend(
+        page.into_iter()
+            .filter(|item| seen.insert(library::key(item))),
+    );
+    items.len() > before
+}
+
+/// Turns the id "top-rated" into "Top Rated".
+fn readable(id: &str) -> String {
+    let words = id.split(['-', ' ']).map(|word| {
+        let mut letters = word.chars();
+        let first = letters.next().map(char::to_uppercase);
+        first
+            .into_iter()
+            .flatten()
+            .chain(letters)
+            .collect::<String>()
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn catalog(extra: serde_json::Value) -> CatalogDescriptor {
+        serde_json::from_value(json!({ "id": "list", "type": "movie", "extra": extra })).unwrap()
+    }
+
+    #[test]
+    fn the_genre_filter_follows_the_catalog() {
+        let labels = |catalog: Option<&CatalogDescriptor>| {
+            let genres = genres(catalog).into_iter();
+            genres.map(|(_, label)| label).collect::<Vec<_>>()
+        };
+        let genre = |required| json!([{ "name": "genre", "options": ["Drama", "Comedy"], "isRequired": required }]);
+        assert_eq!(labels(Some(&catalog(json!([])))), ["Not available"]);
+        let bare = catalog(json!([{ "name": "genre" }]));
+        assert_eq!(labels(Some(&bare)), ["All genres"]);
+        let optional = catalog(genre(false));
+        assert_eq!(labels(Some(&optional)), ["All genres", "Drama", "Comedy"]);
+        let required = catalog(genre(true));
+        assert_eq!(labels(Some(&required)), ["Drama", "Comedy"]);
+        assert!(is_browsable(&required));
+        assert!(!is_browsable(&catalog(
+            json!([{ "name": "search", "isRequired": true }])
+        )));
+    }
+
+    #[test]
+    fn a_page_without_new_titles_is_the_last() {
+        let page = |ids: &[&str]| {
+            let items = ids
+                .iter()
+                .map(|id| json!({ "id": id, "type": "movie", "name": id }));
+            let items = items.map(|item| serde_json::from_value(item).unwrap());
+            items.collect::<Vec<CatalogItem>>()
+        };
+        let mut items = Vec::new();
+        assert!(append(&mut items, page(&["a", "b", "a"])));
+        assert!(append(&mut items, page(&["b", "c"])));
+        assert!(!append(&mut items, page(&["b", "c"])));
+        assert!(!append(&mut items, page(&[])));
+        assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn ids_are_readable() {
+        assert_eq!(readable("top-rated"), "Top Rated");
+    }
+}

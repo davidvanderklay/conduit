@@ -5,6 +5,7 @@
 //! GPUI tasks.
 
 use crate::{
+    library,
     meta::{Meta, normalize_meta},
     queue::QueueItem,
     skip::{self, Segment},
@@ -14,7 +15,7 @@ use anyhow::{Context as _, Result, bail};
 use conduit_core::{
     AddonManifest, CatalogItem, ExtraArg, PlaybackSource, ResourceRequest, Stream,
     home::HomeRowSetting,
-    media::{Progress, is_playback_complete},
+    media::{self, Progress},
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -111,9 +112,82 @@ pub struct WatchProgress {
     pub playback_source: Option<PlaybackSource>,
 }
 
+impl WatchProgress {
+    pub fn watching(&self) -> Watching {
+        Watching {
+            canonical_title_id: self.core.canonical_title_id.clone(),
+            media_type: self.core.media_type.clone(),
+            media_id: self.core.media_id.clone(),
+            video_id: self.core.video_id.clone(),
+            name: self.name.clone(),
+            poster: self.poster.clone(),
+            video_title: self.video_title.clone(),
+            season: self.core.season,
+            episode: self.core.episode,
+            source: self.playback_source.clone(),
+        }
+    }
+}
+
+/// A title in the library. The core type holds the fields sorting needs.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryItem {
+    #[serde(flatten)]
+    pub core: media::LibraryItem,
+    pub poster: Option<String>,
+    pub background: Option<String>,
+    pub description: Option<String>,
+}
+
+impl LibraryItem {
+    /// An item the server has not confirmed yet.
+    pub fn new(item: &CatalogItem) -> Self {
+        Self {
+            core: media::LibraryItem {
+                id: item.id.clone(),
+                media_type: item.media_type.clone(),
+                name: item.name.clone(),
+                created_at: None,
+                updated_at: String::new(),
+            },
+            poster: item.poster.clone(),
+            background: item.background.clone(),
+            description: item.description.clone(),
+        }
+    }
+
+    pub fn key(&self) -> library::Key {
+        (self.core.media_type.clone(), self.core.id.clone())
+    }
+
+    pub fn catalog_item(&self) -> CatalogItem {
+        CatalogItem {
+            id: self.core.id.clone(),
+            media_type: self.core.media_type.clone(),
+            name: self.core.name.clone(),
+            poster: self.poster.clone(),
+            background: self.background.clone(),
+            description: self.description.clone(),
+        }
+    }
+}
+
+/// A position to save. The server keeps the one with the highest sequence of a
+/// session.
+pub struct Checkpoint {
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub watched: bool,
+    pub session: Arc<str>,
+    pub sequence: u32,
+}
+
 /// What is being watched, as progress rows record it.
 #[derive(Debug, Clone)]
 pub struct Watching {
+    /// How the server knows the title across add-ons, once it does.
+    pub canonical_title_id: Option<String>,
     pub media_type: String,
     pub media_id: String,
     pub video_id: String,
@@ -242,14 +316,14 @@ impl Api {
         &self,
         profile: &str,
         watching: Watching,
-        (position_ms, duration_ms): (i64, i64),
-        (session, sequence): (Arc<str>, u32),
+        checkpoint: Checkpoint,
     ) -> Result<()> {
         let body = json!({
             "operationId": uuid::Uuid::new_v4(),
             "operation": {
                 "type": "upsert",
                 "identity": {
+                    "canonicalTitleId": watching.canonical_title_id,
                     "mediaType": watching.media_type,
                     "mediaId": watching.media_id,
                     "videoId": watching.video_id,
@@ -259,18 +333,47 @@ impl Api {
                 "name": watching.name,
                 "poster": watching.poster,
                 "videoTitle": watching.video_title,
-                "positionMs": position_ms,
-                "durationMs": duration_ms,
-                "watched": is_playback_complete(position_ms, duration_ms),
+                "positionMs": checkpoint.position_ms,
+                "durationMs": checkpoint.duration_ms,
+                "watched": checkpoint.watched,
                 "playbackSource": watching.source,
-                "checkpointSessionId": &*session,
-                "checkpointSequence": sequence,
+                "checkpointSessionId": &*checkpoint.session,
+                "checkpointSequence": checkpoint.sequence,
             },
         });
         let body = without_nulls(body);
         let path = format!("/v1/profiles/{profile}/progress/operations");
-        let request = self.request(Method::POST, &path).json(&body);
-        on_runtime(async move { check(request.send().await?).await.map(drop) }).await
+        self.send(self.request(Method::POST, &path).json(&body))
+            .await
+    }
+
+    pub async fn library(&self, profile: &str) -> Result<Vec<LibraryItem>> {
+        let library: Value = self.get(format!("/v1/profiles/{profile}/library")).await?;
+        Ok(entries(library, "items"))
+    }
+
+    pub async fn add_to_library(
+        &self,
+        profile: &str,
+        item: &CatalogItem,
+        meta: Option<&Meta>,
+    ) -> Result<()> {
+        let body = without_nulls(json!({
+            "name": item.name,
+            "poster": item.poster,
+            "background": item.background,
+            "description": item.description,
+            "releaseInfo": meta.and_then(|meta| meta.release_info.as_ref()),
+            "runtime": meta.and_then(|meta| meta.runtime.as_ref()),
+        }));
+        let path = library_path(profile, item);
+        self.send(self.request(Method::PUT, &path).json(&body))
+            .await
+    }
+
+    pub async fn remove_from_library(&self, profile: &str, item: &CatalogItem) -> Result<()> {
+        let path = library_path(profile, item);
+        self.send(self.request(Method::DELETE, &path)).await
     }
 
     pub async fn queue(&self, profile: &str) -> Result<Vec<QueueItem>> {
@@ -281,8 +384,7 @@ impl Api {
     pub async fn save_queue(&self, profile: &str, items: &[QueueItem]) -> Result<()> {
         let path = format!("/v1/profiles/{profile}/queue");
         let request = self.request(Method::PUT, &path);
-        let request = request.json(&json!({ "items": items }));
-        on_runtime(async move { check(request.send().await?).await.map(drop) }).await
+        self.send(request.json(&json!({ "items": items }))).await
     }
 
     /// Where an episode's intro, recap and outro are.
@@ -296,10 +398,27 @@ impl Api {
             .bearer_auth(&self.session.token)
     }
 
+    async fn send(&self, request: RequestBuilder) -> Result<()> {
+        on_runtime(async move { check(request.send().await?).await.map(drop) }).await
+    }
+
     async fn get<T: DeserializeOwned + Send + 'static>(&self, path: String) -> Result<T> {
         let request = self.request(Method::GET, &path);
         on_runtime(async move { Ok(check(request.send().await?).await?.json().await?) }).await
     }
+}
+
+fn library_path(profile: &str, item: &CatalogItem) -> String {
+    let (kind, id) = (path_segment(&item.media_type), path_segment(&item.id));
+    format!("/v1/profiles/{profile}/library/{kind}/{id}")
+}
+
+fn path_segment(text: &str) -> String {
+    let mut url = Url::parse("http://server").expect("a valid address");
+    if let Ok(mut path) = url.path_segments_mut() {
+        path.push(text);
+    }
+    url.path().trim_start_matches('/').to_owned()
 }
 
 impl Addon {
@@ -328,20 +447,32 @@ impl Addon {
 
     /// Searches one catalog. A slow add-on must not hold up the others.
     pub async fn search(&self, kind: &str, id: &str, query: &str) -> Result<Vec<CatalogItem>> {
-        let extras = vec![ExtraArg {
-            name: "search".into(),
-            value: query.into(),
-        }];
-        let limit = Duration::from_secs(8);
-        let response = self.request("catalog", kind, id, extras, limit).await?;
-        Ok(entries(response, "metas"))
+        let extras = vec![("search", query.to_owned())];
+        self.list(kind, id, extras, Duration::from_secs(8)).await
     }
 
-    pub async fn catalog(&self, media_type: &str, id: &str) -> Result<Vec<CatalogItem>> {
-        Ok(entries(
-            self.resource("catalog", media_type, id).await?,
-            "metas",
-        ))
+    async fn list(
+        &self,
+        media_type: &str,
+        id: &str,
+        extras: Vec<(&str, String)>,
+        timeout: Duration,
+    ) -> Result<Vec<CatalogItem>> {
+        let extras = extras.into_iter().map(|(name, value)| ExtraArg {
+            name: name.into(),
+            value,
+        });
+        let response = self.request("catalog", media_type, id, extras.collect(), timeout);
+        Ok(entries(response.await?, "metas"))
+    }
+
+    pub async fn catalog(
+        &self,
+        media_type: &str,
+        id: &str,
+        extras: Vec<(&str, String)>,
+    ) -> Result<Vec<CatalogItem>> {
+        self.list(media_type, id, extras, REQUEST_TIMEOUT).await
     }
 
     pub async fn streams(&self, media_type: &str, video_id: &str) -> Result<Vec<Stream>> {
@@ -460,6 +591,12 @@ mod tests {
         ] {
             assert!(normalize_server_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn ids_stay_one_part_of_an_address() {
+        assert_eq!(path_segment("tt123:1"), "tt123:1");
+        assert_eq!(path_segment("a/b?c d"), "a%2Fb%3Fc%20d");
     }
 
     #[test]

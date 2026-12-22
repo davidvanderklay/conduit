@@ -1,21 +1,22 @@
 //! Posters, which every page that lists titles shows alike.
 
 use crate::{
-    api::WatchProgress,
+    home::progress_line,
     images::artwork,
+    library::{self, Library},
     menu,
     queue::{self, Queue, QueueItem},
     theme::{self, alpha, icon},
 };
 use conduit_core::{
     CatalogItem,
-    media::{PosterWatchState, poster_watch_state},
+    media::{PosterWatchState, Progress},
 };
 use gpui::{
-    Anchor, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, SharedString, Stateful, div,
-    prelude::*, px,
+    Anchor, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, SharedString, Stateful,
+    div, prelude::*, px,
 };
-use std::{ops::Range, rc::Rc};
+use std::ops::Range;
 
 pub const GAP: f32 = 12.;
 const ROW_GAP: f32 = 24.;
@@ -41,44 +42,32 @@ pub enum Start {
     Automatic,
 }
 
+/// Where a poster is, which decides its menu and what a click does.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    /// In a row, with one line for the title.
+    Home,
+    Browse,
+    /// Shows how far a title was watched, and plays on from there.
+    Library,
+}
+
 /// What the posters of all pages share.
 pub struct Posters {
     queue: Entity<Queue>,
-    progress: Rc<[WatchProgress]>,
+    library: Entity<Library>,
 }
 
 impl EventEmitter<OpenTitle> for Posters {}
 
 impl Posters {
-    pub fn new(queue: Entity<Queue>) -> Self {
-        Self {
-            queue,
-            progress: Rc::new([]),
-        }
+    pub fn new(queue: Entity<Queue>, library: Entity<Library>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        Self { queue, library }
     }
 
     pub fn queue(&self) -> Entity<Queue> {
         self.queue.clone()
-    }
-
-    /// Everything the profile watched, which decides the badges.
-    pub fn progress(&self) -> Rc<[WatchProgress]> {
-        self.progress.clone()
-    }
-
-    pub fn set_progress(&mut self, progress: Vec<WatchProgress>, cx: &mut Context<Self>) {
-        self.progress = progress.into();
-        cx.notify();
-    }
-
-    fn watch_state(&self, item: &CatalogItem) -> PosterWatchState {
-        let rows: Vec<_> = self
-            .progress
-            .iter()
-            .filter(|row| row.core.media_id == item.id)
-            .map(|row| row.core.clone())
-            .collect();
-        poster_watch_state(&rows, &item.media_type, &item.id, &[])
     }
 
     /// A poster with its title, and a menu that shows on hover.
@@ -86,41 +75,105 @@ impl Posters {
         &self,
         id: impl Into<ElementId>,
         item: &CatalogItem,
+        place: Place,
         width: f32,
-        title_lines: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let open = OpenTitle {
+        let details = OpenTitle {
             item: item.clone(),
             video_id: None,
             start: Start::Browse,
         };
+        let title_lines = if place == Place::Home { 1 } else { 2 };
+        let library = self.library.read(cx);
+        let key = library::key(item);
+        let rows = library.progress(&key).iter().map(|row| &row.core);
+        let rows = rows.filter(|_| place == Place::Library);
+        let latest = rows.clone().next();
+        let mut started = rows.filter(|row| !row.watched && row.position_ms >= 1000);
+        let open = match started.next() {
+            Some(row) => OpenTitle {
+                video_id: Some(row.video_id.clone()),
+                start: Start::Saved,
+                ..details.clone()
+            },
+            None => details.clone(),
+        };
+        let fraction = latest.filter(|row| row.duration_ms > 0).map_or(0., |row| {
+            (row.position_ms as f32 / row.duration_ms as f32).min(1.)
+        });
+        let resumable = latest.is_some_and(is_well_started);
+        let outdated =
+            place == Place::Library && library.looked_up(&key) && library.meta(&key).is_none();
         let for_menu = open.clone();
         let dots = menu_button("menu", "poster").on_click(cx.listener(
             move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let item = QueueItem::new(&for_menu.item, None);
-                let mut items = queue::menu_items(&this.queue, item, true, cx);
-                items.push(open_item(&cx.entity(), "Details", "info", for_menu.clone()));
+                let posters = cx.entity();
+                let item = QueueItem::new(&details.item, None);
+                let queue = queue::menu_items(&this.queue, item, true, cx);
+                let details = open_item(&posters, "Details", "info", details.clone());
+                let (mark, save) = library_items(&this.library, &for_menu.item, place, cx);
+                let mut items = Vec::new();
+                if place == Place::Library {
+                    items.push(open_item(&posters, "Play", "play", for_menu.clone()));
+                    items.extend([details, mark]);
+                    items.extend(queue);
+                    items.extend(save);
+                } else {
+                    items.push(mark);
+                    items.extend(save);
+                    items.extend(queue);
+                    items.push(details);
+                }
                 menu::open(event.position(), Anchor::BottomRight, items, window, cx);
             },
         ));
+        let state = self
+            .library
+            .update(cx, |library, cx| library.watch_state(item, cx));
         let title = div()
             .flex_1()
             .min_w_0()
-            .line_clamp(title_lines)
-            .text_ellipsis()
             .text_size(px(14.))
             .line_height(px(TITLE_LINE))
             .font_weight(theme::MEDIUM)
-            .child(SharedString::from(item.name.clone()));
+            .child(
+                div()
+                    .line_clamp(if outdated { 1 } else { title_lines })
+                    .text_ellipsis()
+                    .child(SharedString::from(item.name.clone())),
+            )
+            .when(outdated, |title| {
+                title.child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .text_color(theme::amber_400())
+                        .child("Using saved details · source unavailable"),
+                )
+            });
         div()
             .id(id)
             .group("poster")
             .w(px(width))
             .cursor_pointer()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
-            .child(poster(item, (width, width * 1.5), self.watch_state(item)))
+            .child(
+                poster(item, (width, width * 1.5), state)
+                    .when(fraction > 0., |poster| {
+                        poster.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(12.))
+                                .overflow_hidden()
+                                .child(progress_line(fraction, 4.).absolute().bottom_0().w_full()),
+                        )
+                    })
+                    .when(resumable, |poster| poster.child(resume_mark())),
+            )
             .child(
                 div()
                     .mt(px(8.))
@@ -136,6 +189,7 @@ impl Posters {
     pub fn grid(
         &self,
         items: &[CatalogItem],
+        place: Place,
         width: f32,
         view: Range<f32>,
         cx: &mut Context<Self>,
@@ -150,7 +204,7 @@ impl Posters {
         let last = last.min(items.len());
         let cards = (first.min(last)..last).map(|index| {
             let (row, column) = (index / columns, index % columns);
-            self.card(index, &items[index], poster_width, 2, cx)
+            self.card(index, &items[index], place, poster_width, cx)
                 .absolute()
                 .top(px(row as f32 * row_height))
                 .left(px(column as f32 * (poster_width + GAP)))
@@ -158,6 +212,86 @@ impl Posters {
         let grid = div().relative().h(px(height)).children(cards);
         (grid, height)
     }
+}
+
+/// Whether enough was watched to offer going on.
+fn is_well_started(row: &Progress) -> bool {
+    let fraction = row.position_ms as f64 / row.duration_ms.max(1) as f64;
+    !row.watched && row.duration_ms > 0 && row.position_ms >= 30_000 && fraction < 0.9
+}
+
+/// Clicking anywhere on the poster resumes, so this is only a picture.
+fn resume_mark() -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("resume")
+                .size(px(56.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_2()
+                .border_color(alpha(theme::white(), 0.8))
+                .bg(alpha(theme::zinc_950(), 0.65))
+                .hover(|mark| {
+                    mark.bg(theme::emerald_500())
+                        .border_color(theme::emerald_400())
+                })
+                .child(icon("play", px(23.)).text_color(theme::white())),
+        )
+}
+
+/// The menu entries that mark a title as watched and that save it, if it can
+/// be saved.
+fn library_items(
+    library: &Entity<Library>,
+    item: &CatalogItem,
+    place: Place,
+    cx: &mut App,
+) -> (menu::Item, Option<menu::Item>) {
+    let complete = library.update(cx, |library, cx| library.watch_state(item, cx))
+        == PosterWatchState::Complete;
+    let key = library::key(item);
+    let (saved, loaded, busy) = {
+        let library = library.read(cx);
+        (
+            library.is_saved(&key),
+            library.items().is_some(),
+            library.is_busy(&key),
+        )
+    };
+    let entry = |label, icon, change: fn(&mut Library, &CatalogItem, &mut Context<Library>)| {
+        let (library, item) = (library.downgrade(), item.clone());
+        menu::Item::new(label, icon, move |_, cx| {
+            let _ = library.update(cx, |library, cx| change(library, &item, cx));
+        })
+        .disabled(busy)
+    };
+    let mark = match (item.media_type.as_str(), complete) {
+        ("series", true) => "Mark series unwatched",
+        ("series", false) => "Mark series watched",
+        (_, true) => "Mark unwatched",
+        (_, false) => "Mark watched",
+    };
+    let label = if saved {
+        "Remove from library"
+    } else {
+        "Add to library"
+    };
+    let mark = entry(mark, "check", Library::toggle_watched);
+    let save = if place == Place::Library {
+        entry(label, "trash-2", Library::toggle_saved).destructive()
+    } else {
+        entry(label, "bookmark", Library::toggle_saved)
+    };
+    let save = library::can_save(item).then(|| save.disabled(busy || !loaded));
+    (mark, save)
 }
 
 pub fn open_item(
@@ -173,7 +307,7 @@ pub fn open_item(
 }
 
 fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui::Div {
-    let badge = |color, name| {
+    let badge = |color, name, glyph| {
         div()
             .absolute()
             .top(px(8.))
@@ -184,7 +318,8 @@ fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui
             .items_center()
             .justify_center()
             .bg(color)
-            .child(icon(name, px(13.)).text_color(theme::zinc_950()))
+            .shadow_md()
+            .child(icon(name, px(14.)).text_color(glyph))
     };
     div()
         .relative()
@@ -216,8 +351,12 @@ fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui
                 }),
         )
         .children(match state {
-            PosterWatchState::Complete => Some(badge(theme::amber_400(), "check")),
-            PosterWatchState::Partial => Some(badge(theme::zinc_200(), "clock-3")),
+            PosterWatchState::Complete => {
+                Some(badge(theme::emerald_400(), "check", theme::emerald_950()))
+            }
+            PosterWatchState::Partial => {
+                Some(badge(theme::amber_400(), "minus", theme::amber_950()))
+            }
             PosterWatchState::Unwatched => None,
         })
 }

@@ -70,6 +70,10 @@ twice today, once in TypeScript and once in Kotlin.
 | Search across add-ons | `search.ts` | not compared | full |
 | Queue | `queue.ts`, `use-queue.ts` | `PlaybackQueue.kt` | full |
 | Up-next prompt and autoplay | `player-series.tsx`, `still-watching.ts` | not compared | reduced, always on and never asks "Still watching?" |
+| Library, watched state and marking | `library.ts`, `watch-actions.ts` | not compared | full, no import from Stremio or Nuvio |
+| Discover | `discover-view.tsx` in `components` | not compared | full |
+| Calendar | `calendar.ts` | not compared | none |
+| Switching profiles | `profile-preference.ts` | not compared | none, uses the first profile |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |

@@ -1,23 +1,22 @@
 //! Home: Continue Watching and one row per add-on catalog.
 
 use crate::{
-    api::{Addon, Api, Profile, WatchProgress, load_meta},
+    api::{Addon, Profile, WatchProgress},
     images::artwork,
+    library::{self, Library},
     menu,
     meta::{Meta, Video, catalog_title, continue_badge, now_ms, today},
     page::{self, PADDING},
-    posters::{GAP, OpenTitle, Posters, Start, menu_button, open_item, poster_columns},
+    posters::{GAP, OpenTitle, Place, Posters, Start, menu_button, open_item, poster_columns},
     queue::{self, QueueItem},
     scrollbar::{gutter, scrollbar},
     theme::{self, alpha},
 };
-use anyhow::Result;
 use conduit_core::{
     CatalogItem,
     home::{HomeCatalog, arrange_home_rows},
     media::{ContinueWatchingKind, continue_watching, group_continue_watching},
 };
-use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Entity, IntoElement, ListAlignment, ListState, Pixels,
     Point, Render, ScrollHandle, SharedString, Window, div, linear_color_stop, linear_gradient,
@@ -32,13 +31,10 @@ use std::{
 const CARD_WIDTH: f32 = 300.;
 
 pub struct Home {
-    api: Api,
-    profile: Arc<Profile>,
     addons: Arc<[Addon]>,
+    library: Entity<Library>,
     posters: Entity<Posters>,
     rows: Vec<Row>,
-    metas: HashMap<(String, String), Meta>,
-    candidates: Vec<WatchProgress>,
     continue_cards: Vec<ContinueCard>,
     continue_scroll: ScrollHandle,
     /// One entry for Continue Watching, then one per row. Rows without titles
@@ -70,35 +66,29 @@ struct ContinueCard {
 
 impl Home {
     pub fn new(
-        api: Api,
-        profile: Arc<Profile>,
-        addons: Arc<[Addon]>,
+        profile: &Profile,
+        library: Entity<Library>,
         posters: Entity<Posters>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
-        let rows = home_rows(&profile, &addons);
+        cx.observe(&library, |this, _, cx| this.update_continue_cards(cx))
+            .detach();
+        let addons = library.read(cx).addons();
+        let rows = home_rows(profile, &addons);
         let list = ListState::new(rows.len() + 1, ListAlignment::Top, px(400.)).measure_all();
         let mut home = Self {
-            api,
-            profile,
             addons,
+            library,
             posters,
             rows,
-            metas: HashMap::new(),
-            candidates: Vec::new(),
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
             list,
             error: None,
         };
         home.load_rows(cx);
-        home.refresh_progress(cx);
         home
-    }
-
-    pub fn addons(&self) -> Arc<[Addon]> {
-        self.addons.clone()
     }
 
     fn load_rows(&mut self, cx: &mut Context<Self>) {
@@ -107,7 +97,7 @@ impl Home {
             let (addon, media_type, id) =
                 (row.addon, row.media_type.clone(), row.catalog_id.clone());
             cx.spawn(async move |this, cx| {
-                let result = addons[addon].catalog(&media_type, &id).await;
+                let result = addons[addon].catalog(&media_type, &id, Vec::new()).await;
                 let _ = this.update(cx, |this, cx| {
                     let items = result.unwrap_or_else(|error| {
                         this.error = Some(format!("A row could not load: {error:#}").into());
@@ -124,68 +114,33 @@ impl Home {
         }
     }
 
-    /// Reloads what was watched. Called at start and after playback.
-    pub fn refresh_progress(&mut self, cx: &mut Context<Self>) {
-        let (api, profile, addons) = (self.api.clone(), self.profile.clone(), self.addons.clone());
-        cx.spawn(async move |this, cx| {
-            let result: Result<_> = async {
-                let candidates = api.progress(&profile.id, "continue", 50).await?;
-                Ok((candidates, api.progress(&profile.id, "status", 1000).await?))
+    fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
+        self.library.clone().update(cx, |library, cx| {
+            // Episode lists decide what comes next.
+            let items: Vec<_> = library.candidates().iter().map(catalog_item).collect();
+            for item in &items {
+                library.want(item, cx);
             }
-            .await;
-            let Ok(items) = this.update(cx, |this, cx| {
-                match result {
-                    Ok((candidates, progress)) => {
-                        this.candidates = candidates;
-                        this.posters
-                            .update(cx, |posters, cx| posters.set_progress(progress, cx));
-                    }
-                    Err(error) => this.error = Some(format!("{error:#}").into()),
-                }
-                this.update_continue_cards(cx);
-                this.candidates.iter().map(catalog_item).collect::<Vec<_>>()
-            }) else {
-                return;
-            };
-            // Episode lists decide what comes next, and arrive one by one.
-            let mut metas: FuturesUnordered<_> = items
-                .into_iter()
-                .map(|item| {
-                    let addons = addons.clone();
-                    async move { (load_meta(&addons, &item).await, item) }
-                })
-                .collect();
-            while let Some((meta, item)) = metas.next().await {
-                let Some(meta) = meta else { continue };
-                let updated = this.update(cx, |this, cx| {
-                    this.metas.insert((item.media_type, item.id), meta);
-                    this.update_continue_cards(cx);
-                });
-                if updated.is_err() {
-                    return;
-                }
-            }
-        })
-        .detach();
+            self.set_continue_cards(library);
+        });
+        self.list.splice(0..1, 1);
+        cx.notify();
     }
 
-    fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
-        let progress: Vec<_> = self
-            .candidates
-            .iter()
-            .map(|item| item.core.clone())
-            .collect();
+    fn set_continue_cards(&mut self, library: &Library) {
+        let candidates = library.candidates();
+        let progress: Vec<_> = candidates.iter().map(|item| item.core.clone()).collect();
         let (today, now) = (today(), now_ms());
-        let seen = self.posters.read(cx).progress();
         self.continue_cards = group_continue_watching(&progress)
             .into_iter()
             .filter_map(|index| {
-                let entry = &self.candidates[index];
-                let key = (entry.core.media_type.clone(), entry.core.media_id.clone());
-                let meta = self.metas.get(&key);
-                let watched: HashSet<String> = seen
+                let entry = &candidates[index];
+                let key = library::key(&catalog_item(entry));
+                let meta = library.meta(&key);
+                let watched: HashSet<String> = library
+                    .progress(&key)
                     .iter()
-                    .filter(|row| row.core.watched && row.core.media_id == entry.core.media_id)
+                    .filter(|row| row.core.watched)
                     .map(|row| row.core.video_id.clone())
                     .collect();
                 let videos = meta.map(Meta::core_videos).unwrap_or_default();
@@ -197,8 +152,6 @@ impl Home {
                     .then(|| continue_card(entry, meta, video, decision.kind))
             })
             .collect();
-        self.list.splice(0..1, 1);
-        cx.notify();
     }
 
     fn continue_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -275,8 +228,8 @@ impl Home {
 
         // Only the posters in view are built. Empty space stands in for the rest.
         let step = poster_width + GAP;
-        // A fast wheel puts the offset past the end until the next layout.
-        let scrolled = (-row.scroll.offset().x).min(row.scroll.max_offset().x);
+        // A fast wheel puts the offset past either end until the next layout.
+        let scrolled = (-row.scroll.offset().x).clamp(px(0.), row.scroll.max_offset().x);
         let first = (f32::from(scrolled) / step).floor().max(0.) as usize;
         let first = first.saturating_sub(1).min(items.len());
         let last = (first + columns + 3).min(items.len());
@@ -284,7 +237,7 @@ impl Home {
         let posters: Vec<_> = self.posters.update(cx, |posters, cx| {
             (first..last)
                 .map(|index| {
-                    let card = posters.card(index, &items[index], poster_width, 1, cx);
+                    let card = posters.card(index, &items[index], Place::Home, poster_width, cx);
                     card.flex_none().mr(px(GAP))
                 })
                 .collect()
@@ -316,15 +269,12 @@ impl Render for Home {
                 },
             ),
         );
+        let error = self.library.read(cx).error().or(self.error.clone());
         div()
             .size_full()
             .flex()
             .flex_col()
-            .children(
-                self.error
-                    .clone()
-                    .map(|error| page::error(error).mx(px(PADDING)).mt(px(16.))),
-            )
+            .children(error.map(|error| page::error(error).mx(px(PADDING)).mt(px(16.))))
             .child(scrollbar("home-scrollbar", &self.list, rows, window, cx).flex_1())
     }
 }

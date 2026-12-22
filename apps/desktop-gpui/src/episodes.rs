@@ -4,6 +4,7 @@ use crate::{
     api::WatchProgress,
     home::progress_line,
     images::artwork,
+    library::{self, Library, released_videos},
     menu,
     meta::{Video, display_date, is_released, season_label, seasons},
     queue::{self, Queue, QueueItem},
@@ -30,6 +31,7 @@ pub struct EpisodeList {
     /// The id of the episode being played.
     current: Option<String>,
     queue: Entity<Queue>,
+    library: Entity<Library>,
     scroll: ScrollHandle,
 }
 
@@ -39,7 +41,12 @@ pub struct Picked(pub usize);
 impl EventEmitter<Picked> for EpisodeList {}
 
 impl EpisodeList {
-    pub fn new(item: CatalogItem, queue: Entity<Queue>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        item: CatalogItem,
+        queue: Entity<Queue>,
+        library: Entity<Library>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         Self {
             item,
@@ -48,6 +55,7 @@ impl EpisodeList {
             season: 1,
             current: None,
             queue,
+            library,
             scroll: ScrollHandle::new(),
         }
     }
@@ -105,6 +113,34 @@ impl EpisodeList {
             let item = QueueItem::new(&self.item, Some(video));
             items.extend(queue::menu_items(&self.queue, item, is_released(video), cx));
         }
+        let season = released_videos(&self.videos, Some(video.season()));
+        let watched = |video: &Video| {
+            let mut rows = self.progress.iter();
+            rows.any(|row| row.core.watched && row.core.video_id == video.core.id)
+        };
+        let season_watched = !season.is_empty() && season.iter().all(watched);
+        let busy = self.library.read(cx).is_busy(&library::key(&self.item));
+        let mark = |label, watched: bool, videos: Vec<Video>| {
+            let (library, item) = (self.library.downgrade(), self.item.clone());
+            let icon = if watched { "check" } else { "rotate-ccw" };
+            let disabled = busy || videos.is_empty();
+            menu::Item::new(label, icon, move |_, cx| {
+                let _ = library.update(cx, |library, cx| {
+                    library.mark(&item, videos.clone(), watched, cx)
+                });
+            })
+            .disabled(disabled)
+        };
+        items.push(if watched(video) {
+            mark("Mark as unwatched", false, vec![video.clone()])
+        } else {
+            mark("Mark as watched", true, vec![video.clone()])
+        });
+        items.push(if season_watched {
+            mark("Mark season as unwatched", false, season)
+        } else {
+            mark("Mark season as watched", true, season)
+        });
         menu::open(at, Anchor::TopLeft, items, window, cx);
     }
 

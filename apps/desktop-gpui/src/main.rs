@@ -7,11 +7,14 @@ mod api;
 mod browser_sign_in;
 mod chrome;
 mod details;
+mod discover;
 mod episodes;
 mod home;
 mod images;
 mod input;
 mod languages;
+mod library;
+mod library_page;
 mod menu;
 mod meta;
 mod page;
@@ -21,6 +24,7 @@ mod queue;
 mod queue_panel;
 mod scrollbar;
 mod search;
+mod select;
 mod sign_in;
 mod skip;
 mod store;
@@ -29,16 +33,19 @@ mod up_next;
 mod video;
 
 use anyhow::{Context as _, Result};
-use api::{Addon, Api, Profile, Session, Watching};
-use conduit_core::{CatalogItem, playback::is_playable_stream_url};
+use api::{Addon, Api, Checkpoint, Profile, Session, Watching};
+use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
 use details::{Details, DetailsEvent, Playback};
+use discover::Discover;
 use futures::future::join_all;
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, IntoElement, Render,
     SharedString, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowOptions, div, prelude::*, px, size,
+    WindowOptions, deferred, div, prelude::*, px, size,
 };
 use home::Home;
+use library::Library;
+use library_page::{Browse, LibraryPage};
 use player::{Extras, PlayerEvent, PlayerView, Progress};
 use posters::{OpenTitle, Posters, Start};
 use queue::{Queue, QueueItem};
@@ -57,6 +64,7 @@ const SAVE_EVERY: Duration = Duration::from_secs(15);
 
 struct Conduit {
     page: Page,
+    section: Section,
     /// Covers the page while open.
     details: Option<Entity<Details>>,
     /// Covers everything while open.
@@ -64,6 +72,8 @@ struct Conduit {
     checkpoints: Option<Checkpoints>,
     /// The drawer over Home.
     queue_panel: Option<Entity<QueuePanel>>,
+    /// The sidebar entry under the mouse, which shows its label.
+    hovered: Option<&'static str>,
 }
 
 enum Page {
@@ -72,11 +82,41 @@ enum Page {
     Home(Entity<Home>, Account),
 }
 
+/// What the sidebar switches between.
+#[derive(Clone)]
+enum Section {
+    Home,
+    Discover,
+    Library(Entity<LibraryPage>),
+}
+
+/// The sidebar's entries: icon and label.
+const SECTIONS: [(&str, &str); 3] = [
+    ("house", "Home"),
+    ("compass", "Discover"),
+    ("library", "Library"),
+];
+
+impl Section {
+    /// Its place in `SECTIONS`.
+    fn index(&self) -> usize {
+        match self {
+            Self::Home => 0,
+            Self::Discover => 1,
+            Self::Library(_) => 2,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Account {
+    posters: Entity<Posters>,
+    /// Keeps its catalog while other pages are open.
+    discover: Entity<Discover>,
     api: Api,
     profile: Arc<Profile>,
     queue: Entity<Queue>,
+    library: Entity<Library>,
     search: Entity<Search>,
 }
 
@@ -93,10 +133,12 @@ impl Conduit {
     fn new(file: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = Self {
             page: Page::Loading,
+            section: Section::Home,
             details: None,
             player: None,
             checkpoints: None,
             queue_panel: None,
+            hovered: None,
         };
         menu::observe(cx);
         cx.observe_window_activation(window, |this, window, cx| {
@@ -104,6 +146,9 @@ impl Conduit {
                 && let Page::Home(_, account) = &this.page
             {
                 account.queue.update(cx, |queue, cx| queue.reload(cx));
+                account
+                    .library
+                    .update(cx, |library, cx| library.refresh(cx).detach());
             }
         })
         .detach();
@@ -185,36 +230,69 @@ impl Conduit {
             cx.notify();
         })
         .detach();
-        let posters = cx.new(|_| Posters::new(queue.clone()));
+        let library = cx.new(|cx| {
+            Library::new(
+                api.clone(),
+                profile.clone(),
+                addons.clone(),
+                queue.clone(),
+                cx,
+            )
+        });
+        let posters = cx.new(|cx| Posters::new(queue.clone(), library.clone(), cx));
         cx.subscribe_in(&posters, window, |this, _, open: &OpenTitle, window, cx| {
             this.show_details(open.clone(), window, cx);
         })
         .detach();
-        let search = cx.new(|cx| Search::new(addons.clone(), posters.clone(), cx));
+        let search = cx.new(|cx| Search::new(addons, posters.clone(), cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        let home = cx.new(|cx| Home::new(api.clone(), profile.clone(), addons, posters, cx));
+        let home = cx.new(|cx| Home::new(&profile, library.clone(), posters.clone(), cx));
+        let discover = cx.new(|cx| Discover::new(&library, posters.clone(), cx));
         let account = Account {
+            posters,
+            discover,
             api,
             profile,
             queue,
+            library,
             search,
         };
         self.page = Page::Home(home, account);
+        self.section = Section::Home;
+        cx.notify();
+    }
+
+    /// Opens one of `SECTIONS`, also from search results.
+    fn navigate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let account = account.clone();
+        account.search.update(cx, |search, cx| search.close(cx));
+        self.section = match index {
+            1 => Section::Discover,
+            2 => {
+                let Account {
+                    library, posters, ..
+                } = account;
+                let page = cx.new(|cx| LibraryPage::new(library, posters, cx));
+                cx.subscribe_in(&page, window, |this, _, _: &Browse, window, cx| {
+                    this.navigate(1, window, cx);
+                })
+                .detach();
+                Section::Library(page)
+            }
+            _ => Section::Home,
+        };
         cx.notify();
     }
 
     fn show_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
-        let Page::Home(home, account) = &self.page else {
+        let Page::Home(_, account) = &self.page else {
             return;
         };
-        let (account, addons) = (account.clone(), home.read(cx).addons());
-        let Account {
-            api,
-            profile,
-            queue,
-            ..
-        } = account;
-        let details = cx.new(|cx| Details::new(api, profile, addons, open, queue, cx));
+        let (library, queue) = (account.library.clone(), account.queue.clone());
+        let details = cx.new(|cx| Details::new(library, open, queue, cx));
         // A player on top keeps the keyboard.
         if self.player.is_none() {
             window.focus(&details.focus_handle(cx), cx);
@@ -347,16 +425,13 @@ impl Conduit {
     fn leave_video(&mut self, cx: &mut Context<Self>) {
         let saved = self.save_progress(cx);
         self.checkpoints = None;
-        let Page::Home(home, _) = &self.page else {
+        let Page::Home(_, account) = &self.page else {
             return;
         };
-        let (home, details) = (home.clone(), self.details.clone());
+        let library = account.library.clone();
         cx.spawn(async move |_, cx| {
             saved.await;
-            home.update(cx, |home, cx| home.refresh_progress(cx));
-            if let Some(details) = details {
-                details.update(cx, |details, cx| details.refresh_progress(cx));
-            }
+            library.update(cx, |library, cx| library.refresh(cx)).await;
         })
         .detach();
     }
@@ -382,10 +457,10 @@ impl Conduit {
 
     /// Offers subtitles from add-ons once they answer. Playback does not wait.
     fn load_subtitles(&self, watching: &Watching, cx: &mut Context<Self>) {
-        let (Page::Home(home, _), Some(player)) = (&self.page, &self.player) else {
+        let (Page::Home(_, account), Some(player)) = (&self.page, &self.player) else {
             return;
         };
-        let (addons, player) = (home.read(cx).addons(), player.downgrade());
+        let (addons, player) = (account.library.read(cx).addons(), player.downgrade());
         let (media_type, video_id) = (watching.media_type.clone(), watching.video_id.clone());
         cx.spawn(async move |_, cx| {
             let requests = addons
@@ -447,13 +522,19 @@ impl Conduit {
         checkpoints.sequence += 1;
         checkpoints.saved_at = Instant::now();
         let ms = |seconds: f64| (seconds * 1000.).round() as i64;
-        let position = (ms(latest.position), ms(latest.duration));
-        let order = (checkpoints.session.clone(), checkpoints.sequence);
+        let (position_ms, duration_ms) = (ms(latest.position), ms(latest.duration));
+        let checkpoint = Checkpoint {
+            position_ms,
+            duration_ms,
+            watched: is_playback_complete(position_ms, duration_ms),
+            session: checkpoints.session.clone(),
+            sequence: checkpoints.sequence,
+        };
         let (account, watching) = (account.clone(), checkpoints.watching.clone());
         cx.spawn(async move |_, _| {
             let saved = account
                 .api
-                .save_progress(&account.profile.id, watching, position, order)
+                .save_progress(&account.profile.id, watching, checkpoint)
                 .await;
             if let Err(error) = saved {
                 eprintln!("could not save progress: {error:#}");
@@ -549,16 +630,60 @@ impl Conduit {
                             .child(account.profile.name.clone()),
                     ),
             );
-        let item = |name: &'static str| {
+        let hovered = self.hovered;
+        let entry = |name: &'static str, label: &'static str, selected: bool| {
+            let (glyph, fill) = if selected {
+                (theme::amber_300(), alpha(theme::amber_400(), 0.15))
+            } else {
+                (theme::zinc_400(), alpha(theme::zinc_900(), 0.))
+            };
             div()
                 .id(name)
+                .relative()
                 .size(px(44.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(12.))
-                .child(icon(name, px(20.)).text_color(theme::zinc_400()))
+                .cursor_pointer()
+                .bg(fill)
+                .when(!selected, |entry| {
+                    entry.hover(|entry| entry.bg(theme::zinc_900()))
+                })
+                .child(icon(name, px(20.)).text_color(glyph))
+                .on_hover(cx.listener(move |this, hovered, _, cx| {
+                    if *hovered {
+                        this.hovered = Some(name);
+                    } else if this.hovered == Some(name) {
+                        this.hovered = None;
+                    }
+                    cx.notify();
+                }))
+                .children((hovered == Some(name)).then(|| {
+                    deferred(
+                        div()
+                            .absolute()
+                            .left(px(54.))
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(theme::zinc_700())
+                            .bg(theme::zinc_900())
+                            .shadow_xl()
+                            .whitespace_nowrap()
+                            .text_size(px(11.))
+                            .font_weight(theme::MEDIUM)
+                            .text_color(theme::zinc_100())
+                            .child(label),
+                    )
+                }))
         };
+        let shown = (!searching).then(|| self.section.index());
+        let sections = SECTIONS.iter().enumerate().map(|(index, (name, label))| {
+            entry(name, label, shown == Some(index))
+                .on_click(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)))
+        });
         let sidebar = div()
             .w(px(theme::SIDEBAR))
             .flex_none()
@@ -569,30 +694,10 @@ impl Conduit {
             .gap(px(8.))
             .border_r_1()
             .border_color(theme::zinc_800())
-            .child(if searching {
-                let search = account.search.clone();
-                item("house")
-                    .cursor_pointer()
-                    .hover(|item| item.bg(theme::zinc_900()))
-                    .on_click(move |_, _, cx| search.update(cx, |search, cx| search.close(cx)))
-            } else {
-                div()
-                    .id("house")
-                    .size(px(44.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(12.))
-                    .bg(alpha(theme::amber_400(), 0.15))
-                    .child(icon("house", px(20.)).text_color(theme::amber_300()))
-            })
-            // Not part of this prototype.
-            .children(["compass", "library", "calendar-days"].map(|name| item(name).opacity(0.4)))
+            .children(sections)
             .child(div().flex_1())
             .child(
-                item("log-out")
-                    .cursor_pointer()
-                    .hover(|item| item.bg(theme::zinc_900()))
+                entry("log-out", "Log out", false)
                     .on_click(cx.listener(|this, _, window, cx| this.sign_out(window, cx))),
             );
         let content =
@@ -603,9 +708,12 @@ impl Conduit {
                 .child(sidebar)
                 .child(div().flex_1().min_w_0().map(|page| {
                     if searching {
-                        page.child(account.search.clone())
-                    } else {
-                        page.child(home.clone())
+                        return page.child(account.search.clone());
+                    }
+                    match &self.section {
+                        Section::Home => page.child(home.clone()),
+                        Section::Discover => page.child(account.discover.clone()),
+                        Section::Library(library) => page.child(library.clone()),
                     }
                 }));
         let drawer = self.queue_panel.clone().map(|panel| {
@@ -692,7 +800,7 @@ impl Render for Conduit {
             .relative()
             .child(page)
             .children(self.notice(cx))
-            .children(menu::layer(cx));
+            .children(menu::layer(window, cx));
         chrome::frame("Conduit".into(), page, window)
     }
 }

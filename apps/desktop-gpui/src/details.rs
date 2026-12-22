@@ -2,9 +2,10 @@
 //! right.
 
 use crate::{
-    api::{Addon, Api, Profile, WatchProgress, Watching, load_meta},
+    api::{Addon, WatchProgress, Watching, load_meta},
     episodes::{EpisodeList, Picked, pill, rail},
     images::artwork,
+    library::{self, Library},
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
     player::format_time,
     posters::{OpenTitle, Start},
@@ -45,9 +46,8 @@ pub struct Playback {
 
 pub struct Details {
     focus: FocusHandle,
-    api: Api,
-    profile: Arc<Profile>,
     addons: Arc<[Addon]>,
+    library: Entity<Library>,
     open: OpenTitle,
     meta: Option<Meta>,
     loading: bool,
@@ -76,26 +76,27 @@ impl EventEmitter<DetailsEvent> for Details {}
 
 impl Details {
     pub fn new(
-        api: Api,
-        profile: Arc<Profile>,
-        addons: Arc<[Addon]>,
+        library: Entity<Library>,
         open: OpenTitle,
         queue: Entity<Queue>,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         let auto_resume = open.start == Start::Saved;
-        let episodes = cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), cx));
+        let episodes =
+            cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), library.clone(), cx));
         cx.subscribe(&episodes, |this, _, Picked(index), cx| {
             this.choose_episode(Some(*index), cx)
         })
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |this, _, cx| this.update_progress(cx))
+            .detach();
+        let addons = library.read(cx).addons();
         let mut details = Self {
             focus,
-            api,
-            profile,
             addons,
+            library,
             open,
             meta: None,
             loading: true,
@@ -116,17 +117,15 @@ impl Details {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let (api, profile) = (self.api.clone(), self.profile.clone());
+        // Another device may have watched on.
+        let refreshed = self.library.update(cx, |library, cx| library.refresh(cx));
         let (addons, item) = (self.addons.clone(), self.open.item.clone());
         cx.spawn(async move |this, cx| {
-            let (meta, progress) = futures::join!(
-                load_meta(&addons, &item),
-                api.progress(&profile.id, "status", 1000)
-            );
+            let (meta, ()) = futures::join!(load_meta(&addons, &item), refreshed);
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 this.meta = meta;
-                this.set_progress(progress.unwrap_or_default(), cx);
+                this.update_progress(cx);
                 let season = this.next_season();
                 let (item, videos) = (this.item(), this.videos());
                 this.episodes
@@ -151,25 +150,13 @@ impl Details {
         .detach();
     }
 
-    /// Reloads watched state after playback.
-    pub fn refresh_progress(&mut self, cx: &mut Context<Self>) {
-        let (api, profile) = (self.api.clone(), self.profile.clone());
-        cx.spawn(async move |this, cx| {
-            if let Ok(progress) = api.progress(&profile.id, "status", 1000).await {
-                let _ = this.update(cx, |this, cx| {
-                    this.set_progress(progress, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn set_progress(&mut self, mut progress: Vec<WatchProgress>, cx: &mut Context<Self>) {
-        progress.retain(|row| row.core.media_id == self.open.item.id);
-        self.progress = progress.clone();
+    fn update_progress(&mut self, cx: &mut Context<Self>) {
+        let key = library::key(&self.open.item);
+        self.progress = self.library.read(cx).progress(&key).to_vec();
+        let progress = self.progress.clone();
         self.episodes
             .update(cx, |list, cx| list.set_progress(progress, cx));
+        cx.notify();
     }
 
     fn videos(&self) -> Arc<[Video]> {
@@ -358,7 +345,10 @@ impl Details {
     fn resume_seconds(&self) -> f64 {
         self.progress_for(self.video_id())
             .filter(|row| !row.core.watched)
-            .map_or(0., |row| row.core.position_ms as f64 / 1000.)
+            .map_or(0., |row| {
+                let seconds = |ms| ms as f64 / 1000.;
+                resume_point(seconds(row.core.position_ms), seconds(row.core.duration_ms))
+            })
     }
 
     fn choose_episode(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
@@ -428,6 +418,7 @@ impl Details {
                 ..Default::default()
             },
             watching: Watching {
+                canonical_title_id: None,
                 media_type: self.open.item.media_type.clone(),
                 media_id: self.open.item.id.clone(),
                 video_id: self.video_id().to_owned(),
@@ -481,6 +472,51 @@ impl Details {
                     let item = item.clone();
                     this.queue
                         .update(cx, |queue, cx| queue.apply(action, item, cx));
+                })),
+        )
+    }
+
+    fn library_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let item = self.item();
+        let key = library::key(&item);
+        let library = self.library.read(cx);
+        library.items().filter(|_| library::can_save(&item))?;
+        let (name, label, color) = if library.is_saved(&key) {
+            ("check", "Remove from library", theme::amber_300())
+        } else {
+            ("plus", "Add to library", theme::zinc_100())
+        };
+        let glyph = icon(name, px(16.)).text_color(color);
+        Some(
+            theme::secondary_button("library-toggle", glyph)
+                .text_color(color)
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.library
+                        .update(cx, |library, cx| library.toggle_saved(&item, cx));
+                })),
+        )
+    }
+
+    /// Marks the shown episode as watched or not.
+    fn watched_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let video = self.video()?.clone();
+        let watched = self
+            .progress_for(&video.core.id)
+            .is_some_and(|row| row.core.watched);
+        let (name, label) = if watched {
+            ("rotate-ccw", "Mark unwatched")
+        } else {
+            ("check", "Mark watched")
+        };
+        let glyph = icon(name, px(16.)).text_color(theme::zinc_100());
+        Some(
+            theme::secondary_button("watched-toggle", glyph)
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (item, videos) = (this.item(), vec![video.clone()]);
+                    this.library
+                        .update(cx, |library, cx| library.mark(&item, videos, !watched, cx));
                 })),
         )
     }
@@ -799,9 +835,15 @@ impl Render for Details {
                             .flex_col()
                             .justify_end()
                             .child(self.summary())
-                            .children(
-                                self.queue_button(cx)
-                                    .map(|button| div().mt(px(20.)).flex().child(button)),
+                            .child(
+                                div()
+                                    .mt(px(20.))
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(8.))
+                                    .children(self.watched_button(cx))
+                                    .children(self.library_button(cx))
+                                    .children(self.queue_button(cx)),
                             ),
                     )
                     .child(
@@ -863,4 +905,29 @@ fn icon_button(id: &'static str, name: &'static str) -> Stateful<Div> {
         .bg(alpha(theme::black(), 0.25))
         .hover(|button| button.bg(theme::zinc_800()))
         .child(icon(name, px(20.)).text_color(theme::zinc_100()))
+}
+
+/// Where to go on from. The last seconds are not worth it: a title marked as
+/// watched and then unwatched is still at its end, and would finish at once.
+fn resume_point(position: f64, duration: f64) -> f64 {
+    if duration > 0. && position >= duration - 5. {
+        0.
+    } else {
+        position
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_is_not_a_place_to_resume_from() {
+        assert_eq!(resume_point(30., 60.), 30.);
+        assert_eq!(resume_point(54.9, 60.), 54.9);
+        assert_eq!(resume_point(55., 60.), 0.);
+        assert_eq!(resume_point(60., 60.), 0.);
+        assert_eq!(resume_point(30., 0.), 30.);
+        assert_eq!(resume_point(0., 3.), 0.);
+    }
 }
