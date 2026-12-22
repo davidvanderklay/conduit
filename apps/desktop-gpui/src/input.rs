@@ -19,12 +19,16 @@ actions!(input, [Cut, Copy, Paste, SelectAll]);
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some("TextField");
-    // `secondary` is Cmd on macOS and Ctrl elsewhere.
+    let [cut, copy, paste, select_all] = if MAC {
+        ["cmd-x", "cmd-c", "cmd-v", "cmd-a"]
+    } else {
+        ["ctrl-x", "ctrl-c", "ctrl-v", "ctrl-a"]
+    };
     cx.bind_keys([
-        KeyBinding::new("secondary-x", Cut, context),
-        KeyBinding::new("secondary-c", Copy, context),
-        KeyBinding::new("secondary-v", Paste, context),
-        KeyBinding::new("secondary-a", SelectAll, context),
+        KeyBinding::new(cut, Cut, context),
+        KeyBinding::new(copy, Copy, context),
+        KeyBinding::new(paste, Paste, context),
+        KeyBinding::new(select_all, SelectAll, context),
     ]);
 }
 
