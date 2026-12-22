@@ -164,6 +164,7 @@ icons![
     "minus",
     "pause",
     "play",
+    "play-filled",
     "plus",
     "rotate-ccw",
     "search",

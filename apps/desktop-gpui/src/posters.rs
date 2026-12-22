@@ -243,7 +243,7 @@ fn resume_mark() -> Div {
                     mark.bg(theme::emerald_500())
                         .border_color(theme::emerald_400())
                 })
-                .child(icon("play", px(23.)).text_color(theme::white())),
+                .child(icon("play-filled", px(23.)).text_color(theme::white())),
         )
 }
 

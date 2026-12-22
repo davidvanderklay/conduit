@@ -72,7 +72,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Up-next prompt and autoplay | `player-series.tsx`, `still-watching.ts` | not compared | reduced, always on and never asks "Still watching?" |
 | Library, watched state and marking | `library.ts`, `watch-actions.ts` | not compared | full, no import from Stremio or Nuvio |
 | Discover | `discover-view.tsx` in `components` | not compared | full |
-| Calendar | `calendar.ts` | not compared | none |
+| Calendar | `calendar.ts` | not compared | full |
 | Switching profiles | `profile-preference.ts` | not compared | none, uses the first profile |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |

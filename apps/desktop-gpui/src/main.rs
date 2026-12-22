@@ -5,6 +5,7 @@
 
 mod api;
 mod browser_sign_in;
+mod calendar;
 mod chrome;
 mod details;
 mod discover;
@@ -34,6 +35,7 @@ mod video;
 
 use anyhow::{Context as _, Result};
 use api::{Addon, Api, Checkpoint, Profile, Session, Watching};
+use calendar::Calendar;
 use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
 use details::{Details, DetailsEvent, Playback};
 use discover::Discover;
@@ -88,13 +90,15 @@ enum Section {
     Home,
     Discover,
     Library(Entity<LibraryPage>),
+    Calendar(Entity<Calendar>),
 }
 
 /// The sidebar's entries: icon and label.
-const SECTIONS: [(&str, &str); 3] = [
+const SECTIONS: [(&str, &str); 4] = [
     ("house", "Home"),
     ("compass", "Discover"),
     ("library", "Library"),
+    ("calendar-days", "Calendar"),
 ];
 
 impl Section {
@@ -104,6 +108,7 @@ impl Section {
             Self::Home => 0,
             Self::Discover => 1,
             Self::Library(_) => 2,
+            Self::Calendar(_) => 3,
         }
     }
 }
@@ -281,6 +286,12 @@ impl Conduit {
                 })
                 .detach();
                 Section::Library(page)
+            }
+            3 => {
+                let Account {
+                    library, posters, ..
+                } = account;
+                Section::Calendar(cx.new(|cx| Calendar::new(library, posters, cx)))
             }
             _ => Section::Home,
         };
@@ -714,6 +725,7 @@ impl Conduit {
                         Section::Home => page.child(home.clone()),
                         Section::Discover => page.child(account.discover.clone()),
                         Section::Library(library) => page.child(library.clone()),
+                        Section::Calendar(calendar) => page.child(calendar.clone()),
                     }
                 }));
         let drawer = self.queue_panel.clone().map(|panel| {

@@ -19,6 +19,8 @@ pub struct Meta {
     pub name: String,
     pub description: Option<String>,
     pub release_info: Option<String>,
+    /// The day a movie came out.
+    pub released: Option<String>,
     pub runtime: Option<String>,
     pub rating: Option<String>,
     pub genres: Vec<String>,
@@ -110,6 +112,7 @@ pub fn normalize_meta(raw: &Value, fallback: &CatalogItem) -> Meta {
         name: first(&["name", "title"]).unwrap_or_else(|| fallback.name.clone()),
         description: first(&["description", "overview"]).or_else(|| fallback.description.clone()),
         release_info: first(&["releaseInfo", "year"]),
+        released: first(&["released"]),
         runtime: first(&["runtime"]),
         rating: first(&["imdbRating", "rating"]),
         genres: list(&["genres"]).unwrap_or_default(),

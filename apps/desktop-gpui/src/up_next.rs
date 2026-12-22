@@ -144,7 +144,7 @@ impl Render for Prompt {
             .child(
                 theme::button(
                     "watch-now",
-                    icon("play", px(16.)).text_color(theme::zinc_950()),
+                    icon("play-filled", px(16.)).text_color(theme::zinc_950()),
                 )
                 .font_weight(theme::SEMIBOLD)
                 .child(format!("Watch now · {}s", self.left))
