@@ -1416,9 +1416,7 @@ private fun AppShell(
             } else {
                 // The TV composes only the active page, so home catalogs load only while Home is showing.
                 !profileSync.offline && (tv == null || state.destination == AppDestination.Home) &&
-                    homeCache.result.value == null && homeCache.catalogError.value == null &&
-                    // Continue Watching does not wait for a slow add-on.
-                    homeCache.continueWatching.value.isNullOrEmpty()
+                    homeCache.result.value == null && homeCache.catalogError.value == null
             })
         val playbackAllowsAppChrome = playbackSession.state.presentation in setOf(
             PlaybackPresentation.Closed,

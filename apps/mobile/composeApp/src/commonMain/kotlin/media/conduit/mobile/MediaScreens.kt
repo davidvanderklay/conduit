@@ -160,15 +160,14 @@ internal fun MobileLibraryScreen(
         preparedStatusKey = statusKey
     }
     val loadingStatus = statusKey != null && preparedStatusKey != statusKey
-    // This tab stays composed behind Home, and ordering sends the whole history through Rust, so it runs
-    // off the UI thread. Null until the first order is ready.
+    // This tab stays composed behind Home, so ordering runs off the UI thread. Null until the first order is ready.
     var items by remember(snapshot?.profileId) { mutableStateOf<List<LibraryItemSummary>?>(null) }
     LaunchedEffect(snapshot?.progressIndex, filter, sort, metadataCache) {
-        val progress = snapshot?.progress ?: return@LaunchedEffect
+        val history = snapshot?.progressIndex ?: return@LaunchedEffect
         // Only the watched sorts read episode lists.
         snapshotFlow { if (statusSort) metadataCache.loaded else emptyMap() }.collect { metadata ->
             items = withContext(Dispatchers.Default) {
-                orderLibraryItems(filteredItems, progress, sort) { item ->
+                orderLibraryItems(filteredItems, history, sort) { item ->
                     completionEpisodeIds(metadata[titleKey(item.type, item.id)]?.videos.orEmpty())
                 }
             }

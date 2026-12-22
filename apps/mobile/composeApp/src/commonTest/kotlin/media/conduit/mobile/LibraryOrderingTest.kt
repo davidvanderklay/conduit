@@ -2,7 +2,9 @@ package media.conduit.mobile
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import media.conduit.mobile.account.LibraryItemSummary
+import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.ProgressSummary
 
 class LibraryOrderingTest {
@@ -26,7 +28,7 @@ class LibraryOrderingTest {
     fun watchedPutsOnlyCompleteTitlesFirst() {
         assertEquals(
             listOf("movie", "complete", "partial", "untouched"),
-            orderLibraryItems(items, progress, LibrarySort.Watched) { episodeIds[it.id].orEmpty() }.map { it.id },
+            orderLibraryItems(items, ProgressIndex(progress), LibrarySort.Watched) { episodeIds[it.id].orEmpty() }.map { it.id },
         )
     }
 
@@ -34,11 +36,11 @@ class LibraryOrderingTest {
     fun nameSortsInBothDirections() {
         assertEquals(
             listOf("complete", "movie", "partial", "untouched"),
-            orderLibraryItems(items, progress, LibrarySort.Name).map { it.id },
+            orderLibraryItems(items, ProgressIndex(progress), LibrarySort.Name).map { it.id },
         )
         assertEquals(
             listOf("untouched", "partial", "movie", "complete"),
-            orderLibraryItems(items, progress, LibrarySort.NameDescending).map { it.id },
+            orderLibraryItems(items, ProgressIndex(progress), LibrarySort.NameDescending).map { it.id },
         )
     }
 
@@ -46,7 +48,7 @@ class LibraryOrderingTest {
     fun lastWatchedPutsRecentProgressBeforeUntouchedTitles() {
         assertEquals(
             listOf("movie", "complete", "partial", "untouched"),
-            orderLibraryItems(items, progress, LibrarySort.LastWatched).map { it.id },
+            orderLibraryItems(items, ProgressIndex(progress), LibrarySort.LastWatched).map { it.id },
         )
     }
 
@@ -54,7 +56,19 @@ class LibraryOrderingTest {
     fun notWatchedIncludesPartialAndUntouchedTitles() {
         assertEquals(
             listOf("partial", "untouched", "movie", "complete"),
-            orderLibraryItems(items, progress, LibrarySort.NotWatched) { episodeIds[it.id].orEmpty() }.map { it.id },
+            orderLibraryItems(items, ProgressIndex(progress), LibrarySort.NotWatched) { episodeIds[it.id].orEmpty() }.map { it.id },
+        )
+    }
+
+    @Test
+    fun aHistoryOverTheCoreMessageLimitStillOrders() {
+        val others = (1..6_000).map { progress("show${it % 60}:$it", "show${it % 60}", watched = true, updatedAt = "2026-01-05") }
+        assertTrue(ProtocolJson.encodeToString(others).length > 1024 * 1024)
+        val history = ProgressIndex(others + progress)
+        assertEquals(listOf("movie", "complete", "partial", "untouched"), orderLibraryItems(items, history, LibrarySort.LastWatched).map { it.id })
+        assertEquals(
+            listOf("partial", "untouched", "movie", "complete"),
+            orderLibraryItems(items, history, LibrarySort.NotWatched) { episodeIds[it.id].orEmpty() }.map { it.id },
         )
     }
 

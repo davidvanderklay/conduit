@@ -186,7 +186,7 @@ private fun eligibleVideoIndices(videos: List<VideoItem>, season: Int?, today: S
 internal fun latestProgress(snapshot: media.conduit.mobile.account.ProfileSnapshot?, item: CatalogItem): ProgressSummary? =
     latestProgress(snapshot?.progressIndex?.forTitle(item.type, item.id).orEmpty())
 
-private fun latestProgress(titleHistory: List<ProgressSummary>): ProgressSummary? = titleHistory
+internal fun latestProgress(titleHistory: List<ProgressSummary>): ProgressSummary? = titleHistory
     .filterNot { it.videoId.startsWith(LegacyCompletionMarkerPrefix) }
     .maxByOrNull(ProgressSummary::updatedAt)
 

@@ -66,6 +66,7 @@ import media.conduit.mobile.RichProgressCard
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.HomeCatalog
+import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.asCatalogItem
@@ -449,7 +450,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
             coroutineScope { filtered.forEach { item -> launch { metadataCache.load(item.asCatalogItem()) } } }
             preparedStatusKey = statusKey
         }
-        val ordered = orderLibraryItems(filtered, snapshot?.progress.orEmpty(), sort) { item ->
+        val ordered = orderLibraryItems(filtered, snapshot?.progressIndex ?: ProgressIndex(emptyList()), sort) { item ->
             completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
         }
         val posterWatches = rememberPosterWatches(ordered.map { it.asCatalogItem() }, snapshot, metadataCache)
