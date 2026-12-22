@@ -98,16 +98,15 @@ export function registerTvAuthRoutes(app: FastifyInstance, context: RouteContext
 
     // After the provider returns, this same page loads with a session and asks for approval.
     const returnUrl = `${authBase}/v1/auth/tv/authorize?request=${encodeURIComponent(pending.id)}`
-    const google = authSettings.oidc.provider === "google"
     const headers = fromNodeHeaders(request.headers)
     headers.set("content-type", "application/json")
     headers.set("origin", new URL(config.authUrl).origin)
     const response = await auth.handler(
-      new Request(new URL(google ? "/api/auth/sign-in/social" : "/api/auth/sign-in/oauth2", config.authUrl), {
+      new Request(new URL("/api/auth/sign-in/social", config.authUrl), {
         method: "POST",
         headers,
         body: JSON.stringify({
-          ...(google ? { provider: "google" } : { providerId: "conduit-oidc" }),
+          provider: authSettings.oidc.provider === "google" ? "google" : "conduit-oidc",
           callbackURL: returnUrl,
           newUserCallbackURL: returnUrl,
           errorCallbackURL: `${returnUrl}&error=oauth_failed`,
