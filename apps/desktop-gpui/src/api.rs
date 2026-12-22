@@ -92,6 +92,8 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub is_kids: bool,
+    #[serde(default)]
+    pub uses_primary_addons: bool,
     pub avatar_color: Option<String>,
     pub avatar_url: Option<String>,
     #[serde(default)]
@@ -102,6 +104,14 @@ pub struct Profile {
 pub struct Accounts {
     pub email: String,
     pub profiles: Vec<Profile>,
+}
+
+/// How the account can be signed in to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInMethods {
+    pub password_enabled: bool,
+    pub linked_providers: Vec<String>,
 }
 
 /// What a profile is created with.
@@ -244,6 +254,12 @@ impl Api {
         }
     }
 
+    /// The server's address without the parts that are always the same.
+    pub fn server_name(&self) -> &str {
+        let server = &self.session.server;
+        server.split_once("://").map_or(server, |(_, host)| host)
+    }
+
     /// Checks the server, then signs in with an email and password.
     pub async fn sign_in(server: String, email: String, password: String) -> Result<Session> {
         on_runtime(async move {
@@ -332,6 +348,40 @@ impl Api {
         let body = without_nulls(serde_json::to_value(values)?);
         let request = self.request(Method::POST, &path).json(&body);
         Ok(self.receive::<Created>(request).await?.profile.id)
+    }
+
+    /// Changes a profile's own values or its `homeRows`.
+    pub async fn update_profile(&self, profile: &str, values: Value) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}");
+        self.send(self.request(Method::PATCH, &path).json(&values))
+            .await
+    }
+
+    pub async fn sign_in_methods(&self) -> Result<SignInMethods> {
+        self.get("/v1/auth/methods".into()).await
+    }
+
+    /// Sets a password, or with `None` turns signing in with one off.
+    pub async fn set_password(&self, password: Option<String>) -> Result<()> {
+        let body = without_nulls(json!({
+            "enabled": password.is_some(),
+            "password": password,
+        }));
+        self.send(
+            self.request(Method::PUT, "/v1/auth/password-mode")
+                .json(&body),
+        )
+        .await
+    }
+
+    /// Replaces the account's recovery codes.
+    pub async fn new_recovery_codes(&self) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Codes {
+            codes: Vec<String>,
+        }
+        let request = self.request(Method::POST, "/v1/auth/recovery-codes");
+        Ok(self.receive::<Codes>(request).await?.codes)
     }
 
     /// All of a profile's add-ons, also those that are turned off.

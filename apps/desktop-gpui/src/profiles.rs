@@ -6,6 +6,7 @@ use crate::{
     images::artwork,
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
+    preferences,
     scrollbar::scrollbar,
     store,
     theme::{self, alpha, icon},
@@ -27,9 +28,10 @@ const COLORS: [&str; 8] = [
     "#FFC107", "#FF8F00", "#E53935", "#8E24AA", "#3949AB", "#039BE5", "#00897B", "#43A047",
 ];
 
-/// The profile that was open last.
+/// The profile that was open last, unless it should not be remembered.
 pub fn last() -> Option<String> {
-    store::read(LAST_PROFILE)
+    let wanted = preferences::get().remember_last_profile;
+    wanted.then(|| store::read(LAST_PROFILE))?
 }
 
 pub fn remember(id: &str) {
@@ -138,6 +140,7 @@ pub enum MenuEvent {
     Select(String),
     Create,
     AddOns,
+    Settings,
     SignOut,
     Close,
 }
@@ -404,13 +407,14 @@ impl Render for ProfileMenu {
                             .child(self.accounts.email.clone()),
                     )
                     .child(action("puzzle", "Add-ons", || MenuEvent::AddOns))
+                    .child(action("settings", "Settings", || MenuEvent::Settings))
                     .child(action("log-out", "Log out", || MenuEvent::SignOut)),
             )
     }
 }
 
 /// "Add profile", with a dashed border.
-fn add_button(id: &'static str, circle: f32) -> Stateful<Div> {
+pub fn add_button(id: &'static str, circle: f32) -> Stateful<Div> {
     div()
         .id(id)
         .group(id)
@@ -470,12 +474,15 @@ pub struct AvatarPicker {
     color: Option<String>,
     /// The field for a color of one's own is open.
     custom: bool,
+    /// The profile whose own gradient can be chosen.
+    gradient: Option<String>,
     code: Entity<TextField>,
     url: Entity<TextField>,
 }
 
 impl AvatarPicker {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// Starts with a profile's avatar, or with a color for a new one.
+    pub fn new(profile: Option<&Profile>, cx: &mut Context<Self>) -> Self {
         let code = cx.new(|cx| TextField::new("", "#808080", Kind::Text, cx).compact());
         let url = cx.new(|cx| {
             TextField::new("", "https://example.com/avatar.png", Kind::Text, cx).compact()
@@ -488,11 +495,19 @@ impl AvatarPicker {
             cx.notify();
         })
         .detach();
+        let picture = profile.and_then(|profile| profile.avatar_url.clone());
+        if let Some(picture) = &picture {
+            url.update(cx, |url, cx| url.set_text(picture, cx));
+        }
         cx.observe(&url, |_, _, cx| cx.notify()).detach();
         Self {
-            picture: false,
-            color: Some(COLORS[0].into()),
+            picture: picture.is_some(),
+            color: match profile {
+                Some(profile) => profile.avatar_color.clone(),
+                None => Some(COLORS[0].into()),
+            },
             custom: false,
+            gradient: profile.map(|profile| profile.id.clone()),
             code,
             url,
         }
@@ -537,9 +552,18 @@ impl AvatarPicker {
 
     fn colors(&self, cx: &mut Context<Self>) -> Div {
         let chosen = self.color.as_deref();
-        let own = chosen.filter(|color| !COLORS.contains(color));
+        let own = chosen.filter(|color| !COLORS.iter().any(|c| c.eq_ignore_ascii_case(color)));
+        let default = self.gradient.as_ref().map(|id| {
+            self.swatch("default-color", chosen.is_none())
+                .bg(gradient(id))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.color = None;
+                    this.custom = false;
+                    cx.notify();
+                }))
+        });
         let colors = COLORS.map(|color| {
-            self.swatch(color, chosen == Some(color))
+            self.swatch(color, chosen.is_some_and(|c| c.eq_ignore_ascii_case(color)))
                 .bg(parse_color(color).expect("a valid color"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.color = Some(color.into());
@@ -578,6 +602,7 @@ impl AvatarPicker {
                     .flex_wrap()
                     .items_center()
                     .gap(px(12.))
+                    .children(default)
                     .children(colors)
                     .child(palette)
                     .children(code),
@@ -642,7 +667,7 @@ impl Render for AvatarPicker {
     }
 }
 
-fn is_web_address(url: &str) -> bool {
+pub fn is_web_address(url: &str) -> bool {
     let url = url.to_ascii_lowercase();
     url.starts_with("http://") || url.starts_with("https://")
 }
@@ -676,7 +701,7 @@ impl CreateProfile {
         cx.subscribe(&name, |this, _, _: &Submitted, cx| this.submit(cx))
             .detach();
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
-        let avatar = cx.new(AvatarPicker::new);
+        let avatar = cx.new(|cx| AvatarPicker::new(None, cx));
         cx.observe(&avatar, |_, _, cx| cx.notify()).detach();
         Self {
             source,

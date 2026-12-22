@@ -1,17 +1,59 @@
 //! The prompt that counts down to the next episode or queued item.
 //!
-//! Ported from `NextEpisodePrompt` in `apps/web/src/components/player-series.tsx`.
+//! Ported from `NextEpisodePrompt` in `apps/web/src/components/player-series.tsx`
+//! and from `apps/web/src/lib/still-watching.ts`.
 
 use crate::{
     images::artwork,
+    preferences,
     queue::UpNext,
     theme::{self, alpha, icon},
 };
 use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*, px};
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU32, Ordering::Relaxed},
+    time::Duration,
+};
 
 const COUNTDOWN: u32 = 15;
 const WIDTH: f32 = 380.;
+/// The third video in a row asks.
+const STARTS_BEFORE_ASKING: u32 = 2;
+
+/// Videos that started by themselves since the last click or key.
+static STARTS: AtomicU32 = AtomicU32::new(0);
+
+/// A video started by itself.
+pub fn started_alone() {
+    STARTS.fetch_add(1, Relaxed);
+}
+
+/// Somebody pressed a key or a mouse button.
+pub fn note_input() {
+    STARTS.store(0, Relaxed);
+}
+
+/// What happens when a video comes to its end.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Then {
+    /// The next one starts by itself.
+    #[default]
+    Continue,
+    /// The next one is only offered.
+    Offer,
+    /// Asks whether anybody is still watching.
+    Ask,
+}
+
+pub fn then() -> Then {
+    let preferences = preferences::get();
+    let asks = preferences.ask_still_watching && STARTS.load(Relaxed) >= STARTS_BEFORE_ASKING;
+    match (preferences.autoplay, asks) {
+        (_, true) => Then::Ask,
+        (true, _) => Then::Continue,
+        (false, _) => Then::Offer,
+    }
+}
 
 pub enum PromptEvent {
     WatchNow,
@@ -24,6 +66,7 @@ pub struct Prompt {
     /// Whether playback is at a point where the prompt belongs.
     due: bool,
     dismissed: bool,
+    then: Then,
     left: u32,
     countdown: Option<Task<()>>,
 }
@@ -62,7 +105,12 @@ impl Prompt {
             self.left = COUNTDOWN;
             cx.notify();
         }
-        if !self.visible() || paused {
+        let then = then();
+        if then != self.then {
+            self.then = then;
+            cx.notify();
+        }
+        if !self.visible() || paused || then != Then::Continue {
             self.countdown = None;
             return;
         }
@@ -79,6 +127,7 @@ impl Prompt {
                     this.left -= 1;
                     cx.notify();
                     if this.left == 0 {
+                        started_alone();
                         cx.emit(PromptEvent::WatchNow);
                     }
                     this.left == 0
@@ -102,6 +151,17 @@ impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(next) = self.up_next.clone().filter(|_| self.visible()) else {
             return div().into_any_element();
+        };
+        let asks = self.then == Then::Ask;
+        let watch = match self.then {
+            Then::Continue => format!("Watch now · {}s", self.left),
+            Then::Offer => "Watch now".into(),
+            Then::Ask => "Keep watching".into(),
+        };
+        let heading = if asks {
+            "Still watching?".to_owned()
+        } else {
+            next.heading
         };
         let picture_size = (WIDTH - 2., (WIDTH - 2.) / 2.2);
         let close = div()
@@ -139,7 +199,7 @@ impl Render for Prompt {
                         cx.stop_propagation();
                         this.dismiss(cx);
                     }))
-                    .child("Dismiss"),
+                    .child(if asks { "Stop" } else { "Dismiss" }),
             )
             .child(
                 theme::button(
@@ -147,7 +207,7 @@ impl Render for Prompt {
                     icon("play-filled", px(16.)).text_color(theme::zinc_950()),
                 )
                 .font_weight(theme::SEMIBOLD)
-                .child(format!("Watch now · {}s", self.left))
+                .child(watch)
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.stop_propagation();
                     cx.emit(PromptEvent::WatchNow);
@@ -181,7 +241,7 @@ impl Render for Prompt {
                             .line_height(px(16.))
                             .font_weight(theme::SEMIBOLD)
                             .text_color(theme::amber_300())
-                            .child(next.heading.to_uppercase()),
+                            .child(heading.to_uppercase()),
                     )
                     .child(
                         div()

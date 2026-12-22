@@ -8,6 +8,7 @@
 //! - Windows: a child window that mpv presents into (`windows.rs`).
 //! - macOS: not built. GPUI's `NativeView` is the matching hook.
 
+use crate::preferences;
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{Bounds, Pixels, Window};
 use libmpv2::Mpv;
@@ -252,13 +253,28 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
     }
     // mpv refuses to start unless numbers use a decimal point.
     use_c_numeric_locale();
+    let preferences = preferences::get();
+    let hardware = preferences.hardware_acceleration;
+    let read_ahead = preferences.read_ahead_seconds.to_string();
+    let subtitle_scale = format!("{:.2}", f64::from(preferences.subtitle_size) / 100.);
+    let subtitle_position = preferences.subtitle_position.to_string();
+    let subtitle_outline = if preferences.subtitle_outline {
+        "3"
+    } else {
+        "0"
+    };
 
     Mpv::with_initializer(|init| {
         for (name, value) in platform::MPV_OPTIONS {
             init.set_option(name, *value)?;
         }
         for (name, value) in [
-            ("hwdec", "auto-safe"),
+            ("hwdec", if hardware { "auto-safe" } else { "no" }),
+            ("cache-secs", &read_ahead),
+            ("demuxer-readahead-secs", &read_ahead),
+            ("sub-scale", &subtitle_scale),
+            ("sub-pos", &subtitle_position),
+            ("sub-border-size", subtitle_outline),
             ("terminal", "no"),
             ("osc", "no"),
             ("input-default-bindings", "no"),

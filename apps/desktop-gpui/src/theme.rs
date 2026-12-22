@@ -1,6 +1,7 @@
 //! Colors, fonts and small pieces shared by every screen. The values are the
 //! Tailwind ones `apps/web` uses.
 
+use crate::preferences;
 use anyhow::Result;
 use gpui::{
     App, AssetSource, Div, ElementId, Font, FontFeatures, FontWeight, Image, ImageFormat,
@@ -35,6 +36,7 @@ colors! {
     amber_400 = 0xffb900,
     amber_950 = 0x461901,
     blue_600 = 0x155dfc,
+    emerald_300 = 0x5ee9b5,
     emerald_400 = 0x00d492,
     emerald_500 = 0x00bc7d,
     emerald_950 = 0x002c22,
@@ -52,6 +54,15 @@ colors! {
 
 pub fn alpha(color: Rgba, a: f32) -> Rgba {
     Rgba { a, ..color }
+}
+
+/// What the pages are on.
+pub fn background() -> Rgba {
+    if preferences::get().amoled_black {
+        black()
+    } else {
+        zinc_950()
+    }
 }
 
 /// Inter with the alternate glyphs the web app turns on.
@@ -204,6 +215,7 @@ icons![
     "arrow-down",
     "arrow-up",
     "baby",
+    "badge-info",
     "bookmark",
     "calendar-days",
     "captions",
@@ -213,15 +225,19 @@ icons![
     "chevron-right",
     "chevron-up",
     "circle-alert",
+    "circle-play",
     "clock-3",
     "compass",
     "copy",
     "ellipsis",
     "ellipsis-vertical",
+    "external-link",
     "film",
     "grip-vertical",
+    "heart",
     "house",
     "info",
+    "key-round",
     "languages",
     "library",
     "list-end",
@@ -235,6 +251,7 @@ icons![
     "minus",
     "palette",
     "pause",
+    "pencil",
     "play",
     "play-filled",
     "plus",
@@ -242,10 +259,14 @@ icons![
     "refresh-cw",
     "rotate-ccw",
     "search",
+    "settings",
+    "shield-check",
     "skip-forward",
+    "sliders-horizontal",
     "square",
     "star",
     "trash-2",
+    "user-round",
     "volume-2",
     "volume-x",
     "x",

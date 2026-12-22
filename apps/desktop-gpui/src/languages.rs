@@ -23,17 +23,6 @@ pub struct Languages {
     pub forced_only: bool,
 }
 
-impl Default for Languages {
-    fn default() -> Self {
-        Self {
-            audio: "en".into(),
-            subtitles: "en".into(),
-            second_subtitles: None,
-            forced_only: false,
-        }
-    }
-}
-
 impl Languages {
     /// The title's own languages go first, and the usual subtitle language
     /// becomes the fallback. "Off" has no fallback.
@@ -217,6 +206,7 @@ pub fn preferred_subtitle<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preferences::Preferences;
 
     fn embedded(track: &'static str, language: &str) -> Candidate<&'static str> {
         Candidate {
@@ -238,7 +228,7 @@ mod tests {
     fn languages(second: Option<&str>) -> Languages {
         Languages {
             second_subtitles: second.map(Into::into),
-            ..Default::default()
+            ..Preferences::default().languages()
         }
     }
 
@@ -294,7 +284,7 @@ mod tests {
         let forced = |tracks| {
             let languages = Languages {
                 forced_only: true,
-                ..Default::default()
+                ..Preferences::default().languages()
             };
             preferred_subtitle(tracks, &languages, true)
         };

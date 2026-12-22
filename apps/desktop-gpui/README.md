@@ -34,8 +34,8 @@ cargo run --release
 Type a server address, then sign in with an email and password, or through the browser if the server
 offers Google or OpenID Connect. To play one file without a server, add `-- <file or URL>`.
 The session is saved in `~/.config/conduit-gpui/session.json`, or `%LOCALAPPDATA%\conduit-gpui\session.json` on
-Windows, next to `titles.json`, which holds the audio and subtitle languages picked per title. Neither touches
-the Electron app's data.
+Windows, next to `titles.json`, which holds the audio and subtitle languages picked per title, and
+`preferences.json`, which holds the settings of this device. None of them touch the Electron app's data.
 
 ## How video works
 
@@ -60,20 +60,21 @@ twice today, once in TypeScript and once in Kotlin.
 | Logic | TypeScript (`apps/web/src/lib`) | Kotlin (`apps/mobile`) | Here |
 |---|---|---|---|
 | Continue Watching labels and order | `continue-watching.ts` | `ContinueWatching.kt` | reduced |
-| Home rows and catalog titles | `home-rows.ts`, `catalog-title.ts` | `HomeRows.kt`, `CatalogTitle.kt` | reduced |
+| Home rows and catalog titles | `home-rows.ts`, `catalog-title.ts` | `HomeRows.kt`, `CatalogTitle.kt` | full |
 | Saving progress | `progress.ts` | `PlaybackProgressOutbox.kt`, `IncrementalProgressRepository.kt` | reduced, no offline outbox |
 | Resuming the saved source | `stream-selection.ts` | `PlaybackResume.kt` | reduced |
 | Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | reduced, no subtitle delay |
-| Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full, but the languages cannot be changed yet |
-| Skip intro and credits | `skip-segments.ts` | `SkipSegments.kt` | full, always on |
+| Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full |
+| Skip intro and credits | `skip-segments.ts` | `SkipSegments.kt` | full |
 | Track names | `track-display.ts` | `AudioTrackDisplay.kt` | reduced |
 | Search across add-ons | `search.ts` | not compared | full |
 | Queue | `queue.ts`, `use-queue.ts` | `PlaybackQueue.kt` | full |
-| Up-next prompt and autoplay | `player-series.tsx`, `still-watching.ts` | not compared | reduced, always on and never asks "Still watching?" |
+| Up-next prompt and autoplay | `player-series.tsx`, `still-watching.ts` | not compared | reduced |
 | Library, watched state and marking | `library.ts`, `watch-actions.ts` | not compared | full, no import from Stremio or Nuvio |
 | Discover | `discover-view.tsx` in `components` | not compared | full |
 | Calendar | `calendar.ts` | not compared | full |
 | Switching and adding profiles | `profile-preference.ts` | not compared | full, a color of your own is typed instead of picked |
+| Settings | `preferences.ts`, `settings-view.tsx` in `components` | not compared | reduced, no integrations, export or import |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |

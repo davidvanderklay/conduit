@@ -13,8 +13,8 @@ use crate::{
     theme::{self, alpha},
 };
 use conduit_core::{
-    CatalogItem,
-    home::{HomeCatalog, arrange_home_rows},
+    CatalogDescriptor, CatalogItem,
+    home::{HomeCatalog, HomeRow, HomeRowSetting, arrange_home_rows},
     media::{ContinueWatchingKind, continue_watching, group_continue_watching},
 };
 use gpui::{
@@ -280,8 +280,16 @@ impl Render for Home {
     }
 }
 
-fn home_rows(profile: &Profile, addons: &[Addon]) -> Vec<Row> {
-    let mut seen = HashSet::new();
+/// A catalog that Home can show.
+pub struct HomeSource<'a> {
+    pub row: HomeRow,
+    /// The add-on it is from.
+    pub addon: usize,
+    catalog: &'a CatalogDescriptor,
+}
+
+/// Every catalog Home can show, in the saved order and with the saved titles.
+pub fn home_sources<'a>(addons: &'a [Addon], saved: &[HomeRowSetting]) -> Vec<HomeSource<'a>> {
     let mut sources = HashMap::new();
     let mut catalogs = Vec::new();
     for (index, addon) in addons.iter().enumerate() {
@@ -294,35 +302,44 @@ fn home_rows(profile: &Profile, addons: &[Addon]) -> Vec<Row> {
                 "{}:{}:{}",
                 addon.manifest_id, catalog.media_type, catalog.id
             );
-            if !seen.insert(key.clone()) {
+            if sources.contains_key(&key) {
                 continue;
             }
             let name = catalog
                 .name
                 .clone()
                 .unwrap_or_else(|| format!("{} · {}", addon.manifest.name, catalog.id));
-            let title = catalog_title(&name, &catalog.media_type);
             catalogs.push(HomeCatalog {
                 key: key.clone(),
-                title,
+                title: catalog_title(&name, &catalog.media_type),
                 extra: Default::default(),
             });
             sources.insert(key, (index, catalog));
         }
     }
-    arrange_home_rows(catalogs, &profile.home_rows)
-        .into_iter()
-        .filter(|row| row.enabled)
-        .map(|row| {
-            let (addon, catalog) = sources[&row.key];
-            Row {
-                title: row.title.into(),
-                addon,
-                media_type: catalog.media_type.clone(),
-                catalog_id: catalog.id.clone(),
-                items: None,
-                scroll: ScrollHandle::new(),
-            }
+    let rows = arrange_home_rows(catalogs, saved).into_iter();
+    rows.map(|row| {
+        let (addon, catalog) = sources[&row.key];
+        HomeSource {
+            row,
+            addon,
+            catalog,
+        }
+    })
+    .collect()
+}
+
+fn home_rows(profile: &Profile, addons: &[Addon]) -> Vec<Row> {
+    let sources = home_sources(addons, &profile.home_rows).into_iter();
+    sources
+        .filter(|source| source.row.enabled)
+        .map(|source| Row {
+            title: source.row.title.into(),
+            addon: source.addon,
+            media_type: source.catalog.media_type.clone(),
+            catalog_id: source.catalog.id.clone(),
+            items: None,
+            scroll: ScrollHandle::new(),
         })
         .collect()
 }

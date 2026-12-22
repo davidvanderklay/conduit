@@ -4,12 +4,14 @@ use crate::{
     api::Subtitle,
     episodes::{EpisodeList, Picked},
     languages::{self, Candidate, Choices, Languages, Pick},
+    preferences::{self, Side},
     queue::{Queue, QueueItem, UpNext},
     queue_panel::{self, QueueEvent, QueuePanel, queue_icon},
     scrollbar::scrollbar,
     skip::{self, Segment, Skip, SkipButton},
+    slider,
     theme::{self, alpha, icon},
-    up_next::{Prompt, PromptEvent},
+    up_next::{self, Prompt, PromptEvent, Then},
     video::{Player, Snapshot, Source, Track, TrackKind},
 };
 use conduit_core::{
@@ -17,10 +19,9 @@ use conduit_core::{
     media::{AudioTrackInfo, audio_track_display},
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
-    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Render, ScrollHandle, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas,
-    div, linear_color_stop, linear_gradient, prelude::*, px, relative,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, Render, ScrollHandle, SharedString, Task, Window, WindowBackgroundAppearance,
+    actions, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 use std::time::Duration;
 
@@ -182,6 +183,7 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let preferences = preferences::get();
         let (title_key, extras) = title.unzip();
         let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
         let prompt = cx.new(|_| Prompt::default());
@@ -195,7 +197,8 @@ impl PlayerView {
             this.seek_to(*end, cx)
         })
         .detach();
-        let languages = languages::for_title(Languages::default(), title_key.as_deref());
+        let languages = languages::for_title(preferences.languages(), title_key.as_deref());
+        source.volume.get_or_insert(preferences.volume.into());
         source.audio_language = Some(languages.audio.clone());
         // Lets the video below the window through.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
@@ -341,9 +344,11 @@ impl PlayerView {
         }));
         if self.snapshot.ended && !self.leaving {
             let prompt = self.prompt.read(cx);
-            if prompt.up_next().is_none() || prompt.dismissed() {
+            let stop = prompt.up_next().is_none() || prompt.dismissed();
+            if stop || up_next::then() != Then::Continue {
                 return self.close(window, cx);
             }
+            up_next::started_alone();
             return self.go_next(cx);
         }
         self.follow_playback(cx);
@@ -614,91 +619,18 @@ impl PlayerView {
         }
     }
 
-    /// A track with a filled part and a thumb. Dragging continues outside it.
     fn slider(
         &self,
         slider: Slider,
         fraction: f32,
-        (track, thumb): (f32, f32),
+        size: (f32, f32),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let this = cx.entity();
         let dragging = self.dragging == Some(slider);
-        let fraction = fraction.clamp(0., 1.);
-        div()
-            .relative()
-            .w_full()
-            .h(px(thumb))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(track))
-                    .rounded_full()
-                    .bg(alpha(theme::white(), 0.28))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(fraction))
-                            .rounded_full()
-                            .bg(theme::amber_400()),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(fraction))
-                    .ml(px(-thumb * fraction))
-                    .size(px(thumb))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(theme::zinc_900())
-                    .bg(theme::amber_400()),
-            )
-            .child(
-                canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds: Bounds<Pixels>, hitbox, window, _| {
-                        let at = move |x: Pixels| {
-                            ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.)
-                        };
-                        let view = this.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                            if phase.bubble()
-                                && event.button == MouseButton::Left
-                                && hitbox.is_hovered(window)
-                            {
-                                cx.stop_propagation();
-                                view.update(cx, |view, cx| {
-                                    view.drag(slider, at(event.position.x), false, cx)
-                                });
-                            }
-                        });
-                        if !dragging {
-                            return;
-                        }
-                        let view = this.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                            if phase.capture() {
-                                view.update(cx, |view, cx| {
-                                    view.drag(slider, at(event.position.x), false, cx)
-                                });
-                            }
-                        });
-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                            if phase.capture() {
-                                this.update(cx, |view, cx| {
-                                    view.drag(slider, at(event.position.x), true, cx)
-                                });
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
+        slider::slider(dragging, fraction, size, move |fraction, done, cx| {
+            this.update(cx, |this, cx| this.drag(slider, fraction, done, cx));
+        })
     }
 
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1193,8 +1125,20 @@ impl Render for PlayerView {
             .children(self.menu.map(|menu| self.track_menu(menu, window, cx)))
             .when(!self.drawer_open(), |page| {
                 let corner = || div().absolute().bottom(px(144.));
-                page.child(corner().left(px(24.)).child(self.skip_button.clone()))
-                    .child(corner().right(px(24.)).child(self.prompt.clone()))
+                let skip = self.skip_button.clone();
+                let left = preferences::get().skip_button_placement == Side::Left;
+                let right = corner()
+                    .right(px(24.))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(px(12.));
+                if left {
+                    page.child(corner().left(px(24.)).child(skip))
+                        .child(right.child(self.prompt.clone()))
+                } else {
+                    page.child(right.child(skip).child(self.prompt.clone()))
+                }
             })
             .children(self.drawer_view(window, cx))
     }

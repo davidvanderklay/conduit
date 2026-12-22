@@ -9,6 +9,7 @@ use crate::{
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
     player::format_time,
     posters::{OpenTitle, Start},
+    preferences,
     queue::{self, Action, Queue, QueueItem, UpNext},
     theme::{self, alpha, icon},
     video::Source,
@@ -62,7 +63,7 @@ pub struct Details {
     /// Why nothing started by itself.
     message: Option<&'static str>,
     sources_scroll: ScrollHandle,
-    /// Play the saved source as soon as it turns up.
+    /// Play the saved source as soon as it turns up, if the settings say so.
     auto_resume: bool,
     /// The source being played. The next video prefers one like it.
     playing: Option<PlaybackSource>,
@@ -82,7 +83,8 @@ impl Details {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        let auto_resume = open.start == Start::Saved;
+        let auto_resume =
+            open.start == Start::Saved && preferences::get().auto_select_saved_streams;
         let episodes =
             cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), library.clone(), cx));
         cx.subscribe(&episodes, |this, _, Picked(index), cx| {

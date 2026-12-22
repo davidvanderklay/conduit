@@ -15,6 +15,15 @@ const LINE: f32 = 20.;
 const HIDDEN: &str = "•";
 
 #[derive(Clone, Copy, PartialEq)]
+enum Size {
+    Large,
+    /// For dialogs and settings.
+    Compact,
+    /// Looks like plain text until it is used.
+    Inline,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Text,
     /// Shows dots.
@@ -28,7 +37,7 @@ pub struct TextField {
     label: SharedString,
     placeholder: SharedString,
     kind: Kind,
-    compact: bool,
+    size: Size,
     text: String,
     /// Where typing goes, in bytes. The caret is at `selected.end`, or at the
     /// start when `reversed`.
@@ -60,7 +69,7 @@ impl TextField {
             label: label.into(),
             placeholder: placeholder.into(),
             kind,
-            compact: false,
+            size: Size::Large,
             text: String::new(),
             selected: 0..0,
             reversed: false,
@@ -73,7 +82,13 @@ impl TextField {
 
     /// The smaller field of dialogs and settings.
     pub fn compact(mut self) -> Self {
-        self.compact = true;
+        self.size = Size::Compact;
+        self
+    }
+
+    /// Text that can be edited in place.
+    pub fn inline(mut self) -> Self {
+        self.size = Size::Inline;
         self
     }
 
@@ -381,6 +396,7 @@ impl TextField {
     /// The box around the line, which takes the keyboard and the mouse.
     fn frame(&self, focused: bool, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
         let search = self.kind == Kind::Search;
+        let (compact, inline) = (self.size == Size::Compact, self.size == Size::Inline);
         div()
             .id(self.label.clone())
             .key_context("TextField")
@@ -428,23 +444,38 @@ impl TextField {
                     window.blur(cx);
                 }
             }))
-            .h(px(if search || self.compact { 40. } else { 44. }))
-            .px(px(12.))
+            .h(px(match self.size {
+                Size::Inline => 28.,
+                Size::Large if !search => 44.,
+                _ => 40.,
+            }))
+            .px(px(if inline { 5. } else { 12. }))
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(if search { 12. } else { 8. }))
+            .rounded(px(match self.size {
+                _ if search && !compact => 12.,
+                Size::Inline => 6.,
+                _ => 8.,
+            }))
             .border_1()
-            .border_color(match (focused, search || self.compact) {
+            .border_color(match (focused, search || compact) {
                 (true, _) => alpha(theme::amber_400(), 0.7),
+                _ if inline => alpha(theme::white(), 0.),
                 (false, true) => theme::zinc_800(),
                 (false, false) => theme::zinc_700(),
             })
-            .bg(if search {
+            .bg(if search && !compact {
                 alpha(theme::zinc_900(), 0.8)
+            } else if inline && !focused {
+                alpha(theme::zinc_950(), 0.)
             } else {
                 theme::zinc_950()
             })
+            .when(inline && !focused, |frame| {
+                frame.hover(|frame| frame.bg(alpha(theme::white(), 0.04)))
+            })
+            .when(inline, |frame| frame.font_weight(theme::MEDIUM))
             .when(search && focused, |frame| {
                 frame.shadow(vec![BoxShadow {
                     color: alpha(theme::amber_400(), 0.15).into(),
