@@ -23,15 +23,6 @@ pub struct Source {
     pub title: String,
     /// Seconds to start from.
     pub start: f64,
-    pub audio_language: Option<String>,
-    /// Add-on subtitles, loaded beside the embedded ones.
-    pub subtitles: Vec<ExternalSubtitle>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ExternalSubtitle {
-    pub url: String,
-    pub language: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -109,14 +100,6 @@ impl Player {
             })?;
 
         mpv.command("loadfile", &[&source.url]).map_err(mpv_error)?;
-        for subtitle in &source.subtitles {
-            // Queued until the file is open, and never selected on its own.
-            if let Err(error) =
-                mpv.command("sub-add", &[&subtitle.url, "auto", "", &subtitle.language])
-            {
-                eprintln!("could not add subtitle {}: {error}", subtitle.url);
-            }
-        }
         Ok(Self {
             surface,
             events: Some(events),
@@ -141,18 +124,10 @@ impl Player {
         self.surface.place(bounds, window);
     }
 
-    pub fn set(&self, property: &str, value: &str) {
-        self.command("set", &[property, value]);
-    }
-
     pub fn command(&self, name: &str, args: &[&str]) {
         if let Err(error) = self.mpv.command(name, args) {
             eprintln!("mpv {name} {args:?} failed: {error}");
         }
-    }
-
-    pub fn property(&self, name: &str) -> Option<String> {
-        self.mpv.get_property::<String>(name).ok()
     }
 }
 
@@ -199,9 +174,6 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
         }
         init.set_option("force-media-title", source.title.as_str())?;
         init.set_option("start", format!("{:.3}", source.start).as_str())?;
-        if let Some(language) = &source.audio_language {
-            init.set_option("alang", language.as_str())?;
-        }
         // Test hook, such as CONDUIT_GPUI_MPV="ao=null,video-sync=display-resample".
         if let Ok(overrides) = std::env::var("CONDUIT_GPUI_MPV") {
             for (name, value) in overrides.split(',').filter_map(|pair| pair.split_once('=')) {

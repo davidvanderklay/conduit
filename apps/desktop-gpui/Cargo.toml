@@ -13,14 +13,21 @@ publish = false
 anyhow = "1"
 async-channel = "2"
 conduit-core = { path = "../../packages/core" }
+futures = "0.3"
 gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+jiff = "0.2"
 libmpv2 = { version = "7", features = ["render"] }
 libmpv2-sys = "4"
 parking_lot = "0.12"
 raw-window-handle = "0.6"
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 khronos-egl = { version = "6", features = ["static"] }

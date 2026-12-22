@@ -1,6 +1,7 @@
 //! The player page: mpv below, controls on top.
 
 use crate::{
+    api::Subtitle,
     theme::{self, alpha, icon},
     video::{Player, Snapshot, Source, Track, TrackKind},
 };
@@ -106,9 +107,12 @@ impl PlayerView {
         };
         let updates = player.as_ref().map(|player| {
             let changes = player.changes();
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 while changes.recv().await.is_ok() {
-                    if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    if this
+                        .update_in(cx, |this, window, cx| this.refresh(window, cx))
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -130,7 +134,7 @@ impl PlayerView {
         }
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(player) = &self.player else { return };
         let next = player.snapshot();
         let started = next.first_frame && !self.snapshot.first_frame;
@@ -150,6 +154,9 @@ impl PlayerView {
             duration: self.snapshot.duration,
             paused: self.snapshot.paused,
         }));
+        if self.snapshot.ended {
+            return self.close(window, cx);
+        }
         if started {
             self.show_controls(cx);
         }
@@ -178,6 +185,13 @@ impl PlayerView {
                 cx.notify();
             });
         }));
+    }
+
+    pub fn add_subtitles(&self, subtitles: &[Subtitle]) {
+        // Listed in the menu, and never selected on their own.
+        for subtitle in subtitles {
+            self.command("sub-add", &[&subtitle.url, "auto", "", &subtitle.lang]);
+        }
     }
 
     fn command(&self, name: &str, args: &[&str]) {

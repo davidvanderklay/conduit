@@ -3,10 +3,13 @@
 
 use anyhow::Result;
 use gpui::{
-    App, AssetSource, Font, FontFeatures, FontWeight, IntoElement, Pixels, Rgba, SharedString,
-    Styled, Svg, font, rgb, svg,
+    App, AssetSource, Div, Font, FontFeatures, FontWeight, Image, ImageFormat, IntoElement, Pixels,
+    Rgba, SharedString, Stateful, Svg, div, font, img, prelude::*, px, rgb, svg,
 };
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    sync::{Arc, LazyLock},
+};
 
 macro_rules! colors {
     ($($name:ident = $value:literal),* $(,)?) => {
@@ -29,7 +32,9 @@ colors! {
     black = 0x000000,
     amber_300 = 0xffd230,
     amber_400 = 0xffb900,
-    red_300 = 0xffa2a2,
+    blue_600 = 0x155dfc,
+    red_200 = 0xffc9c9,
+    red_950 = 0x460809,
 }
 
 pub fn alpha(color: Rgba, a: f32) -> Rgba {
@@ -45,9 +50,43 @@ pub fn ui_font() -> Font {
 
 pub const MEDIUM: FontWeight = FontWeight::MEDIUM;
 pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
+pub const BOLD: FontWeight = FontWeight::BOLD;
+
+/// Width of the navigation bar on the left.
+pub const SIDEBAR: f32 = 64.;
 
 pub fn icon(name: &'static str, size: impl Into<Pixels>) -> Svg {
     svg().path(name).size(size.into()).flex_none()
+}
+
+/// The Conduit logo.
+pub fn mark(size: impl Into<Pixels>) -> impl IntoElement {
+    static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let bytes = include_bytes!("../assets/mark.svg").to_vec();
+        Arc::new(Image::from_bytes(ImageFormat::Svg, bytes))
+    });
+    img(LOGO.clone()).size(size.into()).flex_none()
+}
+
+/// The amber button.
+pub fn button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(40.))
+        .px(px(16.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .bg(amber_400())
+        .hover(|button| button.bg(amber_300()))
+        .cursor_pointer()
+        .text_size(px(14.))
+        .font_weight(MEDIUM)
+        .text_color(zinc_950())
+        .child(label)
 }
 
 /// Fonts and icons compiled into the binary.
