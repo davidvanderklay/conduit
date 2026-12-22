@@ -84,7 +84,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Continue Watching labels and order | `continue-watching.ts` | `ContinueWatching.kt` | reduced |
 | Home rows and catalog titles | `home-rows.ts`, `catalog-title.ts` | `HomeRows.kt`, `CatalogTitle.kt` | full |
 | Saving progress | `progress.ts` | `PlaybackProgressOutbox.kt`, `IncrementalProgressRepository.kt` | reduced, no offline outbox |
-| Resuming the saved source | `stream-selection.ts` | `PlaybackResume.kt` | reduced |
+| Resuming the saved source, and the source tried when it fails | `stream-selection.ts` | `PlaybackResume.kt` | full |
 | Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | full |
 | Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full |
 | Subtitle groups and auto sync | `subtitle-groups.ts`, `subtitle-auto-sync.ts` | not compared | full, the matching is in the core |

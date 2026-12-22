@@ -18,9 +18,9 @@ use crate::{
     video::{Player, Snapshot, Source, TrackKind},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Render, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas,
-    div, linear_color_stop, linear_gradient, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyBinding, Render, SharedString, Task, Window, WindowBackgroundAppearance,
+    actions, canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::time::{Duration, Instant};
 use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles};
@@ -58,6 +58,10 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
+/// How long an automatic start may take, as in `stream-selection.ts` and
+/// `desktop-player.tsx`.
+const START_WITHIN: Duration = Duration::from_secs(8);
+const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
 
 pub enum PlayerEvent {
     /// Sent whenever mpv reports a new state, about four times a second.
@@ -65,6 +69,9 @@ pub enum PlayerEvent {
     /// Play what is up next.
     Next,
     PlayQueued(QueueItem),
+    /// An automatic start came to nothing. The loading page stays until the
+    /// player is replaced or closed.
+    Failed,
     Closed,
 }
 
@@ -74,6 +81,8 @@ pub struct Extras {
     /// Only series have one.
     pub episodes: Option<Entity<EpisodeList>>,
     pub artwork: Artwork,
+    /// Nobody picked this source, so another one is tried when it fails.
+    pub automatic: bool,
 }
 
 /// The drawer on the right edge.
@@ -127,6 +136,9 @@ pub struct PlayerView {
     /// When `snapshot` was taken.
     snapshot_at: Instant,
     error: Option<SharedString>,
+    /// Runs out while an automatic start is still loading.
+    start_limit: Option<Task<()>>,
+    automatic: bool,
     controls: bool,
     hide_controls: Option<Task<()>>,
     menus: TrackMenus,
@@ -171,8 +183,10 @@ impl Drop for PlayerView {
 }
 
 impl PlayerView {
+    /// `start` has to follow. It can fail at once, which nobody would hear
+    /// about before they have subscribed.
     pub fn new(
-        mut source: Source,
+        source: &Source,
         title: Option<(String, Extras)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -180,6 +194,7 @@ impl PlayerView {
         let preferences = preferences::get();
         let (title_key, extras) = title.unzip();
         let artwork = extras.as_ref().map(|extras| extras.artwork.clone());
+        let automatic = extras.as_ref().is_some_and(|extras| extras.automatic);
         let drawer = extras.map(|extras| Drawer::new(extras, window, cx));
         let prompt = cx.new(|_| Prompt::default());
         cx.subscribe_in(&prompt, window, |this, _, event, _, cx| match event {
@@ -193,16 +208,13 @@ impl PlayerView {
         })
         .detach();
         let languages = languages::for_title(preferences.languages(), title_key.as_deref());
-        source.volume.get_or_insert(preferences.volume.into());
-        source.audio_language = Some(languages.audio.clone());
         let delay = title_key.as_deref().map_or(0, languages::subtitle_delay);
-        source.subtitle_delay = delay as f64 / 1000.;
         // Lets the video below the window through.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
-        let mut view = Self {
+        Self {
             focus,
             title: source.title.clone().into(),
             artwork: artwork.unwrap_or_default(),
@@ -210,11 +222,13 @@ impl PlayerView {
             player: None,
             torrent: None,
             snapshot: Snapshot {
-                volume: source.volume.unwrap_or(100.),
+                volume: source.volume.unwrap_or(preferences.volume.into()),
                 ..Default::default()
             },
             snapshot_at: Instant::now(),
             error: None,
+            start_limit: None,
+            automatic,
             controls: true,
             hide_controls: None,
             menus: TrackMenus::new(delay),
@@ -237,13 +251,42 @@ impl PlayerView {
             skip_button,
             drawer,
             leaving: false,
-        };
-        if torrent::is_magnet(&source.url) {
-            view.open_torrent(source, window, cx);
-        } else {
-            view.open(&source, window, cx);
         }
-        view
+    }
+
+    pub fn start(&mut self, mut source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        source.volume = Some(self.snapshot.volume);
+        source.audio_language = Some(self.languages.audio.clone());
+        source.subtitle_delay = self.menus.delay as f64 / 1000.;
+        let torrent = torrent::is_magnet(&source.url);
+        if self.automatic {
+            let limit = if torrent {
+                START_TORRENT_WITHIN
+            } else {
+                START_WITHIN
+            };
+            self.start_limit = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(limit).await;
+                let _ = this.update(cx, |this, cx| this.fail("It took too long.".into(), cx));
+            }));
+        }
+        if torrent {
+            self.open_torrent(source, window, cx);
+        } else {
+            self.open(&source, window, cx);
+        }
+    }
+
+    /// Shows what went wrong, unless another source can still be tried.
+    fn fail(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        if self.automatic && !self.snapshot.first_frame {
+            eprintln!("this source did not start: {error}");
+            self.stop();
+            cx.emit(PlayerEvent::Failed);
+        } else {
+            self.error = Some(error);
+        }
+        cx.notify();
     }
 
     fn open(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,7 +306,7 @@ impl PlayerView {
                 }));
                 self.player = Some(player);
             }
-            Err(error) => self.error = Some(format!("{error:#}").into()),
+            Err(error) => self.fail(format!("{error:#}").into(), cx),
         }
     }
 
@@ -284,7 +327,7 @@ impl PlayerView {
                         };
                         this.open(&source, window, cx);
                     }
-                    Err(error) => this.error = Some(error.to_string().into()),
+                    Err(error) => this.fail(error.to_string().into(), cx),
                 }
                 cx.notify();
             });
@@ -372,18 +415,26 @@ impl PlayerView {
             || next.error != self.snapshot.error;
         self.snapshot = next;
         self.snapshot_at = Instant::now();
-        if let Some(error) = &self.snapshot.error {
-            self.error = Some(error.clone().into());
+        if started {
+            self.start_limit = None;
         }
-        cx.emit(PlayerEvent::Progress(Progress {
-            position: self.snapshot.position,
-            duration: self.snapshot.duration,
-            paused: self.snapshot.paused,
-        }));
+        if let Some(error) = self.snapshot.error.clone() {
+            self.fail(error.into(), cx);
+            if self.player.is_none() {
+                return;
+            }
+        }
+        // Before the first picture the position is not where playback resumes.
+        if self.snapshot.first_frame {
+            cx.emit(PlayerEvent::Progress(Progress {
+                position: self.snapshot.position,
+                duration: self.snapshot.duration,
+                paused: self.snapshot.paused,
+            }));
+        }
         if self.snapshot.ended && !self.leaving {
             if stopped_early(self.snapshot.position, self.snapshot.duration) {
-                self.error = Some("The connection was lost. Go back and try again.".into());
-                return cx.notify();
+                return self.fail("The connection was lost. Go back and try again.".into(), cx);
             }
             let prompt = self.prompt.read(cx);
             let stop = prompt.up_next().is_none() || prompt.dismissed();
@@ -640,6 +691,7 @@ impl PlayerView {
     /// Ends playback but leaves the window as it is, for the next video.
     pub fn stop(&mut self) {
         self.updates = None;
+        self.start_limit = None;
         if let Some(player) = self.player.take() {
             player.close();
         }
@@ -692,48 +744,13 @@ impl PlayerView {
         } else {
             "maximize"
         };
-        let heading = div()
-            .min_w_0()
-            .child(
-                div()
-                    .truncate()
-                    .text_size(px(18.))
-                    .line_height(px(28.))
-                    .font_weight(theme::SEMIBOLD)
-                    .text_color(theme::white())
-                    .child(self.title.clone()),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .text_color(theme::zinc_300())
-                    .child(describe(&self.snapshot)),
-            );
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .px(px(20.))
-            .pt(px(16.))
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        control("chevron-left", false)
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .child(heading),
-            )
+        let back = cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx));
+        top_row()
+            .child(heading(
+                self.title.clone(),
+                describe(&self.snapshot).into(),
+                back,
+            ))
             .child(
                 div()
                     .flex()
@@ -1114,6 +1131,52 @@ impl Drawer {
             open: DrawerOpen::Closed,
         }
     }
+}
+
+/// The strip along the top edge.
+pub fn top_row() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .px(px(20.))
+        .pt(px(16.))
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(px(16.))
+}
+
+/// The back button, and what is playing.
+pub fn heading(
+    title: SharedString,
+    detail: SharedString,
+    back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let line = |text, size, height| {
+        div()
+            .truncate()
+            .text_size(px(size))
+            .line_height(px(height))
+            .child(text)
+    };
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(12.))
+        .child(control("chevron-left", false).on_click(back))
+        .child(
+            div()
+                .min_w_0()
+                .child(
+                    line(title, 18., 28.)
+                        .font_weight(theme::SEMIBOLD)
+                        .text_color(theme::white()),
+                )
+                .child(line(detail, 12., 16.).text_color(theme::zinc_300())),
+        )
 }
 
 /// A square icon button over the video.

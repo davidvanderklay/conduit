@@ -370,6 +370,26 @@ impl Library {
         .detach();
     }
 
+    /// Takes the saved source away from a video on which it did not start.
+    pub fn forget_source(&self, row: &WatchProgress, cx: &mut Context<Self>) {
+        let checkpoint = Checkpoint {
+            position_ms: row.core.position_ms,
+            duration_ms: row.core.duration_ms,
+            watched: row.core.watched,
+            session: uuid::Uuid::new_v4().to_string().into(),
+            sequence: 1,
+        };
+        let (api, profile, watching) = (self.api.clone(), self.profile.clone(), row.watching());
+        cx.spawn(async move |this, cx| {
+            let forgotten = api.forget_source(&profile.id, watching, checkpoint).await;
+            if let Err(error) = forgotten {
+                eprintln!("could not forget the saved source: {error:#}");
+            }
+            let _ = this.update(cx, |this, cx| this.refresh(cx).detach());
+        })
+        .detach();
+    }
+
     /// Shows the server's state after a change. The title stays busy until then.
     fn finish(&mut self, key: &Key, notice: &'static str, cx: &mut Context<Self>) -> Task<()> {
         self.notify_user(notice, cx);

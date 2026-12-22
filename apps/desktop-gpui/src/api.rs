@@ -741,6 +741,28 @@ impl Api {
         watching: Watching,
         checkpoint: Checkpoint,
     ) -> Result<()> {
+        self.send_progress(profile, watching, checkpoint, false)
+            .await
+    }
+
+    /// Like `save_progress`, but takes the saved source away.
+    pub async fn forget_source(
+        &self,
+        profile: &str,
+        watching: Watching,
+        checkpoint: Checkpoint,
+    ) -> Result<()> {
+        self.send_progress(profile, watching, checkpoint, true)
+            .await
+    }
+
+    async fn send_progress(
+        &self,
+        profile: &str,
+        watching: Watching,
+        checkpoint: Checkpoint,
+        forget_source: bool,
+    ) -> Result<()> {
         let body = json!({
             "operationId": uuid::Uuid::new_v4(),
             "operation": {
@@ -764,7 +786,11 @@ impl Api {
                 "checkpointSequence": checkpoint.sequence,
             },
         });
-        let body = without_nulls(body);
+        let mut body = without_nulls(body);
+        if forget_source {
+            // Leaving it out would keep the old one.
+            body["operation"]["playbackSource"] = Value::Null;
+        }
         let path = format!("/v1/profiles/{profile}/progress/operations");
         self.send(self.request(Method::POST, &path).json(&body))
             .await
@@ -905,10 +931,9 @@ impl Addon {
     }
 
     pub async fn streams(&self, media_type: &str, video_id: &str) -> Result<Vec<Stream>> {
-        Ok(entries(
-            self.resource("stream", media_type, video_id).await?,
-            "streams",
-        ))
+        let limit = Duration::from_secs(8);
+        let request = self.request("stream", media_type, video_id, Vec::new(), limit);
+        Ok(entries(request.await?, "streams"))
     }
 
     pub async fn subtitles(&self, media_type: &str, video_id: &str) -> Result<Vec<Subtitle>> {

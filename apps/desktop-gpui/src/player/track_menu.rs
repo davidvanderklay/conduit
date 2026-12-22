@@ -53,7 +53,7 @@ pub struct TrackMenus {
     languages_scroll: ScrollHandle,
     variants_scroll: ScrollHandle,
     /// In milliseconds.
-    delay: i64,
+    pub delay: i64,
     /// Repeats a delay button while it is held.
     held: Option<Task<()>>,
     auto_sync: AutoSync,

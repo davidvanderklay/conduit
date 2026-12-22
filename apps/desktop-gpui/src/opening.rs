@@ -2,11 +2,12 @@
 //! top. Follows `DesktopPlayerOpeningOverlay` in the web app.
 
 use crate::{
-    images,
+    images, player,
     theme::{self, alpha},
 };
 use gpui::{
-    Animation, AnimationExt as _, App, Div, SharedString, Window, div, ease_in_out, prelude::*, px,
+    Animation, AnimationExt as _, App, ClickEvent, Div, SharedString, Window, div, ease_in_out,
+    prelude::*, px,
 };
 use std::time::Duration;
 
@@ -52,6 +53,21 @@ pub fn page(artwork: &Artwork, title: &str, window: &Window, cx: &App) -> Div {
                     .child(title.to_owned()),
             ),
         })
+}
+
+/// The same before there is a source to open.
+pub fn finding_source(
+    artwork: &Artwork,
+    title: &str,
+    back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    page(artwork, title, window, cx).child(player::top_row().child(player::heading(
+        title.to_owned().into(),
+        "Loading saved stream…".into(),
+        back,
+    )))
 }
 
 /// It repaints only while it is on screen.

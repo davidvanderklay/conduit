@@ -655,7 +655,11 @@ impl Conduit {
                 }
             }
             DetailsEvent::Play(playback) => {
-                let Playback { source, watching } = &**playback;
+                let Playback {
+                    source,
+                    watching,
+                    automatic,
+                } = &**playback;
                 this.checkpoints = Some(Checkpoints {
                     watching: watching.clone(),
                     session: format!("gpui-{}", uuid::Uuid::new_v4()).into(),
@@ -671,6 +675,7 @@ impl Conduit {
                     queue: account.queue.clone(),
                     episodes: details.read(cx).episode_list(),
                     artwork: details.read(cx).artwork(),
+                    automatic: *automatic,
                 };
                 account.queue.update(cx, |queue, cx| {
                     queue.started(&watching.media_id, &watching.video_id, cx)
@@ -701,7 +706,7 @@ impl Conduit {
             previous.update(cx, |player, _| player.stop());
         }
         self.queue_panel = None;
-        let player = cx.new(|cx| PlayerView::new(source, title, window, cx));
+        let player = cx.new(|cx| PlayerView::new(&source, title, window, cx));
         cx.subscribe_in(&player, window, |this, _, event, window, cx| match event {
             PlayerEvent::Progress(progress) => this.record_progress(*progress, cx),
             PlayerEvent::Next => this.play_next(window, cx),
@@ -709,9 +714,16 @@ impl Conduit {
                 this.leave_video(cx);
                 this.play_queued(item, window, cx);
             }
+            PlayerEvent::Failed => {
+                this.checkpoints = None;
+                if let Some(details) = this.details.clone() {
+                    details.update(cx, |details, cx| details.source_failed(cx));
+                }
+            }
             PlayerEvent::Closed => this.close_player(window, cx),
         })
         .detach();
+        player.update(cx, |player, cx| player.start(source, window, cx));
         self.player = Some(player);
         cx.notify();
     }
