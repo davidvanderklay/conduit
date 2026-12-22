@@ -105,6 +105,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import coil3.compose.AsyncImage
 
 @Composable
@@ -222,14 +223,13 @@ private fun AccountGate(
             oauthPending = repository.hasPendingOAuth(endpoint.baseUrl)
         }
     }
-    LaunchedEffect((account as? AccountStatus.SignedIn)?.session) {
+    // Restore refreshes the saved expiry at launch; this keeps it current while the app stays open.
+    LaunchedEffect((account as? AccountStatus.SignedIn)?.session?.token) {
         val session = (account as? AccountStatus.SignedIn)?.session ?: return@LaunchedEffect
-        val expiry = session.expiresAt?.let { runCatching { kotlin.time.Instant.parse(it) }.getOrNull() } ?: return@LaunchedEffect
-        val remaining = (expiry - Clock.System.now()).inWholeMilliseconds
-        if (remaining > 0) kotlinx.coroutines.delay(remaining)
-        restoreJob?.cancel()
-        sessionVault.clear()
-        account = AccountStatus.SignedOut(cachedAuthentication ?: discoveryPlaceholder, "Your session expired. Sign in again.")
+        while (true) {
+            delay(1.hours)
+            repository.refreshExpiry(session)
+        }
     }
     LaunchedEffect(oauthPlatform.callbackUrl) {
         val callback = oauthPlatform.callbackUrl ?: return@LaunchedEffect
@@ -400,7 +400,9 @@ private fun AccountGate(
                         }
                     },
                     onProfilesChanged = { selectedId ->
-                        accountScope.launch {
+                        // Tracked so that signing out cancels it before it can show the account again.
+                        restoreJob?.cancel()
+                        restoreJob = accountScope.launch {
                             account = repository.restore(endpoint)
                             selectedId?.let { dispatch(AppAction.SelectProfile(it)) }
                         }

@@ -49,6 +49,55 @@ class OfflineStartupTest {
     }
 
     @Test
+    fun restoreSavesTheExpiryExtendedByTheServer() = runTest {
+        val vault = SessionVault(MemorySecureStore())
+        // Saved at sign-in and already past; the server has extended the session since.
+        vault.save(StoredSession(endpoint.baseUrl, "fixture-token", "2020-01-01T00:00:00Z"))
+        val online = respondingApi("""{"session":{"expiresAt":"2099-01-01T00:00:00Z"},"user":{}}""")
+
+        assertIs<AccountStatus.SignedIn>(AccountRepository(online, vault).restore(endpoint))
+
+        val offline = ConduitApi(HttpClient(MockEngine { throw kotlinx.io.IOException("offline") }))
+        val restarted = assertIs<AccountStatus.SignedIn>(AccountRepository(offline, vault).restore(endpoint))
+        assertTrue(restarted.cached)
+        assertEquals("2099-01-01T00:00:00Z", restarted.session.expiresAt)
+    }
+
+    @Test
+    fun expiryRefreshKeepsTheSessionWhenTheServerReportsNone() = runTest {
+        val vault = SessionVault(MemorySecureStore())
+        val session = StoredSession(endpoint.baseUrl, "fixture-token", "2099-01-01T00:00:00Z")
+        vault.save(session)
+        assertEquals(session, AccountRepository(respondingApi("null"), vault).refreshExpiry(session))
+        assertEquals(session, vault.loadFor(endpoint.baseUrl))
+    }
+
+    @Test
+    fun expiryRefreshDoesNotRestoreASignedOutSession() = runTest {
+        val vault = SessionVault(MemorySecureStore())
+        val session = StoredSession(endpoint.baseUrl, "fixture-token", "2099-01-01T00:00:00Z")
+        vault.save(session)
+        val api = respondingApi("""{"session":{"expiresAt":"2099-06-01T00:00:00Z"},"user":{}}""") { vault.clear() }
+        AccountRepository(api, vault).refreshExpiry(session)
+        assertNull(vault.loadFor(endpoint.baseUrl))
+    }
+
+    /** A healthy server whose get-session endpoint returns [session]. */
+    private fun respondingApi(session: String, onRequest: () -> Unit = {}) = ConduitApi(
+        HttpClient(MockEngine { request ->
+            onRequest()
+            val body = when (request.url.encodedPath) {
+                "/health" -> """{"status":"ok"}"""
+                "/v1/auth/config" -> """{"needsOwner":false,"localRegistration":false,"oidc":{"enabled":false}}"""
+                "/v1/bootstrap" -> """{"households":[]}"""
+                "/api/auth/get-session" -> session
+                else -> error("Unexpected path ${request.url.encodedPath}")
+            }
+            respond(body, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+        }) { install(ContentNegotiation) { json() } },
+    )
+
+    @Test
     fun profileRequestCancellationDoesNotPublishOrReplaceCache() = runTest {
         val secure = MemorySecureStore()
         val api = ConduitApi(HttpClient(MockEngine { throw CancellationException("obsolete profile") }))

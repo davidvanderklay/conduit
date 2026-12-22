@@ -6,6 +6,14 @@ import type { Database } from "./db/index.js"
 import type { RuntimeAuthSettings } from "./instance-auth.js"
 import * as schema from "./db/schema.js"
 
+/**
+ * How long a session lasts without use, shared by Better Auth and the desktop,
+ * mobile and TV exchanges. Better Auth restores the full lifetime when a
+ * session is used more than a day (its default `updateAge`) after the last
+ * extension.
+ */
+export const SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000
+
 export function createAuth(
   db: Database,
   config: Config,
@@ -76,6 +84,9 @@ export function createAuth(
         verification: schema.verifications,
       },
     }),
+    session: {
+      expiresIn: SESSION_LIFETIME_MS / 1000,
+    },
     emailAndPassword: {
       enabled: true,
     },
