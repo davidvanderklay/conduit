@@ -1,3 +1,9 @@
+// Kotlin 2.3 needs R8 8.13.19 or newer. Drop this once AGP bundles it (8.13.2+).
+buildscript {
+    repositories { google() }
+    dependencies { classpath("com.android.tools:r8:8.13.25") }
+}
+
 plugins {
     kotlin("multiplatform") version "2.3.0" apply false
     kotlin("plugin.serialization") version "2.3.0" apply false
