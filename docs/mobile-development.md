@@ -140,6 +140,39 @@ Replace the serial with the device from `adb devices` and both ports with your
 API port if different. Each emulator needs its own forwarding rule. Remove it
 when finished with `adb -s emulator-5554 reverse --remove tcp:3000`.
 
+### Release build
+
+The release build uses R8. `composeApp/proguard-rules.pro` keeps only what native
+code finds by name, so add a rule there when a new library calls back into Kotlin
+from C or Rust. Test the signed release APK on a device after changing it, because
+a missing rule compiles and then fails at runtime. For local testing, point the
+`ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD` variables at a debug keystore.
+
+`composeApp/src/androidMain/baselineProfiles/home.txt` lists the code that Android
+compiles ahead of time for launch and Home scrolling. Stale entries are ignored,
+so refresh it only after large Home or startup changes. This needs Android 14 or
+newer:
+
+1. Locally, set `isMinifyEnabled = false` and empty `home.txt`. Build and install
+   the release APK, then sign in.
+2. Run `adb shell cmd package compile --reset media.conduit.mobile` to clear old
+   profile data. Relaunch the app twice, and scroll Home down, up, and along its
+   rows.
+3. Save the profile, wait a few seconds, and copy it off the device:
+
+   ```sh
+   adb shell am broadcast -a androidx.profileinstaller.action.SAVE_PROFILE \
+     media.conduit.mobile/androidx.profileinstaller.ProfileInstallReceiver
+   adb shell pm dump-profiles --dump-classes-and-methods media.conduit.mobile
+   adb shell cat /data/misc/profman/media.conduit.mobile-primary.prof.txt > raw.txt
+   ```
+
+4. Restore `isMinifyEnabled = true`, but leave `home.txt` empty. In `apps/mobile`,
+   run `./gradlew :composeApp:expandReleaseArtProfileWildcards`, then
+   `scripts/update-baseline-profile.py raw.txt`. The script writes `home.txt`
+   without the rules that libraries already ship.
+
 The focused Android checks are:
 
 ```sh

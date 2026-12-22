@@ -160,11 +160,14 @@ android {
     }
     buildTypes.getByName("release") {
         releaseSigning?.let { signingConfig = it }
+        isMinifyEnabled = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    sourceSets.getByName("main").baselineProfiles.srcDir("src/androidMain/baselineProfiles")
     sourceSets.getByName("main").jniLibs.setSrcDirs(listOf(rootProject.file("native/android/$conduitP2pMode")))
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
 }
