@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.border
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
@@ -180,39 +182,34 @@ internal fun MobileLibraryScreen(
     val gridColumns = mediaGridColumns(windowWidthDp)
 
     val filtersTop = headerBottom() + 6.dp
-    val gridTop = filtersTop + 50.dp
+    val density = LocalDensity.current
+    var barHeight by remember { mutableStateOf(44.dp) }
+    val gridTop = filtersTop + barHeight + 6.dp
     Box(modifier.fillMaxSize()) {
         // Same header pattern as Discover: each filter starts on a grid column, page tools end on the gutter.
         // It floats above the grid so posters scroll under the glass filters and the app header.
-        BoxWithConstraints(Modifier.zIndex(1f).padding(start = PageGutter, end = PageGutter, top = filtersTop)) {
-            // Phone grids are three columns with 10dp gutters, so column two starts one column plus a gutter in.
-            val columnStart = (maxWidth - 20.dp) / 3 + 10.dp
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.width(columnStart).padding(end = 10.dp)) {
-                    CompactFilterMenu(
-                        value = when (filter) { "movie" -> "Movies"; "series" -> "Series"; else -> "All types" },
-                        options = listOf("all" to "All types", "movie" to "Movies", "series" to "Series"),
-                        selectedKey = filter,
-                        onSelect = { filter = it },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                CompactFilterMenu(
-                    value = sort.label,
-                    options = LibrarySort.entries.map { it.name to it.label },
-                    selectedKey = sort.name,
-                    onSelect = { selected -> LibrarySort.entries.firstOrNull { it.name == selected }?.let { sort = it } },
-                    fillWidth = false,
-                )
-                Spacer(Modifier.weight(1f))
-                // Page tools sit together as one cluster; the glyph of the last one lands on the gutter.
-                Row(Modifier.offset(x = 14.dp)) {
-                    IconButton(onClick = onOpenHistory, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Outlined.History, stringResource(Res.string.history_open), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                    }
-                    IconButton(onClick = onOpenCalendar, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Outlined.CalendarMonth, stringResource(Res.string.calendar_open), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                    }
+        LibraryBar(
+            Modifier.zIndex(1f).padding(start = PageGutter, end = PageGutter, top = filtersTop)
+                .onSizeChanged { if (it.width > 0) barHeight = with(density) { it.height.toDp() } },
+        ) {
+            CompactFilterMenu(
+                value = when (filter) { "movie" -> "Movies"; "series" -> "Series"; else -> "All types" },
+                options = listOf("all" to "All types", "movie" to "Movies", "series" to "Series"),
+                selectedKey = filter,
+                onSelect = { filter = it },
+            )
+            CompactFilterMenu(
+                value = sort.label,
+                options = LibrarySort.entries.map { it.name to it.label },
+                selectedKey = sort.name,
+                onSelect = { selected -> LibrarySort.entries.firstOrNull { it.name == selected }?.let { sort = it } },
+            )
+            // Page tools share one glass pill. Their 44dp touch areas reach 2dp past it on every side.
+            Box {
+                Box(Modifier.matchParentSize().padding(LibraryToolsBleed).glassPill())
+                Row {
+                    LibraryTool(Icons.Outlined.History, stringResource(Res.string.history_open), 22.dp, onOpenHistory)
+                    LibraryTool(Icons.Outlined.CalendarMonth, stringResource(Res.string.calendar_open), 20.dp, onOpenCalendar)
                 }
             }
         }
@@ -643,14 +640,13 @@ internal fun SearchDiscoverScreen(
 }
 
 @Composable
-private fun RowScope.CompactFilterMenu(
+private fun CompactFilterMenu(
     value: String,
     options: List<Pair<String, String>>,
     selectedKey: String? = null,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    fillWidth: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -659,20 +655,17 @@ private fun RowScope.CompactFilterMenu(
         // A translucent pill with a hairline edge, the same glass as the bottom bar, floating over the grid.
         Row(
             Modifier
-                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .fillMaxWidth()
                 .onSizeChanged { pillWidth = with(density) { it.width.toDp() } }
                 .height(40.dp)
-                .shadow(10.dp, GlassPillShape)
-                .clip(GlassPillShape)
-                .background(GlassFill)
-                .border(1.dp, GlassEdge, GlassPillShape)
+                .glassPill()
                 .clickable(enabled && options.isNotEmpty()) { expanded = true }
                 .padding(start = 14.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 value,
-                modifier = if (fillWidth) Modifier.weight(1f) else Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
@@ -711,6 +704,59 @@ private fun RowScope.CompactFilterMenu(
 // The browse filters use the same glass fill and edge as the floating bottom bar.
 private val GlassPillShape = RoundedCornerShape(20.dp)
 private val GlassMenuFill = Color(0xF2242428)
+
+private fun Modifier.glassPill(): Modifier = this
+    .shadow(10.dp, GlassPillShape)
+    .clip(GlassPillShape)
+    .background(GlassFill)
+    .border(1.dp, GlassEdge, GlassPillShape)
+
+private val LibraryToolsBleed = 2.dp
+
+/** An IconButton only takes taps inside its circle, so a tap on the pill between two of them would open the poster behind. */
+@Composable
+private fun LibraryTool(icon: ImageVector, label: String, iconSize: Dp, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clickable(
+            interactionSource = null,
+            indication = ripple(bounded = false, radius = 20.dp),
+            role = androidx.compose.ui.semantics.Role.Button,
+            onClick = onClick,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(iconSize))
+    }
+}
+
+/** Lays out the type filter, the sort filter and the page tools, in that order, as [libraryBarSlots] says. */
+@Composable
+private fun LibraryBar(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { measurables, constraints ->
+    // Hidden tabs stay composed at zero size. Placing the controls there would draw them over the visible page.
+    if (constraints.maxWidth == 0) return@Layout layout(0, 0) {}
+    val (type, sort, tools) = measurables
+    val bleed = LibraryToolsBleed.roundToPx()
+    val toolsPlaceable = tools.measure(Constraints())
+    val slots = libraryBarSlots(
+        width = constraints.maxWidth,
+        type = type.maxIntrinsicWidth(Constraints.Infinity),
+        sort = sort.maxIntrinsicWidth(Constraints.Infinity),
+        tools = toolsPlaceable.width - 2 * bleed,
+        gap = 10.dp.roundToPx(),
+        toolsGap = 6.dp.roundToPx(),
+    )
+    val typePlaceable = type.measure(Constraints.fixedWidth(slots.type.width))
+    val sortPlaceable = sort.measure(Constraints.fixedWidth(slots.sort.width))
+    val lineHeight = toolsPlaceable.height
+    val linePitch = lineHeight + 2.dp.roundToPx()
+    layout(constraints.maxWidth, slots.tools.line * linePitch + lineHeight) {
+        fun Placeable.placeIn(slot: LibraryBarSlot, x: Int = slot.x) =
+            placeRelative(x, slot.line * linePitch + (lineHeight - height) / 2)
+        typePlaceable.placeIn(slots.type)
+        sortPlaceable.placeIn(slots.sort)
+        toolsPlaceable.placeIn(slots.tools, slots.tools.x - bleed)
+    }
+}
 
 @Composable
 private fun EmptyBrowseState(message: String, modifier: Modifier = Modifier) {
