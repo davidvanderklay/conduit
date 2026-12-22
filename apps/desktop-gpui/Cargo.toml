@@ -89,6 +89,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "objc2-open-gl",
     "std",
 ] }
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

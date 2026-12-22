@@ -200,7 +200,11 @@ impl Updates {
         let compatible = needed
             .zip(self.status())
             .is_some_and(|(needed, server)| server.api_level >= needed);
-        let platform = if cfg!(windows) { "Windows" } else { "Linux" };
+        let platform = match std::env::consts::OS {
+            "windows" => "Windows",
+            "macos" => "macOS",
+            _ => "Linux",
+        };
 
         let fixed =
             development || app.installation == Installation::Flatpak || phase == Phase::Installing;

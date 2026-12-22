@@ -56,15 +56,30 @@ impl Track {
     }
 
     /// The file that lists this track's downloads. electron-builder names it.
-    fn downloads(self) -> &'static str {
-        match (self, cfg!(windows)) {
-            (Self::Stable, true) => "latest.yml",
-            (Self::Stable, false) => "latest-linux.yml",
-            (Self::Nightly, true) => "nightly.yml",
-            (Self::Nightly, false) => "nightly-linux.yml",
-        }
+    fn downloads(self) -> String {
+        let channel = match self {
+            Self::Stable => "latest",
+            Self::Nightly => "nightly",
+        };
+        let system = match std::env::consts::OS {
+            "windows" => "",
+            "macos" => "-mac",
+            _ => "-linux",
+        };
+        format!("{channel}{system}.yml")
     }
 }
+
+/// How the name of this system's download ends. macOS has one per architecture.
+const DOWNLOAD: &str = if cfg!(windows) {
+    ".exe"
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    "-macos-arm64.zip"
+} else if cfg!(target_os = "macos") {
+    "-macos-x64.zip"
+} else {
+    ".AppImage"
+};
 
 /// How the app got onto this computer.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +89,8 @@ pub enum Installation {
     /// By the Windows installer.
     Installer,
     AppImage(PathBuf),
+    /// The `.app` folder on macOS.
+    Bundle(PathBuf),
     Flatpak,
     Unknown,
 }
@@ -84,6 +101,15 @@ impl Installation {
             Self::Development
         } else if cfg!(windows) {
             Self::Installer
+        } else if cfg!(target_os = "macos") {
+            // <name>.app/Contents/MacOS/conduit-gpui
+            let program = std::env::current_exe().unwrap_or_default();
+            match program.ancestors().nth(3) {
+                Some(path) if path.extension().is_some_and(|kind| kind == "app") => {
+                    Self::Bundle(path.into())
+                }
+                _ => Self::Unknown,
+            }
         } else if std::env::var_os("FLATPAK_ID").is_some() {
             Self::Flatpak
         } else {
@@ -96,15 +122,15 @@ impl Installation {
 
     /// Whether the app can replace itself.
     pub fn updates_itself(&self) -> bool {
-        matches!(self, Self::Installer | Self::AppImage(_))
+        matches!(self, Self::Installer | Self::AppImage(_) | Self::Bundle(_))
     }
 
-    /// Where a download goes. An AppImage's is next to it, so that it can take
-    /// the old one's place in one step.
+    /// Where a download goes. Except on Windows it is next to the app, so that
+    /// it can take the old one's place in one step.
     fn download_path(&self) -> Option<PathBuf> {
         match self {
             Self::Installer => Some(store::cache()?.join("update.exe")),
-            Self::AppImage(path) => {
+            Self::AppImage(path) | Self::Bundle(path) => {
                 let name = path.file_name()?.to_string_lossy();
                 Some(path.with_file_name(format!(".{name}.update")))
             }
@@ -195,9 +221,8 @@ impl Download {
             listed == Some(version),
             "The release changed. Check again before downloading."
         );
-        let kind = if cfg!(windows) { ".exe" } else { ".AppImage" };
         let mut files = files.into_iter();
-        let file = files.find(|file| file.url.ends_with(kind) && file.size > 0);
+        let file = files.find(|file| file.url.ends_with(DOWNLOAD) && file.size > 0);
         file.context("This release has no download for this system.")
     }
 
@@ -405,7 +430,7 @@ impl AppUpdate {
         let (track, version) = (self.track, release.version.clone());
         self.operation = cx.spawn(async move |this, cx| {
             let saved = async {
-                let yaml = fetch(track, track.downloads()).await;
+                let yaml = fetch(track, &track.downloads()).await;
                 let yaml = yaml.context("Could not find the download")?;
                 let download = Download::find(std::str::from_utf8(&yaml)?, &version)?;
                 let (sender, progress) = async_channel::bounded(100);
@@ -478,10 +503,67 @@ impl AppUpdate {
                 cx.set_restart_path(path.clone());
                 cx.restart();
             }
+            #[cfg(target_os = "macos")]
+            Installation::Bundle(path) => {
+                let folder = download.with_extension("new");
+                let replaced = replace_bundle(&download, &folder, path);
+                // Holds the old app, or the new one if that went wrong.
+                let _ = fs::remove_dir_all(&folder);
+                replaced?;
+                let _ = fs::remove_file(&download);
+                reopen(path)?;
+                cx.quit();
+            }
             _ => bail!("this installation does not update itself"),
         }
         Ok(())
     }
+}
+
+/// Opens the app once this process has ended. GPUI's own restart tries it only once, and macOS sometimes refuses to
+/// open an app that has just ended (error -600).
+#[cfg(target_os = "macos")]
+fn reopen(path: &Path) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let script = r#"
+        while kill -0 "$0" 2>/dev/null; do sleep 0.1; done
+        for _ in 1 2 3 4 5; do open "$1" && break; sleep 0.5; done
+    "#;
+    std::process::Command::new("/bin/sh")
+        .args(["-c", script, &std::process::id().to_string()])
+        .arg(path)
+        .process_group(0)
+        .spawn()?;
+    Ok(())
+}
+
+/// Unpacks the download into `folder` and swaps its app with the one at `path`.
+#[cfg(target_os = "macos")]
+fn replace_bundle(download: &Path, folder: &Path, path: &Path) -> Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use std::process::Command;
+
+    let run = |command: &mut Command| -> Result<()> {
+        let output = command.output()?;
+        let message = String::from_utf8_lossy(&output.stderr);
+        ensure!(output.status.success(), "{}", message.trim());
+        Ok(())
+    };
+    let _ = fs::remove_dir_all(folder);
+    run(Command::new("/usr/bin/ditto")
+        .args(["-x", "-k"])
+        .args([download, folder]))?;
+    let mut apps = fs::read_dir(folder)?.flatten().map(|entry| entry.path());
+    let new = apps
+        .find(|path| path.extension().is_some_and(|kind| kind == "app"))
+        .context("the download has no app")?;
+    run(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(&new))
+    .context("the app's signature is not valid")?;
+    renameat_with(CWD, &new, CWD, path, RenameFlags::EXCHANGE)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -530,14 +612,25 @@ mod tests {
 
     #[test]
     fn the_download_for_this_system_is_found() {
-        let yaml = "version: 0.2.0\nfiles:\n  - url: https://example.com/a.zip\n    sha512: AA==\n    \
-                    size: 1\n  - url: https://example.com/a.exe\n    sha512: BB==\n    size: 2\n  \
-                    - url: https://example.com/a.AppImage\n    sha512: BB==\n    size: 2\n\
-                    path: https://example.com/a.zip\nsha512: AA==\nreleaseDate: 2026-12-21\n";
-        let download = Download::find(yaml, "0.2.0").unwrap();
-        assert!(!download.url.ends_with(".zip"));
-        assert_eq!((download.sha512.as_str(), download.size), ("BB==", 2));
-        assert!(Download::find(yaml, "0.2.1").is_err());
+        let kinds = [
+            ".zip",
+            ".exe",
+            ".AppImage",
+            "-macos-x64.zip",
+            "-macos-arm64.zip",
+        ];
+        let mut yaml = "version: 0.2.0\nfiles:\n".to_owned();
+        for (size, kind) in kinds.iter().enumerate() {
+            yaml += &format!("  - url: https://example.com/a{kind}\n");
+            yaml += &format!("    sha512: {size}==\n    size: {size}\n");
+        }
+        yaml += "path: https://example.com/a.zip\nsha512: AA==\nreleaseDate: 2026-12-21\n";
+        let download = Download::find(&yaml, "0.2.0").unwrap();
+        let place = kinds.iter().position(|kind| *kind == DOWNLOAD).unwrap();
+        assert_eq!(download.url, format!("https://example.com/a{DOWNLOAD}"));
+        assert_eq!(download.sha512, format!("{place}=="));
+        assert_eq!(download.size, place as u64);
+        assert!(Download::find(&yaml, "0.2.1").is_err());
         assert!(Download::find("version: 0.2.0\nfiles: []\n", "0.2.0").is_err());
     }
 }
