@@ -1,7 +1,11 @@
 # Conduit desktop in GPUI (experiment)
 
-A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. Linux with Wayland only.
-It has its own workspace, lockfile and dev shell, so no existing build includes it.
+A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux with
+Wayland and on Windows. It has its own workspace, lockfile and dev shell, so no existing build includes it.
+
+## Running it
+
+### Linux
 
 From the repository root:
 
@@ -12,17 +16,40 @@ nix develop ./apps/desktop-gpui -c cargo run --release --manifest-path apps/desk
 Run it from a terminal on your desktop. Elsewhere, such as the T3 Code terminal, put
 `WAYLAND_DISPLAY=wayland-0` before the command. The app needs it to find your desktop.
 
+### Windows
+
+This needs Rust 1.100 or newer and the Visual Studio C++ build tools. CMake and NASM are not needed. From the
+repository root:
+
+```powershell
+./apps/desktop/scripts/setup-windows.ps1   # once, downloads the pinned libmpv
+cd apps/desktop-gpui
+cargo run --release
+```
+
+`build.rs` links that libmpv and copies its DLL next to the program.
+
+### Using it
+
 Type a server address, then sign in with an email and password, or through the browser if the server
 offers Google or OpenID Connect. To play one file without a server, add `-- <file or URL>`.
-The session is saved in `~/.config/conduit-gpui/session.json`; it does not touch the Electron app's data.
+The session is saved in `~/.config/conduit-gpui/session.json`, or `%LOCALAPPDATA%\conduit-gpui\session.json` on
+Windows; it does not touch the Electron app's data.
 
 ## How video works
 
-mpv draws with its OpenGL render API on its own thread into a Wayland subsurface that sits below the
-transparent GPUI window (`src/video/wayland.rs`). The compositor blends the controls over it. A new video
-frame never makes GPUI redraw, and GPUI is not patched.
+mpv draws on its own thread into a surface that sits below the transparent GPUI window, and the system blends
+the controls over it. A new video frame never makes GPUI redraw.
 
-Windows and macOS each need their own version of that file: a child surface under the window, fed by mpv.
+- **Linux** (`src/video/wayland.rs`): mpv's OpenGL render API draws into a Wayland subsurface.
+- **Windows** (`src/video/windows.rs`): mpv presents with Direct3D 11 into a child window. The child window is
+  disabled, so the mouse goes to GPUI. mpv shuts down on its own thread: it destroys its window then, and
+  Windows involves the thread that owns the parent, so waiting for it on the UI thread would deadlock.
+- **macOS**: not built. It needs its own version of that file.
+
+GPUI normally draws below child windows on Windows. `vendor/gpui_renderer_d3d11` is the 0.3.0 crate with one
+change: `CreateTargetForHwnd(hwnd, true)`. Linux does not compile it. Drop it once GPUI has
+[an option for this](https://github.com/zed-industries/gpui/pull/640).
 
 ## Logic that is not in the Rust core
 
@@ -51,4 +78,5 @@ item makes the whole list fail to parse, so this crate parses items one by one.
 ## Test hooks
 
 - `CONDUIT_GPUI_MPV="name=value,..."` sets mpv options.
-- `CONDUIT_GPUI_STATS=1` prints presented and discarded frame counts when a player closes.
+- `CONDUIT_GPUI_STATS=1` prints frame counts when a player closes: presented and discarded on Linux, dropped on
+  Windows.
