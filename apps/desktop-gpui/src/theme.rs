@@ -99,6 +99,31 @@ pub fn secondary_button(id: &'static str, label: impl IntoElement) -> Stateful<D
         .child(label)
 }
 
+/// The button without a fill.
+pub fn ghost_button(id: &'static str, label: impl IntoElement) -> Stateful<Div> {
+    filled_button(id, alpha(zinc_800(), 0.), zinc_800())
+        .text_color(zinc_300())
+        .child(label)
+}
+
+/// Shows whether a setting is on. The row around it takes the click.
+pub fn switch(on: bool) -> Div {
+    div()
+        .w(px(44.))
+        .h(px(24.))
+        .flex_none()
+        .p(px(4.))
+        .rounded_full()
+        .bg(if on { amber_400() } else { zinc_700() })
+        .child(
+            div()
+                .size(px(16.))
+                .when(on, |knob| knob.ml(px(20.)))
+                .rounded_full()
+                .bg(white()),
+        )
+}
+
 /// The white button for signing in with another service.
 pub fn light_button(id: &'static str) -> Stateful<Div> {
     filled_button(id, white(), zinc_100())
@@ -134,6 +159,7 @@ macro_rules! icons {
 }
 
 icons![
+    "baby",
     "bookmark",
     "calendar-days",
     "captions",
@@ -141,6 +167,7 @@ icons![
     "chevron-down",
     "chevron-left",
     "chevron-right",
+    "chevron-up",
     "circle-alert",
     "clock-3",
     "compass",
@@ -162,6 +189,7 @@ icons![
     "maximize",
     "minimize",
     "minus",
+    "palette",
     "pause",
     "play",
     "play-filled",

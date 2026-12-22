@@ -21,6 +21,7 @@ mod meta;
 mod page;
 mod player;
 mod posters;
+mod profiles;
 mod queue;
 mod queue_panel;
 mod scrollbar;
@@ -34,22 +35,23 @@ mod up_next;
 mod video;
 
 use anyhow::{Context as _, Result};
-use api::{Addon, Api, Checkpoint, Profile, Session, Watching};
+use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
 use calendar::Calendar;
 use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
 use details::{Details, DetailsEvent, Playback};
 use discover::Discover;
 use futures::future::join_all;
 use gpui::{
-    App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, IntoElement, Render,
-    SharedString, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowDecorations,
-    WindowOptions, deferred, div, prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _, IntoElement, MouseButton,
+    Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window, WindowBounds,
+    WindowDecorations, WindowOptions, deferred, div, prelude::*, px, size,
 };
 use home::Home;
 use library::Library;
 use library_page::{Browse, LibraryPage};
 use player::{Extras, PlayerEvent, PlayerView, Progress};
 use posters::{OpenTitle, Posters, Start};
+use profiles::{CreateEvent, CreateProfile, MenuEvent, ProfileMenu};
 use queue::{Queue, QueueItem};
 use queue_panel::{QueueEvent, QueuePanel};
 use search::Search;
@@ -74,6 +76,11 @@ struct Conduit {
     checkpoints: Option<Checkpoints>,
     /// The drawer over Home.
     queue_panel: Option<Entity<QueuePanel>>,
+    profile_menu: Option<Entity<ProfileMenu>>,
+    /// The dialog that adds a profile.
+    create_profile: Option<Entity<CreateProfile>>,
+    /// Opens a profile. Replacing it cancels the previous one.
+    connecting: Task<()>,
     /// The sidebar entry under the mouse, which shows its label.
     hovered: Option<&'static str>,
 }
@@ -119,6 +126,7 @@ struct Account {
     /// Keeps its catalog while other pages are open.
     discover: Entity<Discover>,
     api: Api,
+    accounts: Arc<Accounts>,
     profile: Arc<Profile>,
     queue: Entity<Queue>,
     library: Entity<Library>,
@@ -143,6 +151,9 @@ impl Conduit {
             player: None,
             checkpoints: None,
             queue_panel: None,
+            profile_menu: None,
+            create_profile: None,
+            connecting: Task::ready(()),
             hovered: None,
         };
         menu::observe(cx);
@@ -173,7 +184,7 @@ impl Conduit {
                     cx,
                 );
             }
-            (None, Some(session)) => app.connect(session, window, cx),
+            (None, Some(session)) => app.connect(Api::new(session), None, window, cx),
             (None, None) => app.show_sign_in(None, window, cx),
         }
         app
@@ -190,7 +201,7 @@ impl Conduit {
             if let Err(error) = session.save() {
                 eprintln!("could not save the session: {error:#}");
             }
-            this.connect(session.clone(), window, cx);
+            this.connect(Api::new(session.clone()), None, window, cx);
         })
         .detach();
         window.focus(&form.focus_handle(cx), cx);
@@ -198,32 +209,134 @@ impl Conduit {
         cx.notify();
     }
 
-    fn connect(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = Page::Loading;
-        cx.notify();
-        let api = Api::new(session);
-        cx.spawn_in(window, async move |this, cx| {
+    /// Opens the wanted profile, or the one that was open last. The current
+    /// page stays until everything is there.
+    fn connect(
+        &mut self,
+        api: Api,
+        wanted: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.page, Page::Home(..)) {
+            self.page = Page::Loading;
+            cx.notify();
+        }
+        self.connecting = cx.spawn_in(window, async move |this, cx| {
             let result: Result<_> = async {
-                let profiles = api.profiles().await?;
-                let profile = profiles
-                    .into_iter()
-                    .next()
+                let accounts = Arc::new(api.accounts().await?);
+                let wanted = wanted.or_else(profiles::last);
+                let profile = profiles::choose(&accounts.profiles, wanted.as_deref())
+                    .cloned()
                     .context("This account has no profile.")?;
                 let addons: Arc<[Addon]> = api.addons(&profile.id).await?.into();
-                Ok((api, Arc::new(profile), addons))
+                Ok((accounts, Arc::new(profile), addons))
             }
             .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((api, profile, addons)) => this.show_home(api, profile, addons, window, cx),
-                Err(error) => this.show_sign_in(Some(format!("{error:#}").into()), window, cx),
+                Ok((accounts, profile, addons)) => {
+                    profiles::remember(&profile.id);
+                    this.show_home(api, accounts, profile, addons, window, cx);
+                }
+                Err(error) => this.connect_failed(format!("{error:#}").into(), window, cx),
             });
+        });
+    }
+
+    fn connect_failed(&mut self, error: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = &self.profile_menu {
+            menu.update(cx, |menu, cx| menu.failed(error, cx));
+        } else if let Page::Home(_, account) = &self.page {
+            // The new profile exists, so the dialog must not offer to add it again.
+            self.create_profile = None;
+            let notice = format!("Could not open the new profile: {error}");
+            account
+                .queue
+                .update(cx, |queue, cx| queue.show_notice(notice, cx));
+        } else {
+            self.show_sign_in(Some(error), window, cx);
+        }
+    }
+
+    fn open_profile_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let (accounts, profile) = (account.accounts.clone(), account.profile.clone());
+        let menu = cx.new(|cx| ProfileMenu::new(accounts, profile, cx));
+        cx.subscribe_in(&menu, window, |this, _, event, window, cx| match event {
+            MenuEvent::Select(id) => {
+                if let Page::Home(_, account) = &this.page {
+                    this.connect(account.api.clone(), Some(id.clone()), window, cx);
+                }
+            }
+            MenuEvent::Create => {
+                this.close_profile_menu(cx);
+                this.open_create_profile(window, cx);
+            }
+            MenuEvent::SignOut => this.sign_out(window, cx),
+            MenuEvent::Close => this.close_profile_menu(cx),
         })
         .detach();
+        window.focus(&menu.focus_handle(cx), cx);
+        self.profile_menu = Some(menu);
+        cx.notify();
+    }
+
+    fn close_profile_menu(&mut self, cx: &mut Context<Self>) {
+        self.profile_menu = None;
+        self.connecting = Task::ready(());
+        cx.notify();
+    }
+
+    fn open_create_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let profile = account.profile.clone();
+        let dialog = cx.new(|cx| CreateProfile::new(profile, cx));
+        cx.subscribe_in(&dialog, window, |this, _, event, window, cx| match event {
+            CreateEvent::Create(values) => this.create_profile(values.clone(), window, cx),
+            CreateEvent::Close => {
+                this.create_profile = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.create_profile = Some(dialog);
+        cx.notify();
+    }
+
+    /// Adds a profile and opens it.
+    fn create_profile(
+        &mut self,
+        values: ProfileValues,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let (api, household) = (account.api.clone(), account.profile.household.clone());
+        self.connecting = cx.spawn_in(window, async move |this, cx| {
+            let created = api.create_profile(&household, &values).await;
+            let _ = this.update_in(cx, |this, window, cx| match created {
+                Ok(id) => this.connect(api, Some(id), window, cx),
+                Err(error) => {
+                    if let Some(dialog) = &this.create_profile {
+                        let error = format!("{error:#}").into();
+                        dialog.update(cx, |dialog, cx| dialog.failed(error, cx));
+                    }
+                }
+            });
+        });
     }
 
     fn show_home(
         &mut self,
         api: Api,
+        accounts: Arc<Accounts>,
         profile: Arc<Profile>,
         addons: Arc<[Addon]>,
         window: &mut Window,
@@ -257,14 +370,17 @@ impl Conduit {
             posters,
             discover,
             api,
+            accounts,
             profile,
             queue,
             library,
             search,
         };
         self.page = Page::Home(home, account);
-        self.section = Section::Home;
-        cx.notify();
+        self.profile_menu = None;
+        self.create_profile = None;
+        // Its page belongs to the previous profile.
+        self.navigate(self.section.index(), window, cx);
     }
 
     /// Opens one of `SECTIONS`, also from search results.
@@ -578,8 +694,10 @@ impl Conduit {
             .detach();
         }
         Session::forget();
+        self.section = Section::Home;
         self.details = None;
         self.queue_panel = None;
+        self.close_profile_menu(cx);
         self.show_sign_in(None, window, cx);
     }
 
@@ -634,11 +752,9 @@ impl Conduit {
                             .child(queue_panel::queue_icon(queued, 18., theme::zinc_400()))
                     }))
                     .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(theme::MEDIUM)
-                            .text_color(theme::zinc_300())
-                            .child(account.profile.name.clone()),
+                        profiles::trigger(&account.profile, self.profile_menu.is_some()).on_click(
+                            cx.listener(|this, _, window, cx| this.open_profile_menu(window, cx)),
+                        ),
                     ),
             );
         let hovered = self.hovered;
@@ -705,12 +821,7 @@ impl Conduit {
             .gap(px(8.))
             .border_r_1()
             .border_color(theme::zinc_800())
-            .children(sections)
-            .child(div().flex_1())
-            .child(
-                entry("log-out", "Log out", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.sign_out(window, cx))),
-            );
+            .children(sections);
         let content =
             div()
                 .flex_1()
@@ -762,6 +873,21 @@ impl Conduit {
                         .child(panel),
                 )
         });
+        let profile_menu = self.profile_menu.clone().map(|menu| {
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_profile_menu(cx)),
+                )
+                .child(div().absolute().top(px(62.)).right(px(22.)).child(menu))
+        });
+        let dialog = self
+            .create_profile
+            .clone()
+            .map(|dialog| div().absolute().inset_0().occlude().child(dialog));
         div()
             .size_full()
             .relative()
@@ -771,6 +897,8 @@ impl Conduit {
             .child(header)
             .child(content)
             .children(drawer)
+            .children(profile_menu)
+            .children(dialog)
     }
 
     /// What the queue last had to say: at the bottom, or below the player's title.

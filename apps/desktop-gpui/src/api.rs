@@ -81,13 +81,38 @@ impl Session {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub id: String,
+    /// Filled in from the household around it.
+    #[serde(skip)]
+    pub household: String,
     pub name: String,
     #[serde(default)]
+    pub is_kids: bool,
+    pub avatar_color: Option<String>,
+    pub avatar_url: Option<String>,
+    #[serde(default)]
     pub home_rows: Vec<HomeRowSetting>,
+}
+
+/// Who is signed in, and every profile they can open.
+pub struct Accounts {
+    pub email: String,
+    pub profiles: Vec<Profile>,
+}
+
+/// What a profile is created with.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileValues {
+    pub name: String,
+    pub is_kids: bool,
+    pub uses_primary_addons: bool,
+    pub avatar_color: Option<String>,
+    pub avatar_url: Option<String>,
+    pub copy_addons_from_profile_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -267,21 +292,45 @@ impl Api {
         .await
     }
 
-    pub async fn profiles(&self) -> Result<Vec<Profile>> {
+    pub async fn accounts(&self) -> Result<Accounts> {
+        #[derive(Deserialize)]
+        struct User {
+            email: String,
+        }
         #[derive(Deserialize)]
         struct Household {
+            id: String,
             profiles: Vec<Profile>,
         }
         #[derive(Deserialize)]
         struct Bootstrap {
+            user: User,
             households: Vec<Household>,
         }
         let bootstrap: Bootstrap = self.get("/v1/bootstrap".into()).await?;
-        Ok(bootstrap
-            .households
-            .into_iter()
-            .flat_map(|household| household.profiles)
-            .collect())
+        let profiles = bootstrap.households.into_iter().flat_map(|household| {
+            let id = household.id;
+            household.profiles.into_iter().map(move |profile| Profile {
+                household: id.clone(),
+                ..profile
+            })
+        });
+        Ok(Accounts {
+            email: bootstrap.user.email,
+            profiles: profiles.collect(),
+        })
+    }
+
+    /// Adds a profile and returns its ID.
+    pub async fn create_profile(&self, household: &str, values: &ProfileValues) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Created {
+            profile: Profile,
+        }
+        let path = format!("/v1/households/{household}/profiles");
+        let body = without_nulls(serde_json::to_value(values)?);
+        let request = self.request(Method::POST, &path).json(&body);
+        Ok(self.receive::<Created>(request).await?.profile.id)
     }
 
     pub async fn addons(&self, profile: &str) -> Result<Vec<Addon>> {
@@ -403,7 +452,13 @@ impl Api {
     }
 
     async fn get<T: DeserializeOwned + Send + 'static>(&self, path: String) -> Result<T> {
-        let request = self.request(Method::GET, &path);
+        self.receive(self.request(Method::GET, &path)).await
+    }
+
+    async fn receive<T: DeserializeOwned + Send + 'static>(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<T> {
         on_runtime(async move { Ok(check(request.send().await?).await?.json().await?) }).await
     }
 }

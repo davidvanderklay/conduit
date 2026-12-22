@@ -28,6 +28,7 @@ pub struct TextField {
     label: SharedString,
     placeholder: SharedString,
     kind: Kind,
+    compact: bool,
     text: String,
     /// Where typing goes, in bytes. The caret is at `selected.end`, or at the
     /// start when `reversed`.
@@ -59,6 +60,7 @@ impl TextField {
             label: label.into(),
             placeholder: placeholder.into(),
             kind,
+            compact: false,
             text: String::new(),
             selected: 0..0,
             reversed: false,
@@ -67,6 +69,12 @@ impl TextField {
             scroll: px(0.),
             line: None,
         }
+    }
+
+    /// The smaller field of dialogs and settings.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -420,14 +428,14 @@ impl TextField {
                     window.blur(cx);
                 }
             }))
-            .h(px(if search { 40. } else { 44. }))
+            .h(px(if search || self.compact { 40. } else { 44. }))
             .px(px(12.))
             .flex()
             .items_center()
             .gap(px(10.))
             .rounded(px(if search { 12. } else { 8. }))
             .border_1()
-            .border_color(match (focused, search) {
+            .border_color(match (focused, search || self.compact) {
                 (true, _) => alpha(theme::amber_400(), 0.7),
                 (false, true) => theme::zinc_800(),
                 (false, false) => theme::zinc_700(),
@@ -563,16 +571,15 @@ impl Render for TextField {
         let focused = self.focus.is_focused(window);
         let frame = self.frame(focused, cx);
         if self.kind != Kind::Search {
-            return div()
-                .child(
-                    div()
-                        .mb(px(8.))
-                        .text_size(px(14.))
-                        .font_weight(theme::MEDIUM)
-                        .text_color(theme::zinc_300())
-                        .child(self.label.clone()),
-                )
-                .child(frame.child(self.line(cx)));
+            let label = (!self.label.is_empty()).then(|| {
+                div()
+                    .mb(px(8.))
+                    .text_size(px(14.))
+                    .font_weight(theme::MEDIUM)
+                    .text_color(theme::zinc_300())
+                    .child(self.label.clone())
+            });
+            return div().children(label).child(frame.child(self.line(cx)));
         }
         let clear = (!self.text.is_empty()).then(|| {
             div()

@@ -269,18 +269,18 @@ impl Queue {
         if std::mem::replace(&mut self.saving, true) {
             return;
         }
-        cx.spawn(async move |this, cx| {
+        // Holds the queue, so switching profiles cannot drop the last change.
+        let this = cx.entity();
+        cx.spawn(async move |_, cx| {
             loop {
-                let Ok((api, profile, items, change)) = this.update(cx, |this, _| {
+                let (api, profile, items, change) = this.read_with(cx, |this, _| {
                     (
                         this.api.clone(),
                         this.profile.clone(),
                         this.items.clone(),
                         this.change,
                     )
-                }) else {
-                    return;
-                };
+                });
                 let result = api.save_queue(&profile.id, &items).await;
                 let done = this.update(cx, |this, cx| {
                     let failed = result
@@ -299,7 +299,7 @@ impl Queue {
                     }
                     true
                 });
-                if done.unwrap_or(true) {
+                if done {
                     return;
                 }
             }

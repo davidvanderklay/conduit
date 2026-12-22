@@ -73,7 +73,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Library, watched state and marking | `library.ts`, `watch-actions.ts` | not compared | full, no import from Stremio or Nuvio |
 | Discover | `discover-view.tsx` in `components` | not compared | full |
 | Calendar | `calendar.ts` | not compared | full |
-| Switching profiles | `profile-preference.ts` | not compared | none, uses the first profile |
+| Switching and adding profiles | `profile-preference.ts` | not compared | full, a color of your own is typed instead of picked |
 | Watch party | `watch-party.ts` | `WatchPartySession.kt` | none |
 | Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |
