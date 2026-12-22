@@ -1,7 +1,7 @@
 # Conduit desktop in GPUI (experiment)
 
-A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux and
-on Windows. It has its own workspace, lockfile and dev shell, so no existing build includes it.
+A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux,
+Windows and macOS. It has its own workspace, lockfile and dev shell, so no existing build includes it.
 
 ## Running it
 
@@ -30,6 +30,20 @@ cargo run --release
 
 `build.rs` links that libmpv and copies its DLL next to the program.
 
+### macOS
+
+This needs Rust 1.100 or newer and Xcode, whose Metal compiler builds GPUI's shaders. A Homebrew mpv is not needed.
+From the repository root:
+
+```sh
+./apps/desktop/scripts/setup-macos.sh   # once, downloads the pinned libmpv
+cd apps/desktop-gpui
+cargo run --release
+```
+
+If `xcode-select -p` shows the command line tools, put `DEVELOPER_DIR=/Applications/Xcode.app` before the last
+command. A GCC from Nix that comes before `/usr/bin` in `PATH` breaks the build.
+
 ### Using it
 
 Pick a server with "Change server" below the form, then sign in with an email and password, or through the
@@ -37,8 +51,8 @@ browser if the server offers Google or OpenID Connect. The default server is `VI
 as for the web app, or else `http://localhost:3000`. To play one file without a server, add
 `-- <file or URL>`.
 
-The app keeps its files in `~/.config/conduit-gpui`, or `%LOCALAPPDATA%\conduit-gpui` on Windows. None of them
-touch the Electron app's data:
+The app keeps its files in `~/.config/conduit-gpui`, `%LOCALAPPDATA%\conduit-gpui` on Windows, or
+`~/Library/Application Support/conduit-gpui` on macOS. None of them touch the Electron app's data:
 
 - `session.json`: who is signed in
 - `server.json`: the chosen server, unless it is the default one
@@ -60,12 +74,13 @@ cargo build --release -p conduit-p2p --bin conduit-p2p --target-dir apps/desktop
 ```
 
 This puts it next to the app, where the app looks for it. `CONDUIT_P2P_HELPER` names another place. What it
-downloads goes to `~/.cache/conduit-gpui/p2p`, or `%LOCALAPPDATA%\conduit-gpui\p2p`, and is deleted when the
-video closes. It is a separate program so that this app does not have to build a torrent engine.
+downloads goes to `~/.cache/conduit-gpui/p2p`, `%LOCALAPPDATA%\conduit-gpui\p2p`, or
+`~/Library/Caches/conduit-gpui/p2p`, and is deleted when the video closes. It is a separate program so that this app
+does not have to build a torrent engine.
 
 ## Packages
 
-Both packages install next to the Electron app, as "Conduit (experimental)". No workflow builds them yet. They end
+The packages install next to the Electron app, as "Conduit (experimental)". No workflow builds them yet. They end
 up in `dist` at the root of the repository.
 
 ### AppImage
@@ -93,16 +108,31 @@ $env:VITE_API_URL = "https://..."
 
 It installs for the current user, without administrator rights. It is not signed.
 
+### macOS app
+
+Set up the build as above, then:
+
+```sh
+VITE_API_URL=https://... ./apps/desktop-gpui/packaging/macos/build.sh 0.2.0 https://...
+```
+
+This makes a DMG to install and a ZIP for the update feed, for the architecture of the Mac it runs on. They need
+macOS 12 or newer. The app brings its own libmpv and `conduit-p2p`. It is only signed ad hoc, so macOS blocks a
+downloaded copy until it is allowed under Privacy & Security in System Settings. Avoiding that takes a Developer ID
+certificate and notarization.
+
 ### Updates
 
 `CONDUIT_UPDATE_FEED` is the address of the feed without the track, such as
 `https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop`. It has the layout of the Electron
-app's feed. Without both variables the app never looks for updates, so a build from source is not offered the Electron
-app's releases.
+app's feed but must list this app's own packages, or an update would install the Electron app. Without both variables
+the app never looks for updates, so a build from source is not offered the Electron app's releases.
 
 The app checks at the start and every 12 hours, downloads when asked to, and compares the SHA-512 sum. The AppImage
-replaces its own file, and on Windows the app runs the new installer. The AppImage needs `latest-linux.yml` and
-`nightly-linux.yml` in the feed, which `scripts/publish-update-feed.mjs` does not write yet.
+replaces its own file, and on Windows the app runs the new installer. On macOS it unpacks the ZIP next to itself,
+checks the signature for damage and swaps the two apps, which needs write access to the folder it is in. The
+AppImage needs `latest-linux.yml` and `nightly-linux.yml` in the feed, which `scripts/publish-update-feed.mjs` does
+not write yet.
 
 ## How video works
 
@@ -137,7 +167,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Resuming the saved source, and the source tried when it fails | `stream-selection.ts` | `PlaybackResume.kt` | full |
 | Switching sources while watching | not there | `PlaybackSession.kt` | full, a clip that ends before the current position counts as failed |
 | Asking whether to resume | `preferences.ts`, saved but not used | `PlaybackResume.kt` | full |
-| Opening a source in another player | `external-player.ts`, `main.ts` in `apps/desktop/electron` | not compared | full, a failure is only noticed on Linux |
+| Opening a source in another player | `external-player.ts`, `main.ts` in `apps/desktop/electron` | not compared | full, a failure is not noticed on Windows |
 | Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | full |
 | Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full |
 | Subtitle groups and auto sync | `subtitle-groups.ts`, `subtitle-auto-sync.ts` | not compared | full, the matching is in the core |
