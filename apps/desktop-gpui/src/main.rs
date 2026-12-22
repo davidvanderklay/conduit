@@ -12,6 +12,7 @@ mod images;
 mod input;
 mod meta;
 mod player;
+mod scrollbar;
 mod sign_in;
 mod theme;
 mod video;

@@ -7,6 +7,7 @@ use crate::{
     images::artwork,
     meta::{Meta, Video, display_date, now_ms, today},
     player::format_time,
+    scrollbar::scrollbar,
     theme::{self, alpha, icon},
     video::Source,
 };
@@ -18,8 +19,8 @@ use conduit_core::{
 use futures::future::join_all;
 use gpui::{
     AnyElement, App, Context, Div, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding,
-    Render, SharedString, Stateful, Window, actions, div, linear_color_stop, linear_gradient,
-    prelude::*, px, relative,
+    Render, ScrollHandle, SharedString, Stateful, Window, actions, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -54,6 +55,8 @@ pub struct Details {
     episode: Option<usize>,
     /// `None` while add-ons are asked.
     streams: Option<Vec<StreamCandidate>>,
+    episodes_scroll: ScrollHandle,
+    sources_scroll: ScrollHandle,
     /// Play the saved source as soon as it turns up.
     auto_resume: bool,
 }
@@ -84,6 +87,8 @@ impl Details {
             season: 1,
             episode: None,
             streams: None,
+            episodes_scroll: ScrollHandle::new(),
+            sources_scroll: ScrollHandle::new(),
             auto_resume,
         };
         details.load(cx);
@@ -224,6 +229,7 @@ impl Details {
 
     fn load_streams(&mut self, cx: &mut Context<Self>) {
         self.streams = None;
+        self.sources_scroll = ScrollHandle::new();
         let addons = self.addons.clone();
         let media_type = self.open.item.media_type.clone();
         let video_id = self.video_id().to_owned();
@@ -411,7 +417,7 @@ impl Details {
             .children(meta.and_then(|meta| people("Director", &meta.director)))
     }
 
-    fn episodes(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn episodes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let empty = Meta::default();
         let meta = self.meta.as_ref().unwrap_or(&empty);
         let seasons = meta.seasons();
@@ -431,6 +437,7 @@ impl Details {
             pill(("season", season as usize), season_name(season), selected).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.season = season;
+                    this.episodes_scroll = ScrollHandle::new();
                     cx.notify();
                 },
             ))
@@ -470,7 +477,8 @@ impl Details {
             self.episode_row(index, video)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_episode(Some(index), cx)))
         });
-        rail(header, div().p(px(8.)).children(rows))
+        let body = div().p(px(8.)).children(rows);
+        rail("episodes", header, body, &self.episodes_scroll, window, cx)
     }
 
     fn episode_row(&self, index: usize, video: &Video) -> Stateful<Div> {
@@ -560,7 +568,7 @@ impl Details {
             )
     }
 
-    fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn sources(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let resume = self.resume_seconds();
         let title = self
             .video()
@@ -629,7 +637,7 @@ impl Details {
                 )
             })),
         };
-        rail(header, body)
+        rail("sources", header, body, &self.sources_scroll, window, cx)
     }
 
     fn source_row(&self, index: usize, candidate: &StreamCandidate) -> Stateful<Div> {
@@ -729,9 +737,9 @@ impl Render for Details {
         let rail = if self.loading {
             div().into_any_element()
         } else if self.is_series() && self.episode.is_none() && self.open.video_id.is_none() {
-            self.episodes(cx)
+            self.episodes(window, cx)
         } else {
-            self.sources(cx)
+            self.sources(window, cx)
         };
         div()
             .id("details")
@@ -786,7 +794,19 @@ impl Render for Details {
 }
 
 /// The bordered column on the right. Its header stays while the body scrolls.
-fn rail(header: impl IntoElement, body: impl IntoElement) -> AnyElement {
+fn rail(
+    id: &'static str,
+    header: impl IntoElement,
+    body: impl IntoElement,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let body = div()
+        .id(id)
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(body);
     div()
         .size_full()
         .flex()
@@ -797,14 +817,7 @@ fn rail(header: impl IntoElement, body: impl IntoElement) -> AnyElement {
         .border_color(alpha(theme::white(), 0.1))
         .bg(alpha(theme::zinc_950(), 0.95))
         .child(header)
-        .child(
-            div()
-                .id("rail")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(body),
-        )
+        .child(scrollbar((id, 0_usize), scroll, body, window, cx).flex_1())
         .into_any_element()
 }
 

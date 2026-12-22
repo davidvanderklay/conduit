@@ -5,12 +5,13 @@ use crate::{
     api::{Api, Session},
     browser_sign_in::{self, BrowserSignIn, Provider},
     input::{Submitted, TextField},
+    scrollbar::scrollbar,
     theme::{self, alpha},
 };
 use anyhow::Result;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Task, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollHandle,
+    SharedString, Task, Window, div, prelude::*, px,
 };
 use std::time::Duration;
 
@@ -33,6 +34,7 @@ pub struct SignIn {
     /// The running sign-in. Replacing it cancels the previous one.
     sign_in: Task<()>,
     error: Option<SharedString>,
+    scroll: ScrollHandle,
 }
 
 impl EventEmitter<Session> for SignIn {}
@@ -62,6 +64,7 @@ impl SignIn {
             pending: None,
             sign_in: Task::ready(()),
             error,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -173,7 +176,7 @@ impl Focusable for SignIn {
 }
 
 impl Render for SignIn {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let heading = div()
             .mb(px(8.))
             .text_center()
@@ -249,11 +252,10 @@ impl Render for SignIn {
             )
             .child(card);
         // Scrolls when the window is shorter than the form.
-        div()
+        let page = div()
             .id("sign-in-page")
-            .size_full()
             .overflow_y_scroll()
-            .bg(theme::zinc_950())
+            .track_scroll(&self.scroll)
             .child(
                 div()
                     .min_h_full()
@@ -262,6 +264,9 @@ impl Render for SignIn {
                     .items_center()
                     .justify_center()
                     .child(form),
-            )
+            );
+        scrollbar("sign-in-scrollbar", &self.scroll, page, window, cx)
+            .size_full()
+            .bg(theme::zinc_950())
     }
 }

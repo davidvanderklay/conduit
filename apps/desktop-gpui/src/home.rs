@@ -4,6 +4,7 @@ use crate::{
     api::{Addon, Api, Profile, WatchProgress, load_meta},
     images::artwork,
     meta::{Meta, Video, catalog_title, continue_badge, now_ms, today},
+    scrollbar::{gutter, scrollbar},
     theme::{self, alpha, icon},
 };
 use anyhow::Result;
@@ -86,7 +87,7 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> Self {
         let rows = home_rows(&profile, &addons);
-        let list = ListState::new(rows.len() + 1, ListAlignment::Top, px(400.));
+        let list = ListState::new(rows.len() + 1, ListAlignment::Top, px(400.)).measure_all();
         let mut home = Self {
             api,
             profile,
@@ -123,6 +124,8 @@ impl Home {
                     });
                     this.rows[index].items = Some(items.into());
                     this.list.splice(index + 1..index + 2, 1);
+                    // The scrollbar needs the height of the new row too.
+                    this.list = this.list.clone().measure_all();
                     cx.notify();
                 });
             })
@@ -297,7 +300,9 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width) - theme::SIDEBAR - PADDING * 2.;
+        let width = f32::from(window.viewport_size().width - gutter(&self.list))
+            - theme::SIDEBAR
+            - PADDING * 2.;
         let rows = list(
             self.list.clone(),
             cx.processor(
@@ -322,7 +327,7 @@ impl Render for Home {
                     .text_color(theme::red_200())
                     .child(error)
             }))
-            .child(rows.flex_1().w_full())
+            .child(scrollbar("home-scrollbar", &self.list, rows, window, cx).flex_1())
     }
 }
 

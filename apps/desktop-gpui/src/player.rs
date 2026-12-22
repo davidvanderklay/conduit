@@ -2,6 +2,7 @@
 
 use crate::{
     api::Subtitle,
+    scrollbar::scrollbar,
     theme::{self, alpha, icon},
     video::{Player, Snapshot, Source, Track, TrackKind},
 };
@@ -12,8 +13,8 @@ use conduit_core::{
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
     IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Render, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas, div,
-    linear_color_stop, linear_gradient, prelude::*, px, relative,
+    Render, ScrollHandle, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas,
+    div, linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 use std::time::Duration;
 
@@ -100,6 +101,7 @@ pub struct PlayerView {
     controls: bool,
     hide_controls: Option<Task<()>>,
     menu: Option<Menu>,
+    menu_scroll: ScrollHandle,
     dragging: Option<Slider>,
     /// Where the seek bar is held during a drag.
     seek_target: Option<f64>,
@@ -156,6 +158,7 @@ impl PlayerView {
             controls: true,
             hide_controls: None,
             menu: None,
+            menu_scroll: ScrollHandle::new(),
             dragging: None,
             seek_target: None,
             muted_volume: 100.0,
@@ -288,6 +291,7 @@ impl PlayerView {
 
     fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         self.menu = (self.menu != Some(menu)).then_some(menu);
+        self.menu_scroll = ScrollHandle::new();
         self.show_controls(cx);
         cx.notify();
     }
@@ -553,7 +557,12 @@ impl PlayerView {
             )
     }
 
-    fn track_menu(&self, menu: Menu, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn track_menu(
+        &self,
+        menu: Menu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let (title, kind) = match menu {
             Menu::Audio => ("Audio", TrackKind::Audio),
             Menu::Subtitles => ("Subtitles", TrackKind::Sub),
@@ -605,22 +614,11 @@ impl PlayerView {
                     row.child(detail)
                 })
         };
-        div()
-            .id("track-menu")
-            .occlude()
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .absolute()
-            .right(px(20.))
-            .bottom(px(112.))
-            .w(px(384.))
-            .max_h(relative(0.7))
+        let rows = div()
+            .id("track-list")
             .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll)
             .p(px(8.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(alpha(theme::white(), 0.1))
-            .bg(alpha(theme::zinc_950(), 0.95))
-            .shadow_2xl()
             .child(
                 div()
                     .px(px(8.))
@@ -656,7 +654,31 @@ impl PlayerView {
                     let choice = Choice::Addon(subtitle.url.clone());
                     row(choice, selected, subtitle.name.clone(), detail.into())
                 }))
-            })
+            });
+        div()
+            .id("track-menu")
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .absolute()
+            .right(px(20.))
+            .bottom(px(112.))
+            .w(px(384.))
+            .max_h(relative(0.7))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(alpha(theme::white(), 0.1))
+            .bg(alpha(theme::zinc_950(), 0.95))
+            .shadow_2xl()
+            .child(scrollbar(
+                "track-scrollbar",
+                &self.menu_scroll,
+                rows,
+                window,
+                cx,
+            ))
     }
 
     /// What covers the video: an error, the loading page or the spinner.
@@ -781,7 +803,7 @@ impl Render for PlayerView {
                     .child(self.top_bar(window, cx))
                     .child(self.bottom_bar(cx))
             })
-            .children(self.menu.map(|menu| self.track_menu(menu, cx)))
+            .children(self.menu.map(|menu| self.track_menu(menu, window, cx)))
     }
 }
 
