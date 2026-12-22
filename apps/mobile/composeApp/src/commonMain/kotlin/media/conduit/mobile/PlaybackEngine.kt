@@ -26,6 +26,22 @@ internal data class PlaybackEngineSession(
 
 internal const val AndroidPlaybackStartupTimeoutMs = 10_000L
 
+/** How long any load may show the opening cover before the error panel appears. */
+internal const val PlaybackLoadTimeoutMs = 30_000L
+
+private const val AutomaticSourceTimeoutMs = 8_000L
+
+/**
+ * How long an automatic source may take to start on [engine] before the next one is tried.
+ * Restarted when the engine changes, so libmpv gets a full turn after Media3 stalls.
+ */
+internal fun automaticSourceTimeoutMs(preference: AndroidPlaybackEngine, engine: NativePlaybackEngine): Long =
+    if (canFallbackToLibmpv(preference, engine, fallbackAttempted = false)) {
+        AndroidPlaybackStartupTimeoutMs + AutomaticSourceTimeoutMs
+    } else {
+        AutomaticSourceTimeoutMs
+    }
+
 internal fun beginLibmpvFallback(
     session: PlaybackEngineSession,
     reason: String,

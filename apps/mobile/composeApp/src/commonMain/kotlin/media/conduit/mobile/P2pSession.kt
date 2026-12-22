@@ -10,7 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -107,7 +107,8 @@ internal class P2pSessionController {
                     checkSession(response)
                     id
                 }
-                withTimeout(95_000L) {
+                // Not withTimeout: its exception is a cancellation, which callers rethrow without ending the load.
+                withTimeoutOrNull(95_000L) {
                     while (true) {
                         check(environment.transfersAllowed()) { "Torrent playback stopped because network or power policy changed" }
                         check(environment.appActive()) { "Torrent lookup stopped while the app is inactive" }
@@ -116,7 +117,7 @@ internal class P2pSessionController {
                             checkSession(checkNotNull(client).dispatch(EngineAction.P2pStatus(requestId = id)))
                         }
                         when (status.phase) {
-                            "ready" -> return@withTimeout PreparedP2p(checkNotNull(status.streamUrl), id)
+                            "ready" -> return@withTimeoutOrNull PreparedP2p(checkNotNull(status.streamUrl), id)
                             "failed" -> {
                                 if (status.error == "p2p_file_selection" && status.files.isNotEmpty()) throw P2pFileSelectionRequired(status.files)
                                 error("Unable to stream this torrent. Try another source.")
@@ -126,7 +127,7 @@ internal class P2pSessionController {
                         delay(500)
                     }
                     @Suppress("UNREACHABLE_CODE") error("unreachable")
-                }
+                } ?: error("Unable to stream this torrent. Try another source.")
             }
         } catch (cause: Throwable) {
             allocatedId?.let { id -> withContext(NonCancellable) { release(id) } }

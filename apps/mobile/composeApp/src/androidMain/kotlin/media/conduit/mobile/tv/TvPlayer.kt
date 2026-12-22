@@ -386,15 +386,14 @@ private fun BoxScope.TvPlayerError(model: TvPlayerModel, message: String) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TvButton(
                 "Retry",
-                onClick = if (model.request.autoRecoveryAttempt) controller::retryAutoRecovery else {
-                    { controller.send(PlaybackCommand.RetryVideoOutput) }
-                },
+                onClick = controller::retry,
                 primary = true,
                 modifier = Modifier.focusRequester(first),
             )
             TvButton("Choose source", onClick = controller::openSources)
             val queue = model.snapshot?.queue.orEmpty()
-            queue.firstOrNull { it.mediaId == model.request.identity.mediaId && it.videoId == model.request.identity.videoId }?.let { failed ->
+            val target = model.session.targetIdentity
+            queue.firstOrNull { it.mediaId == target?.mediaId && it.videoId == target?.videoId }?.let { failed ->
                 TvButton("Skip item", onClick = {
                     scope.launch {
                         val remaining = queue.removeFromQueue(failed.key)

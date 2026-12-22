@@ -378,18 +378,15 @@ class PlaybackSessionTest {
             autoRecoveryAttempt = true,
         )
 
-        assertFalse(
-            shouldPresentPlaybackError(
-                request,
-                PlaybackState(error = "KSPlayer failed to open the stream"),
-            ),
+        val failed = PlaybackSessionState(
+            request = request,
+            playback = PlaybackState(error = "KSPlayer failed to open the stream"),
         )
-        assertTrue(
-            shouldPresentPlaybackError(
-                request,
-                PlaybackState(error = "KSPlayer failed to open the stream"),
-                autoRecoveryExhausted = true,
-            ),
+
+        assertNull(failed.presentedError)
+        assertEquals(
+            "KSPlayer failed to open the stream",
+            failed.copy(recoveryError = "All sources failed").presentedError,
         )
     }
 
@@ -417,8 +414,138 @@ class PlaybackSessionTest {
         controller.exhaustAutoRecovery(controller.state.sessionId, "All sources failed")
 
         assertEquals(PlaybackPresentation.FullScreen, controller.state.presentation)
-        assertTrue(controller.state.autoRecoveryExhausted)
-        assertEquals("All sources failed", controller.state.recoveryError)
+        // A source that times out reports no player error, so the message alone must open the panel.
+        assertNull(controller.state.playback.error)
+        assertEquals("All sources failed", controller.state.presentedError)
+    }
+
+    @Test
+    fun askingTheViewerWhereToResumeDoesNotCountAsATimeout() {
+        val controller = PlaybackSessionController(TestScope())
+        controller.start(
+            PlaybackRequest(PlaybackIdentity("profile", "movie", "first", "first"), "https://example.test/first.mp4", title = "First", mediaName = "First"),
+            PlaybackSessionCallbacks(persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {}),
+        )
+        val attempt = controller.beginTransition("Next", "Next", null, identity = PlaybackIdentity("profile", "movie", "next", "next"))
+
+        controller.setAwaitingViewer(attempt, true)
+        controller.loadTimedOut(attempt)
+        assertNull(controller.state.presentedError)
+
+        controller.setAwaitingViewer(attempt, false)
+        controller.loadTimedOut(attempt)
+        assertNotNull(controller.state.presentedError)
+    }
+
+    @Test
+    fun skipItemWorksAfterAQueuedLoadTimesOut() {
+        val controller = PlaybackSessionController(TestScope())
+        val played = mutableListOf<media.conduit.mobile.account.PlaybackQueueItem>()
+        val callbacks = PlaybackSessionCallbacks(
+            persist = { _, _ -> },
+            playNext = {},
+            openEpisodes = {},
+            playQueueItem = { played += it },
+            minimized = {},
+            closed = {},
+        )
+        val dead = media.conduit.mobile.account.PlaybackQueueItem("movie", "dead", "dead", "Dead")
+        val next = media.conduit.mobile.account.PlaybackQueueItem("movie", "next", "next", "Next")
+        controller.start(
+            PlaybackRequest(PlaybackIdentity("profile", "movie", "first", "first"), "https://example.test/first.mp4", title = "First", mediaName = "First"),
+            callbacks,
+        )
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, videoWidth = 1920, videoHeight = 1080))
+        controller.playQueueItem(dead)
+        val deadIdentity = PlaybackIdentity("profile", "movie", "dead", "dead")
+        controller.beginPlaybackIntent(deadIdentity, "Dead", null)
+
+        controller.playQueueItem(next)
+        assertEquals(listOf(dead), played, "a load still in progress is not interrupted")
+
+        // The lookup never started a source: the panel must act on the queued title, not the outgoing one.
+        controller.loadTimedOut(controller.currentAttemptId)
+        assertNotNull(controller.state.presentedError)
+        assertEquals(deadIdentity, controller.state.targetIdentity)
+        controller.updatePlayback(PlaybackState(loading = false, videoWidth = 1920, videoHeight = 1080))
+        assertNotNull(controller.state.presentedError, "the outgoing player must not clear the panel")
+
+        // Automatic sources keep trying behind the panel, and Skip item keeps working meanwhile.
+        controller.start(
+            PlaybackRequest(deadIdentity, "https://example.test/dead.mp4", title = "Dead", mediaName = "Dead", autoRecoveryAttempt = true),
+            callbacks,
+        )
+        assertNotNull(controller.state.presentedError)
+        controller.exhaustAutoRecovery(controller.state.sessionId, "All sources failed")
+        assertEquals("All sources failed", controller.state.presentedError)
+        controller.playQueueItem(next)
+
+        assertEquals(listOf(dead, next), played)
+        assertNull(controller.state.presentedError)
+    }
+
+    @Test
+    fun aSlowHandPickedSourceClearsTheTimeoutPanelWhenItStarts() {
+        val controller = PlaybackSessionController(TestScope())
+        var reloads = 0
+        controller.start(
+            PlaybackRequest(PlaybackIdentity("profile", "movie", "movie", "movie"), "https://example.test/slow.mp4", title = "Movie", mediaName = "Movie"),
+            PlaybackSessionCallbacks(
+                persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {},
+                retryLoad = { reloads += 1 },
+            ),
+        )
+        controller.loadTimedOut(attemptId = 99)
+        assertNull(controller.state.presentedError, "a timer from an earlier load is ignored")
+        controller.loadTimedOut(null)
+        assertNotNull(controller.state.presentedError)
+        controller.retry()
+        assertNull(controller.state.presentedError)
+        assertEquals(1, reloads, "a source that never started needs a new load, not a video output reset")
+
+        controller.loadTimedOut(null)
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, videoWidth = 1920, videoHeight = 1080))
+        assertNull(controller.state.presentedError)
+        controller.retry()
+        assertEquals(PlaybackCommand.RetryVideoOutput, controller.state.command?.command)
+    }
+
+    @Test
+    fun choosingASourceStopsAutomaticFailover() {
+        val controller = PlaybackSessionController(TestScope())
+        var failovers = 0
+        controller.start(
+            PlaybackRequest(PlaybackIdentity("profile", "movie", "movie", "movie"), "https://example.test/dead.mp4", title = "Movie", mediaName = "Movie", autoRecoveryAttempt = true),
+            PlaybackSessionCallbacks(
+                persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {},
+                autoRecoveryFailed = { failovers += 1 },
+            ),
+        )
+        controller.showStreamPicker(PlaybackStreamPickerState(episode = VideoItem("movie")))
+        controller.autoRecoveryFailed(controller.state.sessionId, "Source failed")
+
+        assertEquals(0, failovers)
+        assertNotNull(controller.state.streamPicker)
+        controller.closeStreamPicker()
+        assertEquals("Source failed", controller.state.presentedError)
+    }
+
+    @Test
+    fun dismissingThePickerOfAnUnresolvedTransitionShowsTheErrorPanel() {
+        val controller = PlaybackSessionController(TestScope())
+        controller.start(
+            PlaybackRequest(PlaybackIdentity("profile", "movie", "movie", "movie"), "https://example.test/movie.mp4", title = "Movie", mediaName = "Movie"),
+            PlaybackSessionCallbacks(persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {}),
+        )
+        controller.showStreamPicker(PlaybackStreamPickerState(episode = VideoItem("movie")))
+        controller.closeStreamPicker()
+        assertNull(controller.state.presentedError, "closing Sources during playback is not a failure")
+
+        controller.beginTransition("Next", "Next", null)
+        controller.showStreamPicker(PlaybackStreamPickerState(episode = VideoItem("next"), error = "No streams were returned."))
+        controller.closeStreamPicker()
+
+        assertEquals("No streams were returned.", controller.state.presentedError)
     }
 
     @Test
@@ -433,7 +560,7 @@ class PlaybackSessionTest {
         val playback = PlaybackState(positionMs = 1, error = "Source failed")
 
         assertTrue(manualSourceSwitchStartupStalled(request, playback))
-        assertFalse(shouldPresentPlaybackError(request, playback))
+        assertNull(PlaybackSessionState(request = request, playback = playback).presentedError)
     }
 
     @Test

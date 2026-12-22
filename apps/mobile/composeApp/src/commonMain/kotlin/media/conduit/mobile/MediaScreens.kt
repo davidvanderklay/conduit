@@ -917,7 +917,8 @@ internal fun MediaDetailsScreen(
     var playerStreamPicker by remember(item.id) { mutableStateOf<PlaybackStreamPickerState?>(null) }
     var playerStreamRequestVersion by remember(item.id) { mutableIntStateOf(0) }
     var playerStreamRequestJob by remember(item.id) { mutableStateOf<Job?>(null) }
-    var playbackReloadKey by remember(item.id) { mutableLongStateOf(0L) }
+    // Continues from the live session, so a reload from a reopened screen still counts as a new load.
+    var playbackReloadKey by remember(item.id) { mutableLongStateOf(playbackSession.state.request?.reloadKey ?: 0L) }
     var manualSourceSwitchVideoIds by remember(item.id) { mutableStateOf<Set<String>>(emptySet()) }
     var manualSourceFallbacks by remember(item.id) { mutableStateOf<Map<String, StreamSource>>(emptyMap()) }
     var prefetchedStreams by remember(item.id) { mutableStateOf<Map<String, Result<List<StreamSource>>>>(emptyMap()) }
@@ -1180,6 +1181,13 @@ internal fun MediaDetailsScreen(
             )
             updatePlayerStreamPicker(nextPicker)
             playerStreamRequestJob = null
+            // With no source from any add-on, the picker has nothing to offer a load that is
+            // waiting for one. Closing it shows the error panel, which can skip or retry.
+            if (nextPicker.streams.isEmpty() && effectiveAddonId == null &&
+                playbackSession.state.transition?.let { it.loadingSessionId == null } == true
+            ) {
+                playbackSession.closeStreamPicker()
+            }
         }
         playerStreamRequestJob = requestJob
         requestJob.start()
@@ -1189,6 +1197,7 @@ internal fun MediaDetailsScreen(
         video: VideoItem,
         movie: Boolean = false,
         resumePositionMs: Long? = null,
+        addonId: String? = selectedStreamAddonId,
     ) {
         clearPlayerStreamPickerState()
         val addonChoices = streamAddonChoicesFor(video.id)
@@ -1197,7 +1206,7 @@ internal fun MediaDetailsScreen(
             episode = video,
             movie = movie,
             addonChoices = addonChoices,
-            selectedAddonId = effectiveStreamAddonId(selectedStreamAddonId, addonChoices),
+            selectedAddonId = effectiveStreamAddonId(addonId, addonChoices),
             resumeFrom = resumePositionLabel(targetResumePosition),
             resumePositionMs = targetResumePosition,
             loading = true,
@@ -1344,6 +1353,8 @@ internal fun MediaDetailsScreen(
                                     pickerVideo,
                                     movie = item.type == "movie",
                                     resumePositionMs = playbackStartPosition(targetProgress),
+                                    // Recovery searches every add-on, not only the remembered one.
+                                    addonId = null,
                                 )
                             } else {
                                 streamPageOpen = true
@@ -1376,6 +1387,8 @@ internal fun MediaDetailsScreen(
                                 pickerVideo,
                                 movie = item.type == "movie",
                                 resumePositionMs = playbackStartPosition(targetProgress),
+                                // Recovery searches every add-on, not only the remembered one.
+                                addonId = null,
                             )
                         } else {
                             streamPageOpen = true
@@ -1493,6 +1506,8 @@ internal fun MediaDetailsScreen(
                     selectedVideo,
                     autoPlaySavedSource = true,
                     rankAllAutomaticStreams = true,
+                    // The outgoing episode's source, when this is the next episode of the same title.
+                    preferredSource = playbackSession.state.request?.takeIf { it.identity.mediaId == item.id }?.source,
                     streamBackToHome = true,
                     videoIdOverride = effectiveInitialVideoId,
                 )
@@ -1669,19 +1684,26 @@ internal fun MediaDetailsScreen(
             openEpisodes = {},
             openSources = {
                 openPlayerStreamPicker(
-                    selectedVideo ?: VideoItem(item.id, title = meta?.name ?: item.name),
+                    selectedVideo ?: VideoItem(playingVideoId, title = meta?.name ?: item.name),
                     movie = item.type == "movie",
                 )
             },
             playQueueItem = onPlayQueueItem,
-            retryAutoRecovery = {
-                requestStreams(
-                    selectedVideo,
-                    autoPlaySavedSource = true,
-                    rankAllAutomaticStreams = true,
-                    preferredSource = currentPlaybackSource(),
-                    videoIdOverride = playingVideoId,
-                )
+            retryLoad = {
+                val pickedByHand = playing != null && playingVideoId !in autoRecoveryVideoIds
+                val source = currentPlaybackSource() ?: playbackSession.state.request?.source
+                // The same URL would otherwise resume the stalled session instead of loading again.
+                playbackReloadKey += 1L
+                if (!pickedByHand) {
+                    playing = null
+                    requestStreams(
+                        selectedVideo,
+                        autoPlaySavedSource = true,
+                        rankAllAutomaticStreams = true,
+                        preferredSource = source,
+                        videoIdOverride = playingVideoId,
+                    )
+                }
             },
             manualSourceSwitchFailed = {
                 val fallback = manualSourceFallbacks[playingVideoId]
@@ -1694,6 +1716,7 @@ internal fun MediaDetailsScreen(
                         playingVideoId to playbackSourceForStream(fallback.addonId, fallback.stream)
                     )
                     playing = fallback.stream
+                    playbackReloadKey += 1L
                     playbackSession.showNotice("Couldn't switch source")
                 }
             },
@@ -1747,6 +1770,8 @@ internal fun MediaDetailsScreen(
                         autoRecoveryVideoIds = autoRecoveryVideoIds + failedVideoId
                         autoResumeStage = AutoResumeStage.Starting
                         playing = fallback.stream
+                        // Two add-ons can offer the same URL, which still needs its own load and time limit.
+                        playbackReloadKey += 1L
                     } else {
                         playbackSession.exhaustAutoRecovery(playbackSession.state.sessionId, message)
                         autoResumeStage = AutoResumeStage.Picker
@@ -1823,11 +1848,14 @@ internal fun MediaDetailsScreen(
             is PlaybackResumeDecision.Start -> decision.positionMs
             is PlaybackResumeDecision.Ask -> {
                 val answer = CompletableDeferred<Long?>()
+                val askedAttemptId = playbackAttemptId
                 resumePrompt = decision.positionMs to answer
+                playbackSession.setAwaitingViewer(askedAttemptId, true)
                 try {
                     answer.await()
                 } finally {
                     if (resumePrompt?.second === answer) resumePrompt = null
+                    playbackSession.setAwaitingViewer(askedAttemptId, false)
                 }
             }
         }
@@ -1856,11 +1884,11 @@ internal fun MediaDetailsScreen(
                 playbackSession.cancelTransition()
                 return@LaunchedEffect
             } catch (cause: Throwable) {
-                streamsError = cause.message ?: "Unable to stream this torrent"
+                val message = cause.message ?: "Unable to stream this torrent"
+                streamsError = message
                 openingPlayback = false
                 playing = null
-                streamPageOpen = true
-                playbackSession.cancelTransition()
+                if (playbackSession.state.transition != null) playbackSession.failLoad(message) else streamPageOpen = true
                 return@LaunchedEffect
             }
         } else null

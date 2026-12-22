@@ -90,11 +90,43 @@ data class PlaybackSessionState(
     val episodePickerOpen: Boolean = false,
     val streamPicker: PlaybackStreamPickerState? = null,
     val queueOpen: Boolean = false,
-    val autoRecoveryExhausted: Boolean = false,
+    /** Why the current load gave up. The source may still be loading, and clears this if it starts. */
     val recoveryError: String? = null,
+    /** Whether this session has ever been ready to show video. */
+    val started: Boolean = false,
     val transition: PlaybackTransition? = null,
     val notice: String? = null,
-)
+) {
+    /** True while a replacement has no source yet, so [request] and [playback] still describe the outgoing title. */
+    private val resolvingReplacement: Boolean
+        get() = transition != null && transition.loadingSessionId != sessionId
+
+    /** The title being loaded or played, which the error panel acts on. */
+    val targetIdentity: PlaybackIdentity? get() = transition?.identity ?: request?.identity
+
+    /** The message for the error panel, or null while playback or automatic recovery can still proceed. */
+    val presentedError: String?
+        get() = when {
+            request == null -> null
+            resolvingReplacement -> recoveryError
+            recoveryError != null || (!request.autoRecoveryAttempt && !request.manualSourceSwitch) ->
+                playback.error ?: recoveryError
+            else -> null
+        }
+
+    internal fun withPlayback(next: PlaybackState): PlaybackSessionState {
+        val ready = next.readyToPresent
+        return copy(
+            playback = next,
+            started = started || ready,
+            transition = transition?.takeUnless { ready && !resolvingReplacement },
+            recoveryError = recoveryError?.takeUnless { ready && !resolvingReplacement },
+        )
+    }
+}
+
+private val PlaybackState.readyToPresent: Boolean
+    get() = !loading && !buffering && error == null && videoWidth > 0 && videoHeight > 0
 
 data class PlaybackTransition(
     val title: String,
@@ -105,6 +137,8 @@ data class PlaybackTransition(
     val identity: PlaybackIdentity? = null,
     val loadingSessionId: String? = null,
     val resolutionStarted: Boolean = false,
+    /** True while the viewer is being asked something, which must not count against the load limit. */
+    val awaitingViewer: Boolean = false,
 )
 
 class PlaybackSessionCallbacks(
@@ -116,7 +150,8 @@ class PlaybackSessionCallbacks(
     val openEpisodes: () -> Unit,
     val openSources: () -> Unit = {},
     val playQueueItem: (PlaybackQueueItem) -> Unit = {},
-    val retryAutoRecovery: () -> Unit = {},
+    /** Loads the current title again after it failed to start. */
+    val retryLoad: () -> Unit = {},
     val manualSourceSwitchFailed: () -> Unit = {},
     val minimized: () -> Unit,
     val closed: () -> Unit,
@@ -232,6 +267,8 @@ class PlaybackSessionController(
                 presentation = PlaybackPresentation.FullScreen,
                 notice = state.notice,
                 transition = cover?.copy(loadingSessionId = "playback-$sessionSequence"),
+                // A source found after the time limit loads behind the panel until it plays.
+                recoveryError = state.recoveryError,
             )
         }
         if (!sameStream) checkpointSequence = 0L
@@ -250,10 +287,7 @@ class PlaybackSessionController(
 
     fun updatePlayback(playback: PlaybackState) {
         if (state.request == null) return
-        val ready = !playback.loading && !playback.buffering && playback.error == null &&
-            playback.videoWidth > 0 && playback.videoHeight > 0
-        val completed = state.transition?.loadingSessionId == state.sessionId && ready
-        state = state.copy(playback = playback, transition = if (completed) null else state.transition)
+        state = state.withPlayback(playback)
     }
 
     fun updatePlayback(sessionId: String, streamKey: String, playback: PlaybackState) {
@@ -383,8 +417,11 @@ class PlaybackSessionController(
             "playback/next",
             "requested from video=${state.request?.identity?.videoId} positionMs=${state.playback.positionMs}",
         )
-        queuedNext?.let {
-            playQueueItem(it)
+        // The next-episode callback needs a live details screen to resolve sources.
+        // Without one, open the episode through the app like a queued item.
+        val item = queuedNext ?: state.request?.takeUnless { hasLiveOwner }?.let(::nextEpisodeItem)
+        if (item != null) {
+            playQueueItem(item)
             return
         }
         persist()
@@ -411,7 +448,10 @@ class PlaybackSessionController(
     ): Long? {
         if (state.request == null) return null
         if (identity != null && state.transition?.identity == identity && state.transition?.loadingSessionId == null) {
-            state = state.copy(transition = state.transition?.copy(title = title, mediaName = mediaName, artwork = artwork, logo = logo))
+            state = state.copy(
+                transition = state.transition?.copy(title = title, mediaName = mediaName, artwork = artwork, logo = logo),
+                recoveryError = null,
+            )
             return state.transition?.attemptId
         }
         persist()
@@ -425,6 +465,7 @@ class PlaybackSessionController(
         state = state.copy(
             presentation = PlaybackPresentation.FullScreen,
             transition = PlaybackTransition(title, mediaName, artwork, logo, attemptSequence, identity),
+            recoveryError = null,
             episodePickerOpen = false,
             streamPicker = null,
             queueOpen = false,
@@ -457,7 +498,7 @@ class PlaybackSessionController(
     }
 
     fun cancelTransition() {
-        if (state.transition != null) state = state.copy(transition = null)
+        if (state.transition != null) state = state.copy(transition = null, recoveryError = null)
     }
 
     fun openEpisodes() {
@@ -485,7 +526,8 @@ class PlaybackSessionController(
 
     fun playQueueItem(item: PlaybackQueueItem) {
         if (partyGuest) return
-        if (state.request == null || state.transition != null) return
+        // A failed load keeps its transition, and must not block Skip item.
+        if (state.request == null || (state.transition != null && state.presentedError == null)) return
         persist()
         val sameTitle = state.request?.takeIf { it.identity.mediaId == item.mediaId }
         beginTransition(
@@ -520,8 +562,12 @@ class PlaybackSessionController(
 
     fun closeStreamPicker() {
         cancelStreamLookup()
-        if (state.streamPicker == null) return
+        val picker = state.streamPicker ?: return
         state = state.copy(streamPicker = null)
+        // Nothing else will pick a source for a replacement that has none.
+        if (state.transition != null && state.transition?.loadingSessionId == null) {
+            failLoad(picker.error ?: "No source was selected.")
+        }
         callbacks?.closeStreamPicker?.invoke()
     }
 
@@ -564,20 +610,44 @@ class PlaybackSessionController(
 
     fun autoRecoveryFailed(sessionId: String, message: String) {
         if (state.sessionId == sessionId && state.request?.autoRecoveryAttempt == true) {
-            callbacks?.autoRecoveryFailed?.invoke(message)
+            // Loading the next source would close the picker while the viewer is choosing one.
+            if (state.streamPicker != null) failLoad(message)
+            else callbacks?.autoRecoveryFailed?.invoke(message)
         }
     }
 
     fun exhaustAutoRecovery(sessionId: String, message: String) {
         if (state.sessionId == sessionId && state.request?.autoRecoveryAttempt == true) {
-            state = state.copy(autoRecoveryExhausted = true, recoveryError = message)
+            failLoad(message)
         }
     }
 
-    fun retryAutoRecovery() {
-        if (state.request?.autoRecoveryAttempt != true) return
-        state = state.copy(playback = PlaybackState(), autoRecoveryExhausted = false, recoveryError = null)
-        callbacks?.retryAutoRecovery?.invoke()
+    /** Ends a load in the error panel without stopping it, so a slow source can still start. */
+    fun failLoad(message: String) {
+        if (state.request == null) return
+        DiagnosticLogStore.warn("playback/session", "load failed session=${state.sessionId} video=${state.targetIdentity?.videoId}")
+        state = state.copy(recoveryError = message)
+    }
+
+    /** Pauses the load limit while the viewer answers a question about this load, such as where to resume. */
+    fun setAwaitingViewer(attemptId: Long?, awaiting: Boolean) {
+        val transition = state.transition?.takeIf { it.attemptId == attemptId } ?: return
+        state = state.copy(transition = transition.copy(awaitingViewer = awaiting))
+    }
+
+    /** Called when a load outlives [PlaybackLoadTimeoutMs]. Ignored once that load has moved on. */
+    fun loadTimedOut(attemptId: Long?) {
+        if (state.transition?.attemptId != attemptId || state.transition?.awaitingViewer == true) return
+        if (state.streamPicker != null || (state.transition == null && state.playback.readyToPresent)) return
+        failLoad("This video took too long to start. Try again or choose another source.")
+    }
+
+    /** Retry from the error panel. A load that never started has no player state worth keeping. */
+    fun retry() {
+        if (state.request == null) return
+        val neverStarted = state.transition != null || !state.started
+        state = state.copy(playback = state.playback.copy(error = null), recoveryError = null)
+        if (neverStarted) callbacks?.retryLoad?.invoke() else send(PlaybackCommand.RetryVideoOutput)
     }
 
     fun manualSourceSwitchFailed(sessionId: String) {
@@ -663,14 +733,6 @@ internal fun savedStreamStartupStalled(
     playback: PlaybackState,
 ): Boolean = request.autoRecoveryAttempt &&
     playbackStartupStalled(playback)
-
-internal fun shouldPresentPlaybackError(
-    request: PlaybackRequest,
-    playback: PlaybackState,
-    autoRecoveryExhausted: Boolean = false,
-): Boolean = playback.error != null &&
-    (!request.autoRecoveryAttempt || autoRecoveryExhausted) &&
-    !request.manualSourceSwitch
 
 internal fun manualSourceSwitchStartupStalled(
     request: PlaybackRequest,
