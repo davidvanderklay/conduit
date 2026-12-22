@@ -1,0 +1,785 @@
+//! The player page: mpv below, controls on top.
+
+use crate::{
+    theme::{self, alpha, icon},
+    video::{Player, Snapshot, Source, Track, TrackKind},
+};
+use conduit_core::{
+    language,
+    media::{AudioTrackInfo, audio_track_display},
+};
+use gpui::{
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, HitboxBehavior,
+    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Render, SharedString, Task, Window, WindowBackgroundAppearance, actions, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px, relative,
+};
+use std::time::Duration;
+
+actions!(
+    player,
+    [
+        TogglePlayback,
+        SeekBack,
+        SeekForward,
+        VolumeUp,
+        VolumeDown,
+        ToggleMute,
+        ToggleFullscreen,
+        ToggleSubtitles,
+        Back
+    ]
+);
+
+pub fn bind_keys(cx: &mut App) {
+    // The same shortcuts as apps/web/src/lib/player-shortcuts.ts.
+    let context = Some("Player");
+    cx.bind_keys([
+        KeyBinding::new("space", TogglePlayback, context),
+        KeyBinding::new("k", TogglePlayback, context),
+        KeyBinding::new("left", SeekBack, context),
+        KeyBinding::new("right", SeekForward, context),
+        KeyBinding::new("up", VolumeUp, context),
+        KeyBinding::new("down", VolumeDown, context),
+        KeyBinding::new("m", ToggleMute, context),
+        KeyBinding::new("f", ToggleFullscreen, context),
+        KeyBinding::new("c", ToggleSubtitles, context),
+        KeyBinding::new("escape", Back, context),
+    ]);
+}
+
+const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
+
+pub enum PlayerEvent {
+    /// Sent whenever mpv reports a new state, about four times a second.
+    Progress(Progress),
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub position: f64,
+    pub duration: f64,
+    pub paused: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    Audio,
+    Subtitles,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Slider {
+    Seek,
+    Volume,
+}
+
+pub struct PlayerView {
+    focus: FocusHandle,
+    title: SharedString,
+    player: Option<Player>,
+    snapshot: Snapshot,
+    error: Option<SharedString>,
+    controls: bool,
+    hide_controls: Option<Task<()>>,
+    menu: Option<Menu>,
+    dragging: Option<Slider>,
+    /// Where the seek bar is held during a drag.
+    seek_target: Option<f64>,
+    muted_volume: f64,
+    updates: Option<Task<()>>,
+}
+
+impl EventEmitter<PlayerEvent> for PlayerView {}
+
+impl PlayerView {
+    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Lets the video below the window through.
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+
+        let (player, error) = match Player::open(&source, window) {
+            Ok(player) => (Some(player), None),
+            Err(error) => (None, Some(format!("{error:#}").into())),
+        };
+        let updates = player.as_ref().map(|player| {
+            let changes = player.changes();
+            cx.spawn(async move |this, cx| {
+                while changes.recv().await.is_ok() {
+                    if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        Self {
+            focus,
+            title: source.title.into(),
+            player,
+            snapshot: Snapshot::default(),
+            error,
+            controls: true,
+            hide_controls: None,
+            menu: None,
+            dragging: None,
+            seek_target: None,
+            muted_volume: 100.0,
+            updates,
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(player) = &self.player else { return };
+        let next = player.snapshot();
+        let started = next.first_frame && !self.snapshot.first_frame;
+        // Position alone does not matter while the controls are hidden, so
+        // GPUI stays idle and only the video surface updates.
+        let visible_change = self.controls_shown()
+            || started
+            || next.paused != self.snapshot.paused
+            || next.buffering != self.snapshot.buffering
+            || next.error != self.snapshot.error;
+        self.snapshot = next;
+        if let Some(error) = &self.snapshot.error {
+            self.error = Some(error.clone().into());
+        }
+        cx.emit(PlayerEvent::Progress(Progress {
+            position: self.snapshot.position,
+            duration: self.snapshot.duration,
+            paused: self.snapshot.paused,
+        }));
+        if started {
+            self.show_controls(cx);
+        }
+        if visible_change {
+            cx.notify();
+        }
+    }
+
+    fn controls_shown(&self) -> bool {
+        self.controls
+            || self.snapshot.paused
+            || !self.snapshot.first_frame
+            || self.menu.is_some()
+            || self.dragging.is_some()
+    }
+
+    fn show_controls(&mut self, cx: &mut Context<Self>) {
+        if !self.controls {
+            self.controls = true;
+            cx.notify();
+        }
+        self.hide_controls = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HIDE_CONTROLS_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                this.controls = false;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn command(&self, name: &str, args: &[&str]) {
+        if let Some(player) = &self.player {
+            player.command(name, args);
+        }
+    }
+
+    fn set(&self, property: &str, value: &str) {
+        self.command("set", &[property, value]);
+    }
+
+    fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        self.set("pause", if self.snapshot.paused { "no" } else { "yes" });
+        self.show_controls(cx);
+    }
+
+    fn seek_by(&mut self, seconds: i32, cx: &mut Context<Self>) {
+        self.command("seek", &[&seconds.to_string(), "relative+exact"]);
+        self.show_controls(cx);
+    }
+
+    fn set_volume(&mut self, volume: f64, cx: &mut Context<Self>) {
+        self.snapshot.volume = volume.clamp(0.0, 100.0).round();
+        self.set("volume", &self.snapshot.volume.to_string());
+        self.show_controls(cx);
+        cx.notify();
+    }
+
+    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot.volume == 0.0 {
+            self.set_volume(self.muted_volume, cx);
+        } else {
+            self.muted_volume = self.snapshot.volume;
+            self.set_volume(0.0, cx);
+        }
+    }
+
+    fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        self.menu = (self.menu != Some(menu)).then_some(menu);
+        self.show_controls(cx);
+        cx.notify();
+    }
+
+    fn select_track(&mut self, kind: TrackKind, id: Option<i64>, cx: &mut Context<Self>) {
+        let property = if kind == TrackKind::Audio {
+            "aid"
+        } else {
+            "sid"
+        };
+        self.set(property, &id.map_or("no".into(), |id| id.to_string()));
+        for track in self
+            .snapshot
+            .tracks
+            .iter_mut()
+            .filter(|track| track.kind == kind)
+        {
+            track.selected = Some(track.id) == id;
+        }
+        cx.notify();
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.updates = None;
+        self.player = None;
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        cx.emit(PlayerEvent::Closed);
+    }
+
+    fn drag(&mut self, slider: Slider, fraction: f32, done: bool, cx: &mut Context<Self>) {
+        self.dragging = (!done).then_some(slider);
+        match slider {
+            Slider::Volume => self.set_volume(f64::from(fraction) * 100.0, cx),
+            Slider::Seek => {
+                let target = f64::from(fraction) * self.snapshot.duration;
+                self.seek_target = (!done).then_some(target);
+                if done {
+                    self.snapshot.position = target;
+                    self.command("seek", &[&format!("{target:.2}"), "absolute+exact"]);
+                }
+                self.show_controls(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// A track with a filled part and a thumb. Dragging continues outside it.
+    fn slider(
+        &self,
+        slider: Slider,
+        fraction: f32,
+        (track, thumb): (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let dragging = self.dragging == Some(slider);
+        let fraction = fraction.clamp(0., 1.);
+        div()
+            .relative()
+            .w_full()
+            .h(px(thumb))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(track))
+                    .rounded_full()
+                    .bg(alpha(theme::white(), 0.28))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(fraction))
+                            .rounded_full()
+                            .bg(theme::amber_400()),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(fraction))
+                    .ml(px(-thumb * fraction))
+                    .size(px(thumb))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(theme::zinc_900())
+                    .bg(theme::amber_400()),
+            )
+            .child(
+                canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds: Bounds<Pixels>, hitbox, window, _| {
+                        let at = move |x: Pixels| {
+                            ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.)
+                        };
+                        let view = this.clone();
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                            if phase.bubble()
+                                && event.button == MouseButton::Left
+                                && hitbox.is_hovered(window)
+                            {
+                                cx.stop_propagation();
+                                view.update(cx, |view, cx| {
+                                    view.drag(slider, at(event.position.x), false, cx)
+                                });
+                            }
+                        });
+                        if !dragging {
+                            return;
+                        }
+                        let view = this.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase.capture() {
+                                view.update(cx, |view, cx| {
+                                    view.drag(slider, at(event.position.x), false, cx)
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() {
+                                this.update(cx, |view, cx| {
+                                    view.drag(slider, at(event.position.x), true, cx)
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+
+    fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let fullscreen = if window.is_fullscreen() {
+            "minimize"
+        } else {
+            "maximize"
+        };
+        let heading = div()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(18.))
+                    .line_height(px(28.))
+                    .font_weight(theme::SEMIBOLD)
+                    .text_color(theme::white())
+                    .child(self.title.clone()),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(theme::zinc_300())
+                    .child(describe(&self.snapshot)),
+            );
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .px(px(20.))
+            .pt(px(16.))
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        control("chevron-left", false)
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                    )
+                    .child(heading),
+            )
+            .child(control(fullscreen, false).on_click(|_, window, _| window.toggle_fullscreen()))
+    }
+
+    fn bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let Snapshot {
+            duration,
+            volume,
+            paused,
+            ..
+        } = self.snapshot;
+        let position = self.seek_target.unwrap_or(self.snapshot.position);
+        let progress = if duration > 0. {
+            (position / duration) as f32
+        } else {
+            0.
+        };
+        let time = |seconds: f64| {
+            div()
+                .min_w(px(64.))
+                .text_size(px(18.))
+                .text_color(theme::zinc_200())
+                .child(format_time(seconds))
+        };
+        let menu_button = |name, menu| {
+            control(name, true)
+                .when(self.menu == Some(menu), |button| {
+                    button.bg(alpha(theme::white(), 0.25))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(menu, cx)))
+        };
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                control(if paused { "play" } else { "pause" }, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx))),
+            )
+            .child(
+                control(if volume == 0. { "volume-x" } else { "volume-2" }, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
+            )
+            .child(div().flex_1())
+            .child(menu_button("languages", Menu::Audio))
+            .child(menu_button("captions", Menu::Subtitles));
+        let volume_slider = self.slider(Slider::Volume, (volume / 100.) as f32, (4., 13.), cx);
+        let seek_slider = self.slider(Slider::Seek, progress, (7., 19.), cx);
+        div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .px(px(20.))
+            .pb(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(time(position).text_right())
+                    .child(div().flex_1().child(seek_slider))
+                    .child(time(duration)),
+            )
+            .child(
+                div().relative().child(buttons).child(
+                    div()
+                        .absolute()
+                        .left(px(124.))
+                        .top(px(18.))
+                        .w(px(128.))
+                        .child(volume_slider),
+                ),
+            )
+    }
+
+    fn track_menu(&self, menu: Menu, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (title, kind) = match menu {
+            Menu::Audio => ("Audio", TrackKind::Audio),
+            Menu::Subtitles => ("Subtitles", TrackKind::Sub),
+        };
+        let tracks: Vec<&Track> = self
+            .snapshot
+            .tracks
+            .iter()
+            .filter(|track| track.kind == kind)
+            .collect();
+        let row = |id: Option<i64>, selected: bool, name: String, detail: String| {
+            let muted = if selected {
+                theme::zinc_800()
+            } else {
+                theme::zinc_400()
+            };
+            div()
+                .id(SharedString::from(format!("track-{id:?}")))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_color(theme::zinc_300())
+                .when(!selected, |row| row.hover(|row| row.bg(theme::zinc_800())))
+                .when(selected, |row| {
+                    row.bg(theme::amber_400()).text_color(theme::zinc_950())
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.select_track(kind, id, cx)))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .font_weight(theme::MEDIUM)
+                        .child(name),
+                )
+                .when(!detail.is_empty(), |row| {
+                    let detail = div()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(muted)
+                        .child(detail);
+                    row.child(detail)
+                })
+        };
+        div()
+            .id("track-menu")
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .absolute()
+            .right(px(20.))
+            .bottom(px(112.))
+            .w(px(384.))
+            .max_h(relative(0.7))
+            .overflow_y_scroll()
+            .p(px(8.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(alpha(theme::white(), 0.1))
+            .bg(alpha(theme::zinc_950(), 0.95))
+            .shadow_2xl()
+            .child(
+                div()
+                    .px(px(8.))
+                    .pt(px(4.))
+                    .pb(px(8.))
+                    .text_size(px(14.))
+                    .font_weight(theme::SEMIBOLD)
+                    .child(title),
+            )
+            .when(menu == Menu::Subtitles, |menu| {
+                let off = !tracks.iter().any(|track| track.selected);
+                menu.child(row(None, off, "Off".into(), String::new()))
+            })
+            .children(tracks.iter().map(|track| {
+                let (name, detail) = track_label(track);
+                row(Some(track.id), track.selected, name, detail)
+            }))
+    }
+
+    /// What covers the video: an error, the loading page or the spinner.
+    fn message(&self) -> Option<AnyElement> {
+        let page = || {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+        };
+        let heading = |text: SharedString| {
+            div()
+                .text_size(px(20.))
+                .font_weight(theme::SEMIBOLD)
+                .child(text)
+        };
+        if let Some(error) = &self.error {
+            let detail = div()
+                .text_size(px(14.))
+                .text_color(theme::zinc_400())
+                .child(error.clone());
+            return Some(
+                page()
+                    .flex_col()
+                    .gap(px(8.))
+                    .bg(theme::black())
+                    .child(heading("This source could not be played".into()))
+                    .child(detail)
+                    .into_any_element(),
+            );
+        }
+        if !self.snapshot.first_frame {
+            let title = heading(self.title.clone());
+            return Some(page().bg(theme::black()).child(title).into_any_element());
+        }
+        self.snapshot.buffering.then(|| {
+            page()
+                .bg(alpha(theme::black(), 0.55))
+                .child(theme::spinner(px(48.)))
+                .into_any_element()
+        })
+    }
+}
+
+impl Focusable for PlayerView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for PlayerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity();
+        // GPUI gradients have two stops, so these fall off faster than the
+        // three-stop web ones.
+        let scrim = |angle, strength| {
+            linear_gradient(
+                angle,
+                linear_color_stop(alpha(theme::black(), strength), 0.),
+                linear_color_stop(alpha(theme::black(), 0.), 1.),
+            )
+        };
+        div()
+            .id("player")
+            .key_context("Player")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| this.toggle_playback(cx)))
+            .on_action(cx.listener(|this, _: &SeekBack, _, cx| this.seek_by(-10, cx)))
+            .on_action(cx.listener(|this, _: &SeekForward, _, cx| this.seek_by(10, cx)))
+            .on_action(cx.listener(|this, _: &VolumeUp, _, cx| {
+                this.set_volume(this.snapshot.volume + 5., cx)
+            }))
+            .on_action(cx.listener(|this, _: &VolumeDown, _, cx| {
+                this.set_volume(this.snapshot.volume - 5., cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_mute(cx)))
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
+            .on_action(
+                cx.listener(|this, _: &ToggleSubtitles, _, cx| {
+                    this.toggle_menu(Menu::Subtitles, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &Back, window, cx| {
+                if this.menu.take().is_some() {
+                    cx.notify();
+                } else if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                } else {
+                    this.close(window, cx);
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.show_controls(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.menu.take().is_some() {
+                    cx.notify();
+                } else {
+                    this.toggle_playback(cx);
+                }
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        if let Some(player) = &this.read(cx).player {
+                            player.place(bounds, window);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .children(self.message())
+            .when(self.controls_shown(), |page| {
+                let edge = || div().absolute().left_0().right_0().h(px(176.));
+                page.child(edge().top_0().bg(scrim(180., 0.85)))
+                    .child(edge().bottom_0().bg(scrim(0., 0.95)))
+                    .child(self.top_bar(window, cx))
+                    .child(self.bottom_bar(cx))
+            })
+            .children(self.menu.map(|menu| self.track_menu(menu, cx)))
+    }
+}
+
+/// A square icon button over the video.
+fn control(name: &'static str, large: bool) -> gpui::Stateful<gpui::Div> {
+    let (size, glyph) = if large { (50., 27.) } else { (40., 20.) };
+    div()
+        .id(name)
+        .occlude()
+        .flex_none()
+        .size(px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(alpha(theme::black(), 0.4))
+        .cursor_pointer()
+        .hover(|button| button.bg(alpha(theme::white(), 0.15)))
+        .child(icon(name, px(glyph)).text_color(theme::zinc_100()))
+}
+
+/// The name and detail line of a track in the audio and subtitle menus.
+fn track_label(track: &Track) -> (String, String) {
+    let title = track.title.clone().unwrap_or_default();
+    let language = language_name(track);
+    let fallback = format!("Track {}", track.id);
+    if track.kind == TrackKind::Audio {
+        let info = AudioTrackInfo {
+            title,
+            language_name: language.unwrap_or_default(),
+            codec: track.codec.clone(),
+            channels: None,
+            channel_count: track.demux_channel_count,
+            sample_rate: track.demux_samplerate,
+            bitrate: track.demux_bitrate,
+        };
+        let display = audio_track_display(&info, &fallback);
+        return (display.primary, display.secondary);
+    }
+    let name = [title, language.unwrap_or_default(), fallback]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .unwrap_or_default();
+    let location = if track.external {
+        "External"
+    } else {
+        "Embedded"
+    };
+    let detail = [
+        track.codec.as_ref().map(|codec| codec.to_uppercase()),
+        track.lang.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .chain([location.to_owned()])
+    .collect::<Vec<_>>()
+    .join(" · ");
+    (name, detail)
+}
+
+fn language_name(track: &Track) -> Option<String> {
+    let code = language::track_language_code(track.lang.as_deref(), track.title.as_deref())?;
+    let known = language::playback_languages()
+        .iter()
+        .find(|language| language.code == code);
+    Some(known.map_or(code, |language| language.name.to_owned()))
+}
+
+fn describe(snapshot: &Snapshot) -> String {
+    let codecs = [&snapshot.video_codec, &snapshot.audio_codec]
+        .into_iter()
+        .flatten()
+        .map(|codec| codec.to_uppercase())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    [
+        Some("Direct Play".to_owned()),
+        snapshot.container.as_ref().map(|name| name.to_uppercase()),
+        Some(codecs).filter(|codecs| !codecs.is_empty()),
+        snapshot
+            .hardware_decoder
+            .as_ref()
+            .map(|decoder| format!("Hardware ({decoder})")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+pub fn format_time(seconds: f64) -> String {
+    let total = seconds.max(0.) as u64;
+    let (hours, minutes, seconds) = (total / 3600, total % 3600 / 60, total % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
