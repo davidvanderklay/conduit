@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import media.conduit.mobile.foundation.rememberAppLifecycleEvents
@@ -81,17 +82,29 @@ internal class WatchMetadataCache(
     private val addons: List<InstalledAddonSummary>,
 ) {
     private val requests = Semaphore(4)
-    private val loading = mutableSetOf<String>()
+    /** Loads in progress, by [titleKey]. Each completes with false when its caller was cancelled partway. */
+    private val loading = mutableMapOf<String, CompletableDeferred<Boolean>>()
     private val metadata = mutableStateMapOf<String, MetaItem>()
 
     /** Everything loaded so far, by [titleKey]. */
     val loaded: Map<String, MetaItem> get() = metadata.toMap()
     private val loadedAt = mutableMapOf<String, Long>()
 
+    /**
+     * Loads a title unless it is fresh. Callers for the same title share one load. If the card that
+     * started it scrolls away, another card still waiting for that title takes over.
+     */
     suspend fun load(item: CatalogItem, includeMovies: Boolean = false) {
         val key = titleKey(item.type, item.id)
         val fresh = Clock.System.now().toEpochMilliseconds() - (loadedAt[key] ?: 0L) < 300_000L
-        if ((item.type != "series" && !includeMovies) || fresh || !loading.add(key)) return
+        if ((item.type != "series" && !includeMovies) || fresh) return
+        while (true) {
+            val current = loading[key] ?: break
+            if (current.await()) return
+        }
+        val result = CompletableDeferred<Boolean>()
+        loading[key] = result
+        var finished = false
         try {
             requests.withPermit {
                 repeat(3) { attempt ->
@@ -109,8 +122,10 @@ internal class WatchMetadataCache(
                     if (attempt < 2) delay(400L * (attempt + 1))
                 }
             }
+            finished = true
         } finally {
             loading.remove(key)
+            result.complete(finished)
         }
     }
 
@@ -204,6 +219,46 @@ internal fun rememberWatchMetadataCache(
     addons: List<InstalledAddonSummary>,
 ): WatchMetadataCache = remember(api, addons) { WatchMetadataCache(api, addons) }
 
+/**
+ * Fills a wide card with the episode's image, then the show's background, then its cover. Moves to the
+ * next one when an image fails to load. Covers are shown whole over a dimmed copy, never cropped.
+ */
+@Composable
+private fun BoxScope.WideArtwork(title: String, video: VideoItem?, metadata: MetaItem?, poster: String?) {
+    val sources = listOfNotNull(
+        video?.thumbnail?.let { it to ContentScale.Crop },
+        metadata?.background?.let { it to ContentScale.Crop },
+        metadata?.poster?.let { it to ContentScale.Fit },
+        poster?.let { it to ContentScale.Fit },
+    ).distinct()
+    var sourceIndex by remember(sources) { mutableIntStateOf(0) }
+    val artwork = sources.getOrNull(sourceIndex)
+    if (artwork?.second == ContentScale.Fit) {
+        AsyncImage(
+            model = artwork.first,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = .38f,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+    AsyncImage(
+        model = artwork?.first,
+        contentDescription = title,
+        contentScale = artwork?.second ?: ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+        onError = { sourceIndex += 1 },
+    )
+    if (artwork == null) {
+        Text(
+            title.take(1),
+            modifier = Modifier.align(Alignment.Center),
+            style = MaterialTheme.typography.displayMedium,
+            color = Color.White.copy(alpha = .24f),
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ContinueWatchingCard(
@@ -221,14 +276,6 @@ internal fun ContinueWatchingCard(
     val cardScale by animateFloatAsState(if (pressed) .98f else 1f, label = "continue-card-press")
     val haptics = LocalHapticFeedback.current
     val video = presentation.video
-    val artworkSources = listOfNotNull(
-        video?.thumbnail?.let { it to ContentScale.Crop },
-        metadata?.background?.let { it to ContentScale.Crop },
-        metadata?.poster?.let { it to ContentScale.Fit },
-        entry.item.poster?.let { it to ContentScale.Fit },
-    ).distinct()
-    var artworkIndex by remember(artworkSources) { mutableIntStateOf(0) }
-    val artwork = artworkSources.getOrNull(artworkIndex)
     val badge = continueWatchingBadgeLabel(progress, presentation, metadataReady = progress.mediaType != "series" || metadata != null)
     val season = video?.season ?: progress.season
     val episode = video?.episode ?: progress.episode
@@ -256,30 +303,7 @@ internal fun ContinueWatchingCard(
                 },
             ),
     ) {
-        if (artwork?.second == ContentScale.Fit) {
-            AsyncImage(
-                model = artwork.first,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = .38f,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        AsyncImage(
-            model = artwork?.first,
-            contentDescription = displayTitle,
-            contentScale = artwork?.second ?: ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-            onError = { artworkIndex += 1 },
-        )
-        if (artwork == null) {
-            Text(
-                displayTitle.take(1),
-                modifier = Modifier.align(Alignment.Center),
-                style = MaterialTheme.typography.displayMedium,
-                color = Color.White.copy(alpha = .24f),
-            )
-        }
+        WideArtwork(displayTitle, video, metadata, entry.item.poster)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -417,15 +441,27 @@ internal fun RichPosterCard(
     }
 }
 
+/**
+ * A Watch history row. Shows the watched episode's own image, or the saved cover until metadata arrives.
+ * Each card loads its own title while it is on screen, so a long history never requests every show.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RichProgressCard(
     progress: ProgressSummary,
+    metadataCache: WatchMetadataCache,
+    offline: Boolean,
     onClick: () -> Unit,
     onActions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val displayTitle = progressDisplayTitle(progress)
+    val item = CatalogItem(progress.mediaId, progress.mediaType, progress.name)
+    LaunchedEffect(item.type, item.id, metadataCache, offline) {
+        if (!offline) metadataCache.load(item, includeMovies = true)
+    }
+    val metadata = metadataCache.metadataFor(item)
+    val video = remember(progress, metadata) { watchedEpisode(progress, metadata?.videos.orEmpty()) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(if (pressed) .98f else 1f, label = "progress-card-press")
@@ -446,10 +482,7 @@ internal fun RichProgressCard(
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF342B55), Color(0xFF17151E)))))
-            AsyncImage(progress.poster, displayTitle, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (progress.poster == null) {
-                Text(displayTitle.take(1), modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.displayMedium, color = Color.White.copy(alpha = .24f))
-            }
+            WideArtwork(displayTitle, video, metadata, progress.poster)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .45f)))))
             ProgressRail(progress, Modifier.align(Alignment.BottomCenter))
         }

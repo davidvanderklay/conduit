@@ -3879,7 +3879,7 @@ internal fun ProfileSettingsScreen(
                 onBack = { route = ProfileRoute.Settings },
                 onImported = { onProfilesChanged(profile.id); onProfileDataChanged() }, modifier = modifier)
         } ?: Unit
-        ProfileRoute.History -> return WatchHistoryScreen(profileSync.snapshot, closeHistory, onSelectMedia, onProfileMutation, modifier, profileSync, onProfileDataChanged)
+        ProfileRoute.History -> return WatchHistoryScreen(profileSync.snapshot, api, closeHistory, onSelectMedia, onProfileMutation, modifier, profileSync, onProfileDataChanged)
         ProfileRoute.Account -> return AccountSettingsScreen(state, account, api, onSignOut, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Appearance -> return AppearanceSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Content -> return ContentSettingsScreen({ route = ProfileRoute.Settings }, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, modifier)
@@ -4677,6 +4677,7 @@ private sealed interface ProfileRoute {
 @Composable
 private fun WatchHistoryScreen(
     snapshot: ProfileSnapshot?,
+    api: ConduitApi,
     onBack: () -> Unit,
     onSelect: (CatalogItem, String?) -> Unit,
     onMutation: suspend (ProfileMutation) -> Result<Unit>,
@@ -4686,6 +4687,7 @@ private fun WatchHistoryScreen(
 ) {
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val history = progressHistoryForDisplay(snapshot?.history.orEmpty())
+    val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
     Column(modifier.fillMaxSize()) {
         ProfileHeader(stringResource(Res.string.history_title), onBack)
         SyncStatusRow(syncState, onRetry)
@@ -4705,6 +4707,8 @@ private fun WatchHistoryScreen(
                     val item = CatalogItem(progress.mediaId, progress.mediaType, progress.name, poster = progress.poster)
                     RichProgressCard(
                         progress = progress,
+                        metadataCache = metadataCache,
+                        offline = syncState.offline,
                         onClick = { onSelect(item, progress.videoId) },
                         onActions = { actionTarget = MediaActionTarget(item, MediaActionContext.History, progress) },
                     )

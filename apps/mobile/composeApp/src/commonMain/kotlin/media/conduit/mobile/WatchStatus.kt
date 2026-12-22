@@ -158,6 +158,13 @@ private fun canonicalProgressVideo(
     null
 }
 
+/**
+ * The episode a saved row was recorded for, never the next one to watch. Add-ons can give the same
+ * episode different ids, so season and episode number decide when the id is unknown.
+ */
+internal fun watchedEpisode(progress: ProgressSummary, videos: List<VideoItem>): VideoItem? =
+    videos.firstOrNull { it.id == progress.videoId } ?: canonicalProgressVideo(videos, progress)
+
 internal fun seriesWatchVideos(
     videos: List<VideoItem>,
     today: String = Clock.System.now().toString().take(10),
