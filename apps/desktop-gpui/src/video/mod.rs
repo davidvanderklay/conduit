@@ -34,6 +34,8 @@ pub struct Source {
     pub title: String,
     /// Seconds to start from.
     pub start: f64,
+    /// Starts with this audio language when the file has it.
+    pub audio_language: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -58,6 +60,8 @@ pub struct Track {
     pub demux_bitrate: Option<u64>,
     #[serde(default)]
     pub selected: bool,
+    #[serde(default)]
+    pub forced: bool,
     #[serde(default)]
     pub external: bool,
     pub external_filename: Option<String>,
@@ -253,6 +257,8 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
             ("osc", "no"),
             ("input-default-bindings", "no"),
             ("osd-level", "0"),
+            // The player picks subtitles once it knows what add-ons offer.
+            ("sid", "no"),
             ("audio-channels", "auto-safe"),
             ("keep-open", "yes"),
             ("cache-pause-initial", "yes"),
@@ -274,6 +280,9 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
         }
         init.set_option("force-media-title", source.title.as_str())?;
         init.set_option("start", format!("{:.3}", source.start).as_str())?;
+        if let Some(language) = &source.audio_language {
+            init.set_option("alang", language.as_str())?;
+        }
         // Test hook, such as CONDUIT_GPUI_MPV="ao=null,video-sync=display-resample".
         if let Ok(overrides) = std::env::var("CONDUIT_GPUI_MPV") {
             for (name, value) in overrides.split(',').filter_map(|pair| pair.split_once('=')) {

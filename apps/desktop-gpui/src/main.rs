@@ -10,10 +10,12 @@ mod details;
 mod home;
 mod images;
 mod input;
+mod languages;
 mod meta;
 mod player;
 mod scrollbar;
 mod sign_in;
+mod store;
 mod theme;
 mod video;
 
@@ -87,7 +89,9 @@ impl Conduit {
                         url,
                         title,
                         start: 0.,
+                        ..Default::default()
                     },
+                    None,
                     window,
                     cx,
                 );
@@ -183,7 +187,13 @@ impl Conduit {
                     saved_at: Instant::now(),
                     latest: None,
                 });
-                this.play(source.clone(), window, cx);
+                let title = match &this.page {
+                    Page::Home(_, account) => {
+                        Some(format!("{}:{}", account.profile.id, watching.media_id))
+                    }
+                    _ => None,
+                };
+                this.play(source.clone(), title, window, cx);
                 this.load_subtitles(watching, cx);
             }
         })
@@ -192,8 +202,15 @@ impl Conduit {
         cx.notify();
     }
 
-    fn play(&mut self, source: video::Source, window: &mut Window, cx: &mut Context<Self>) {
-        let player = cx.new(|cx| PlayerView::new(source, window, cx));
+    /// `title` is the key that audio and subtitle languages are remembered under.
+    fn play(
+        &mut self,
+        source: video::Source,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let player = cx.new(|cx| PlayerView::new(source, title, window, cx));
         cx.subscribe_in(&player, window, |this, _, event, window, cx| match event {
             PlayerEvent::Progress(progress) => this.record_progress(*progress, cx),
             PlayerEvent::Closed => this.close_player(window, cx),

@@ -2,6 +2,7 @@
 
 use crate::{
     api::Subtitle,
+    languages::{self, Candidate, Choices, Languages, Pick},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
     video::{Player, Snapshot, Source, Track, TrackKind},
@@ -72,7 +73,7 @@ enum Menu {
 }
 
 /// A row in the audio or subtitle menu.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 enum Choice {
     /// None turns subtitles off.
     Track(Option<i64>),
@@ -111,6 +112,16 @@ pub struct PlayerView {
     /// The latest pick from `addon_subtitles`, as request number and URL.
     picked_subtitle: Option<(u64, String)>,
     subtitle_requests: u64,
+    /// The key this title's languages are remembered under.
+    title_key: Option<String>,
+    languages: Languages,
+    /// Whether the audio and subtitles still have to be chosen automatically.
+    choose_audio: bool,
+    choose_subtitle: bool,
+    /// Add-ons have answered, so waiting for a better subtitle is over.
+    addons_ready: bool,
+    /// Updates that reported a duration but no embedded subtitles.
+    updates_without_subtitles: u32,
     updates: Option<Task<()>>,
 }
 
@@ -126,7 +137,14 @@ impl Drop for PlayerView {
 }
 
 impl PlayerView {
-    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        mut source: Source,
+        title_key: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let languages = languages::for_title(Languages::default(), title_key.as_deref());
+        source.audio_language = Some(languages.audio.clone());
         // Lets the video below the window through.
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let focus = cx.focus_handle();
@@ -165,6 +183,13 @@ impl PlayerView {
             addon_subtitles: Vec::new(),
             picked_subtitle: None,
             subtitle_requests: 0,
+            // A file played on its own has no add-ons.
+            addons_ready: title_key.is_none(),
+            title_key,
+            languages,
+            choose_audio: true,
+            choose_subtitle: true,
+            updates_without_subtitles: 0,
             updates,
         }
     }
@@ -192,6 +217,7 @@ impl PlayerView {
         if self.snapshot.ended {
             return self.close(window, cx);
         }
+        self.choose_automatically(cx);
         if started {
             self.show_controls(cx);
         }
@@ -225,7 +251,110 @@ impl PlayerView {
     /// Lists subtitles from add-ons in the menu, sorted by language.
     pub fn offer_subtitles(&mut self, subtitles: Vec<Subtitle>, cx: &mut Context<Self>) {
         self.addon_subtitles = name_subtitles(subtitles);
+        self.addons_ready = true;
+        self.choose_automatically(cx);
         cx.notify();
+    }
+
+    /// Picks the audio and subtitles in the title's languages, once each.
+    fn choose_automatically(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot.duration <= 0. {
+            return;
+        }
+        let tracks = &self.snapshot.tracks;
+        if self.choose_audio
+            && let Some(track) = tracks.iter().find(|track| {
+                track.kind == TrackKind::Audio
+                    && languages::matches(
+                        &self.languages.audio,
+                        track.lang.as_deref(),
+                        track.title.as_deref(),
+                    )
+            })
+        {
+            self.choose_audio = false;
+            if !track.selected {
+                self.select_track(TrackKind::Audio, Some(track.id), cx);
+            }
+        }
+        if !self.choose_subtitle {
+            return;
+        }
+        let embedded = self
+            .snapshot
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Sub && !track.external)
+            .map(|track| Candidate {
+                track: Choice::Track(Some(track.id)),
+                language: track.lang.clone(),
+                title: track.title.clone(),
+                embedded: true,
+                forced: track.forced,
+            });
+        let addons = self.addon_subtitles.iter().map(|subtitle| Candidate {
+            track: Choice::Addon(subtitle.url.clone()),
+            language: Some(subtitle.lang.clone()),
+            title: Some(subtitle.name.clone()),
+            embedded: false,
+            forced: false,
+        });
+        let candidates: Vec<_> = embedded.chain(addons).collect();
+        if !candidates.iter().any(|candidate| candidate.embedded) {
+            // Some files report their subtitles a moment after the duration.
+            self.updates_without_subtitles += 1;
+            if self.updates_without_subtitles < 2 {
+                return;
+            }
+        }
+        match languages::preferred_subtitle(candidates, &self.languages, self.addons_ready) {
+            Pick::Wait => return,
+            Pick::Off => {}
+            Pick::Track(choice) => self.apply(TrackKind::Sub, &choice, cx),
+        }
+        self.choose_subtitle = false;
+    }
+
+    /// A pick in the menu. The title keeps its language from now on.
+    fn choose(&mut self, kind: TrackKind, choice: &Choice, cx: &mut Context<Self>) {
+        let remembered = match choice {
+            Choice::Track(None) => Choices::subtitles_off(),
+            Choice::Track(Some(id)) => {
+                let mut tracks = self.snapshot.tracks.iter();
+                let track = tracks.find(|track| track.kind == kind && track.id == *id);
+                let (lang, title) = track.map_or((None, None), |track| {
+                    (track.lang.as_deref(), track.title.as_deref())
+                });
+                if kind == TrackKind::Audio {
+                    Choices::audio(lang, title)
+                } else {
+                    Choices::subtitles(lang, title)
+                }
+            }
+            Choice::Addon(url) => {
+                let subtitle = self.addon_subtitles.iter().find(|item| item.url == *url);
+                Choices::subtitles(subtitle.map(|item| item.lang.as_str()), None)
+            }
+        };
+        if let Some(key) = &self.title_key {
+            languages::remember(key, remembered);
+            cx.background_executor()
+                .spawn(async { languages::save() })
+                .detach();
+        }
+        if kind == TrackKind::Audio {
+            self.choose_audio = false;
+        } else {
+            self.choose_subtitle = false;
+        }
+        self.apply(kind, choice, cx);
+    }
+
+    fn apply(&mut self, kind: TrackKind, choice: &Choice, cx: &mut Context<Self>) {
+        match choice {
+            Choice::Track(id) => self.select_track(kind, *id, cx),
+            Choice::Addon(url) => self.pick_addon_subtitle(url, cx),
+        }
     }
 
     fn pick_addon_subtitle(&mut self, url: &str, cx: &mut Context<Self>) {
@@ -593,10 +722,7 @@ impl PlayerView {
                 .when(selected, |row| {
                     row.bg(theme::amber_400()).text_color(theme::zinc_950())
                 })
-                .on_click(cx.listener(move |this, _, _, cx| match &choice {
-                    Choice::Track(id) => this.select_track(kind, *id, cx),
-                    Choice::Addon(url) => this.pick_addon_subtitle(url, cx),
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(kind, &choice, cx)))
                 .child(
                     div()
                         .truncate()

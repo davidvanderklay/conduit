@@ -34,7 +34,8 @@ cargo run --release
 Type a server address, then sign in with an email and password, or through the browser if the server
 offers Google or OpenID Connect. To play one file without a server, add `-- <file or URL>`.
 The session is saved in `~/.config/conduit-gpui/session.json`, or `%LOCALAPPDATA%\conduit-gpui\session.json` on
-Windows; it does not touch the Electron app's data.
+Windows, next to `titles.json`, which holds the audio and subtitle languages picked per title. Neither touches
+the Electron app's data.
 
 ## How video works
 
@@ -62,8 +63,8 @@ twice today, once in TypeScript and once in Kotlin.
 | Home rows and catalog titles | `home-rows.ts`, `catalog-title.ts` | `HomeRows.kt`, `CatalogTitle.kt` | reduced |
 | Saving progress | `progress.ts` | `PlaybackProgressOutbox.kt`, `IncrementalProgressRepository.kt` | reduced, no offline outbox |
 | Resuming the saved source | `stream-selection.ts` | `PlaybackResume.kt` | reduced |
-| Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | none |
-| Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | none |
+| Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | reduced, no subtitle delay |
+| Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full, but the languages cannot be changed yet |
 | Skip intro and credits | `skip-segments.ts` | `SkipSegments.kt` | none |
 | Track names | `track-display.ts` | `AudioTrackDisplay.kt` | reduced |
 | Queue | `queue.ts` | `PlaybackQueue.kt` | none |

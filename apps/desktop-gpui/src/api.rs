@@ -4,7 +4,10 @@
 //! HTTP layer. Requests run on a small Tokio runtime and can be awaited from
 //! GPUI tasks.
 
-use crate::meta::{Meta, normalize_meta};
+use crate::{
+    meta::{Meta, normalize_meta},
+    store,
+};
 use anyhow::{Context as _, Result, bail};
 use conduit_core::{
     AddonManifest, CatalogItem, PlaybackSource, ResourceRequest, Stream,
@@ -15,15 +18,14 @@ use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-    fs,
     future::Future,
-    io::Write as _,
-    path::PathBuf,
     sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::{runtime::Runtime, sync::Semaphore};
 use url::Url;
+
+const SESSION: &str = "session.json";
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -62,36 +64,16 @@ impl Session {
         Self { server, token }
     }
 
-    fn path() -> Option<PathBuf> {
-        #[cfg(windows)]
-        let config = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-        #[cfg(not(windows))]
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-        Some(config.join("conduit-gpui/session.json"))
-    }
-
     pub fn load() -> Option<Self> {
-        serde_json::from_slice(&fs::read(Self::path()?).ok()?).ok()
+        store::read(SESSION)
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::path().context("no config directory")?;
-        fs::create_dir_all(path.parent().context("no config directory")?)?;
-        let mut options = fs::OpenOptions::new();
-        options.create(true).write(true).truncate(true);
-        // The token signs in as the user, so only they may read it. On Windows
-        // the AppData folder already has that rule.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        Ok(options.open(path)?.write_all(&serde_json::to_vec(self)?)?)
+        store::write(SESSION, self)
     }
 
     pub fn forget() {
-        if let Some(path) = Self::path() {
-            let _ = fs::remove_file(path);
-        }
+        store::remove(SESSION);
     }
 }
 
@@ -326,10 +308,15 @@ impl Addon {
     }
 
     pub async fn subtitles(&self, media_type: &str, video_id: &str) -> Result<Vec<Subtitle>> {
-        Ok(entries(
-            self.resource("subtitles", media_type, video_id).await?,
-            "subtitles",
-        ))
+        let (addon, media_type, video_id) =
+            (self.clone(), media_type.to_owned(), video_id.to_owned());
+        on_runtime(async move {
+            // The automatic choice waits for every add-on, so none may stall it.
+            let request = addon.resource("subtitles", &media_type, &video_id);
+            let response = tokio::time::timeout(Duration::from_secs(10), request).await??;
+            Ok(entries(response, "subtitles"))
+        })
+        .await
     }
 }
 

@@ -286,6 +286,7 @@ impl Details {
                 url,
                 title,
                 start: self.resume_seconds(),
+                ..Default::default()
             },
             watching: Watching {
                 media_type: self.open.item.media_type.clone(),
