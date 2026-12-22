@@ -184,6 +184,52 @@ struct IntegrationList {
     integrations: Vec<Integration>,
 }
 
+/// What an exported profile holds.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    pub profile: ImportName,
+    pub counts: ImportCounts,
+    /// The add-ons whose address is in the file.
+    pub importable_addons: u64,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImportName {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImportCounts {
+    pub library: u64,
+    pub progress: u64,
+    pub addons: u64,
+}
+
+/// A Stremio or Nuvio account that the server signed in to.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MigrationAccount {
+    /// Goes back to the server as it is.
+    pub session: Value,
+    pub email: Option<String>,
+    pub profiles: Vec<MigrationProfile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MigrationProfile {
+    pub id: String,
+    pub name: String,
+}
+
+/// What such an account holds, ready to be imported.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MigrationSnapshot {
+    pub data: Value,
+    pub counts: Value,
+    pub warnings: Vec<String>,
+}
+
 /// What a profile is created with.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -497,6 +543,41 @@ impl Api {
     pub async fn disconnect_integration(&self, profile: &str, provider: &str) -> Result<()> {
         let path = format!("/v1/profiles/{profile}/integrations/{provider}");
         self.send(self.request(Method::DELETE, &path)).await
+    }
+
+    /// The whole profile, in the web app's format for exports.
+    pub async fn export(&self, profile: &str, include_secrets: bool) -> Result<Value> {
+        let path = format!("/v1/profiles/{profile}/export?includeSecrets={include_secrets}");
+        self.receive(self.request(Method::GET, &path).timeout(LONG_TIMEOUT))
+            .await
+    }
+
+    pub async fn preview_import(&self, profile: &str, data: &Value) -> Result<ImportPreview> {
+        let path = format!("/v1/profiles/{profile}/import/preview");
+        self.receive(self.long_post(&path, data)).await
+    }
+
+    /// Returns how many things were added. `mode` is `merge`, `replace` or
+    /// `additive`, which overwrites nothing.
+    pub async fn import(&self, profile: &str, mode: &str, data: &Value) -> Result<Value> {
+        let path = format!("/v1/profiles/{profile}/import");
+        let request = self.long_post(&path, &json!({ "mode": mode, "data": data }));
+        Ok(self.receive::<Value>(request).await?["added"].take())
+    }
+
+    pub async fn connect_migration(&self, login: &Value) -> Result<MigrationAccount> {
+        self.receive(self.long_post("/v1/migrations/connect", login))
+            .await
+    }
+
+    pub async fn read_migration(&self, wanted: &Value) -> Result<MigrationSnapshot> {
+        self.receive(self.long_post("/v1/migrations/read", wanted))
+            .await
+    }
+
+    fn long_post(&self, path: &str, body: &Value) -> RequestBuilder {
+        let request = self.request(Method::POST, path).timeout(LONG_TIMEOUT);
+        request.json(body)
     }
 
     /// Replaces the account's recovery codes.

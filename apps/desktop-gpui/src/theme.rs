@@ -178,6 +178,23 @@ pub fn switch(on: bool) -> Div {
 }
 
 /// The white button for signing in with another service.
+pub fn checkbox(on: bool) -> Div {
+    div()
+        .size(px(14.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if on { amber_400() } else { zinc_500() })
+        .when(on, |check| {
+            check
+                .bg(amber_400())
+                .child(icon("check", px(11.)).text_color(zinc_950()))
+        })
+}
+
 pub fn light_button(id: &'static str) -> Stateful<Div> {
     filled_button(id, white(), zinc_100())
 }
@@ -213,6 +230,7 @@ macro_rules! icons {
 
 icons![
     "arrow-down",
+    "arrow-right-left",
     "arrow-up",
     "baby",
     "badge-info",
@@ -229,6 +247,8 @@ icons![
     "clock-3",
     "compass",
     "copy",
+    "database",
+    "download",
     "ear",
     "ellipsis",
     "ellipsis-vertical",
@@ -269,6 +289,7 @@ icons![
     "square",
     "star",
     "trash-2",
+    "upload",
     "user-round",
     "volume-2",
     "volume-x",

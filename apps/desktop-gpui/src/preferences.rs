@@ -5,6 +5,7 @@ use crate::{languages::Languages, store};
 use conduit_core::language::track_language_code;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{ops::RangeInclusive, sync::LazyLock};
 
 const FILE: &str = "preferences.json";
@@ -72,6 +73,24 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    /// Takes over values from an exported profile. Ones that do not fit are
+    /// skipped.
+    pub fn import(&mut self, values: &Map<String, Value>) {
+        let Ok(mut current) = serde_json::to_value(&*self) else {
+            return;
+        };
+        for (name, value) in values {
+            if current.get(name).is_none() {
+                continue;
+            }
+            let previous = std::mem::replace(&mut current[name], value.clone());
+            match serde_json::from_value::<Self>(current.clone()) {
+                Ok(next) => *self = next.clamped(),
+                Err(_) => current[name] = previous,
+            }
+        }
+    }
+
     fn clamped(mut self) -> Self {
         let clamp = |value: &mut u32, range: RangeInclusive<u32>| {
             *value = (*value).clamp(*range.start(), *range.end());
@@ -141,6 +160,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(read.clamped(), expected);
+    }
+
+    #[test]
+    fn imports_skip_values_that_do_not_fit() {
+        let mut preferences = Preferences::default();
+        let values = json!({
+            "audioLanguage": "ja",
+            "subtitleLanguage": 5,
+            "secondarySubtitleLanguage": "de",
+            "volume": 400,
+            "autoplay": "yes",
+            "theme": "dark",
+        });
+        preferences.import(values.as_object().unwrap());
+        let expected = Preferences {
+            audio_language: "ja".into(),
+            secondary_subtitle_language: Some("de".into()),
+            ..Default::default()
+        };
+        assert_eq!(preferences, expected);
     }
 
     #[test]

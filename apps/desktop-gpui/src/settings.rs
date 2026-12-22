@@ -2,8 +2,10 @@
 //! Settings that would do nothing in this app are left out.
 
 mod account;
+mod data;
 mod home_rows;
 mod integrations;
+mod migrate;
 mod profile;
 
 use crate::{
@@ -18,6 +20,7 @@ use crate::{
 };
 use account::AccountSettings;
 use conduit_core::{home::HomeRowSetting, language::playback_languages};
+use data::DataSettings;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, IntoElement, Render, ScrollHandle, SharedString,
     Stateful, Task, Window, div, prelude::*, px,
@@ -41,6 +44,8 @@ pub enum SettingsEvent {
     AddOns,
     /// A tracking service brought history and library changes.
     Synced,
+    /// The profile got new add-ons, library entries and history.
+    Imported,
     SignOut,
 }
 
@@ -52,6 +57,7 @@ enum Page {
     Content,
     Playback,
     Integrations,
+    Data,
     About,
     Advanced,
 }
@@ -67,7 +73,7 @@ struct Entry {
 }
 
 /// In order, with the entries of a group next to each other.
-const ENTRIES: [Entry; 8] = [
+const ENTRIES: [Entry; 9] = [
     Entry {
         page: Page::Profile,
         group: "Account",
@@ -118,6 +124,14 @@ const ENTRIES: [Entry; 8] = [
         icon: "link-horizontal",
     },
     Entry {
+        page: Page::Data,
+        group: "General",
+        title: "Your data",
+        description: "Import, export, and portability",
+        keywords: "backup transfer json library history migrate stremio nuvio",
+        icon: "database",
+    },
+    Entry {
         page: Page::About,
         group: "About",
         title: "About conduit",
@@ -155,6 +169,7 @@ enum Content {
     Account(Entity<AccountSettings>),
     HomeRows(Entity<HomeRows>),
     Integrations(Entity<Integrations>),
+    Data(Entity<DataSettings>),
     Plain,
 }
 
@@ -229,6 +244,10 @@ impl SettingsPage {
                 let profile = self.profile.id.clone();
                 let integrations = cx.new(|cx| Integrations::new(api, this, profile, cx));
                 Content::Integrations(integrations)
+            }
+            Page::Data => {
+                let profile = self.profile.clone();
+                Content::Data(cx.new(|cx| DataSettings::new(api, this, profile, cx)))
             }
             _ => Content::Plain,
         };
@@ -891,6 +910,7 @@ impl Render for SettingsPage {
             (Content::Account(account), _) => div().child(account.clone()),
             (Content::HomeRows(rows), _) => self.content(rows, wide, cx),
             (Content::Integrations(integrations), _) => div().child(integrations.clone()),
+            (Content::Data(data), _) => div().child(data.clone()),
             (_, Page::Playback) => self.playback(&preferences, wide, cx),
             (_, Page::Advanced) => self.advanced(&preferences, cx),
             (_, Page::About) => about(),

@@ -462,6 +462,13 @@ impl Conduit {
         if !other_addons {
             return;
         }
+        self.reload_addons(cx);
+    }
+
+    fn reload_addons(&self, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
         let (api, id) = (account.api.clone(), account.profile.id.clone());
         cx.spawn(async move |this, cx| match api.addons(&id).await {
             Ok(addons) => {
@@ -501,11 +508,14 @@ impl Conduit {
                 }
             }
             SettingsEvent::AddOns => self.navigate(ADDONS, window, cx),
-            SettingsEvent::Synced => {
+            SettingsEvent::Synced | SettingsEvent::Imported => {
                 if let Page::Home(_, account) = &self.page {
                     account
                         .library
                         .update(cx, |library, cx| library.refresh(cx).detach());
+                }
+                if let SettingsEvent::Imported = event {
+                    self.reload_addons(cx);
                 }
             }
             SettingsEvent::SignOut => self.sign_out(window, cx),
