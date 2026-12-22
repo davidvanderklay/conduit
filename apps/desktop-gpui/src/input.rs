@@ -179,7 +179,7 @@ impl TextField {
         cx.notify();
     }
 
-    /// The end of the character or word next to the caret.
+    /// Where the character or word next to the caret ends.
     fn step(&self, forward: bool, word: bool) -> usize {
         let caret = self.caret();
         // Words of a password are nobody's business.
@@ -190,7 +190,12 @@ impl TextField {
             let rest = &self.text[caret..];
             let end = if word {
                 let mut words = rest.unicode_word_indices();
-                words.next().map(|(at, word)| at + word.len())
+                if cfg!(windows) {
+                    // Windows goes on to where the next word starts.
+                    words.find(|(at, _)| *at > 0).map(|(at, _)| at)
+                } else {
+                    words.next().map(|(at, word)| at + word.len())
+                }
             } else {
                 rest.graphemes(true).next().map(str::len)
             };
@@ -753,6 +758,23 @@ mod tests {
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("new");
         field.read_with(cx, |field, _| assert_eq!(field.text(), "new"));
+    }
+
+    #[gpui::test]
+    fn the_next_word_is_where_the_system_puts_it(cx: &mut TestAppContext) {
+        let (field, cx) = field(Kind::Text, cx);
+        cx.simulate_input("the big film");
+        cx.simulate_keystrokes(&format!("home {WORD}-right"));
+        cx.simulate_input("X");
+        let expected = if cfg!(windows) {
+            "the Xbig film"
+        } else {
+            "theX big film"
+        };
+        field.read_with(cx, |field, _| assert_eq!(field.text(), expected));
+        cx.simulate_keystrokes(&format!("{WORD}-right {WORD}-right {WORD}-right"));
+        cx.simulate_input("Y");
+        field.read_with(cx, |field, _| assert!(field.text().ends_with("filmY")));
     }
 
     #[gpui::test]
