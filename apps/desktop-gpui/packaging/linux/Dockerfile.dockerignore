@@ -1,0 +1,11 @@
+*
+!Cargo.toml
+!Cargo.lock
+!packages
+!vendor
+!apps/desktop/electron-native
+!apps/desktop/icons/icon.png
+!apps/desktop-gpui
+**/node_modules
+**/target
+**/pkg

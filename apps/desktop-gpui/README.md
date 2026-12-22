@@ -46,6 +46,7 @@ touch the Electron app's data:
 - `preferences.json`: the settings of this device
 - `profile.json`: the profile that was open last
 - `updates.json`: the dismissed update notices
+- `app-updates.json`: the update track, and whether the app checks by itself
 - `party.json`: the watch party to return to
 
 ### Torrents
@@ -61,6 +62,47 @@ cargo build --release -p conduit-p2p --bin conduit-p2p --target-dir apps/desktop
 This puts it next to the app, where the app looks for it. `CONDUIT_P2P_HELPER` names another place. What it
 downloads goes to `~/.cache/conduit-gpui/p2p`, or `%LOCALAPPDATA%\conduit-gpui\p2p`, and is deleted when the
 video closes. It is a separate program so that this app does not have to build a torrent engine.
+
+## Packages
+
+Both packages install next to the Electron app, as "Conduit (experimental)". No workflow builds them yet. They end
+up in `dist` at the root of the repository.
+
+### AppImage
+
+```sh
+docker build -f apps/desktop-gpui/packaging/linux/Dockerfile --output dist \
+  --build-arg VITE_API_URL=https://... --build-arg CONDUIT_VERSION=0.2.0 --build-arg CONDUIT_UPDATE_FEED=https://... .
+```
+
+All three arguments are optional. It runs on x86-64 with glibc 2.35 or newer and brings its own libmpv, built by
+`packaging/linux/libraries.sh` from the pinned sources in `sources.txt`. The graphics drivers, Wayland, X11, ALSA and
+fonts come from the system.
+
+Its mpv and FFmpeg are under the GPL. Before a release, `THIRD_PARTY_NOTICES.md` has to say so, as it does for the
+Mac and iPhone apps.
+
+### Windows installer
+
+Set up the build as above and install NSIS (`winget install NSIS.NSIS`), then:
+
+```powershell
+$env:VITE_API_URL = "https://..."
+./apps/desktop-gpui/packaging/windows/build.ps1 -Version 0.2.0 -Feed https://...
+```
+
+It installs for the current user, without administrator rights. It is not signed.
+
+### Updates
+
+`CONDUIT_UPDATE_FEED` is the address of the feed without the track, such as
+`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop`. It has the layout of the Electron
+app's feed. Without both variables the app never looks for updates, so a build from source is not offered the Electron
+app's releases.
+
+The app checks at the start and every 12 hours, downloads when asked to, and compares the SHA-512 sum. The AppImage
+replaces its own file, and on Windows the app runs the new installer. The AppImage needs `latest-linux.yml` and
+`nightly-linux.yml` in the feed, which `scripts/publish-update-feed.mjs` does not write yet.
 
 ## How video works
 
@@ -108,7 +150,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Settings | `preferences.ts`, `settings-view.tsx`, `migrate-settings.tsx` in `components` | not compared | reduced |
 | Trakt, Simkl and MDBList | `integrations.ts` | not compared | full, the server does the syncing |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
-| Versions and updates | `updates.ts`, `updates-view.tsx` in `components` | not compared | full for the server, this app has no releases |
+| Versions and updates | `updates.ts`, `updates-view.tsx` in `components`, `updates.ts` in `apps/desktop/electron` | not compared | full |
 | Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
 | Media keys and what is playing | `media-session.ts` | not compared | full, through the `souvlaki` crate |
 | Watch party | `watch-party.ts`, `watch-party-dialog.tsx` in `components` | `WatchPartySession.kt` | full, invitation links are pasted, not opened |

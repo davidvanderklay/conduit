@@ -328,7 +328,6 @@ fn create_mpv(source: &Source) -> Result<Mpv> {
             ("sub-pos", &subtitle_position),
             ("sub-border-size", subtitle_outline),
             ("terminal", "no"),
-            ("osc", "no"),
             ("input-default-bindings", "no"),
             ("osd-level", "0"),
             // The player picks subtitles once it knows what add-ons offer.

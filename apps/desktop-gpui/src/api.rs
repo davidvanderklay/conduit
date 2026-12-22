@@ -30,7 +30,7 @@ use std::{
     sync::{Arc, LazyLock},
     time::Duration,
 };
-use tokio::{runtime::Runtime, sync::Semaphore};
+use tokio::{runtime::Runtime, sync::Semaphore, task::JoinHandle};
 use url::Url;
 
 const SESSION: &str = "session.json";
@@ -64,7 +64,14 @@ static IMAGE_REQUESTS: Semaphore = Semaphore::const_new(16);
 pub async fn on_runtime<T: Send + 'static>(
     request: impl Future<Output = Result<T>> + Send + 'static,
 ) -> Result<T> {
-    RUNTIME.spawn(request).await?
+    spawn(request).await?
+}
+
+/// For requests that can be aborted.
+pub fn spawn<T: Send + 'static>(
+    request: impl Future<Output = Result<T>> + Send + 'static,
+) -> JoinHandle<Result<T>> {
+    RUNTIME.spawn(request)
 }
 
 /// Where the user is signed in. Kept in this app's own config directory.

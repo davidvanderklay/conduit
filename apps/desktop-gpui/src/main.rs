@@ -3,8 +3,11 @@
 //! `conduit-gpui` signs in to a server. `conduit-gpui <file or URL>` only plays
 //! that file.
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod addons_page;
 mod api;
+mod app_update;
 mod browser_sign_in;
 mod calendar;
 mod chrome;
@@ -53,6 +56,7 @@ mod video;
 use addons_page::{AddonsPage, Installed};
 use anyhow::Result;
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
+use app_update::AppUpdate;
 use calendar::Calendar;
 use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
 use details::{Details, DetailsEvent, Playback};
@@ -89,6 +93,7 @@ use updates::Updates;
 const SAVE_EVERY: Duration = Duration::from_secs(15);
 
 struct Conduit {
+    app_update: Entity<AppUpdate>,
     page: Page,
     section: Section,
     /// Covers the page while open.
@@ -192,6 +197,7 @@ struct Checkpoints {
 impl Conduit {
     fn new(file: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = Self {
+            app_update: cx.new(AppUpdate::new),
             page: Page::Loading,
             section: Section::Home,
             details: None,
@@ -447,8 +453,6 @@ impl Conduit {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let home = cx.new(|cx| Home::new(&profile, library.clone(), posters.clone(), cx));
         let discover = cx.new(|cx| Discover::new(&library, posters.clone(), cx));
-        let updates = cx.new(|cx| Updates::new(api.clone(), &accounts.email, cx));
-        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         let party = cx.new(|cx| Party::new(api.clone(), profile.id.clone(), cx));
         cx.observe(&party, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&party, window, |this, _, event, window, cx| {
@@ -457,6 +461,10 @@ impl Conduit {
             }
         })
         .detach();
+        let app = self.app_update.clone();
+        let updates =
+            cx.new(|cx| Updates::new(app, api.clone(), &accounts.email, party.clone(), cx));
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         let account = Account {
             posters,
             discover,
@@ -1174,7 +1182,7 @@ impl Conduit {
                     )
                 }))
         };
-        let update_count = account.updates.read(cx).count();
+        let update_count = account.updates.read(cx).count(cx);
         let shown = (!searching).then(|| self.section.index());
         let sections = SECTIONS.iter().enumerate().map(|(index, (name, label))| {
             let count = if index == UPDATES { update_count } else { 0 };
@@ -1358,9 +1366,19 @@ fn prepare_linux() {
     unsafe { std::env::remove_var("LD_LIBRARY_PATH") };
 }
 
+/// The app opens no console. Started from one, it writes there.
+#[cfg(windows)]
+fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // Fails when there is none.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     prepare_linux();
+    #[cfg(windows)]
+    attach_console();
     let file = std::env::args().nth(1).map(|path| {
         // Not `canonicalize`: its `\\?\` paths on Windows are not for display.
         match std::path::absolute(&path) {

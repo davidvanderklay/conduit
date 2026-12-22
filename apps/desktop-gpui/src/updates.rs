@@ -3,14 +3,17 @@
 
 use crate::{
     api::Api,
+    app_update::{AppUpdate, Installation, Phase, Track},
     page::{self, PADDING, card, section},
+    party::Party,
     scrollbar::scrollbar,
+    select::select,
     store,
     theme::{self, alpha},
 };
 use gpui::{
-    AnyElement, Context, Div, IntoElement, Render, ScrollHandle, SharedString, Stateful, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString,
+    Stateful, Task, Window, div, prelude::*, px, relative,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, time::Duration};
@@ -68,7 +71,9 @@ impl ServerStatus {
 
 /// Keeps asking the server. Also the page that shows the answer.
 pub struct Updates {
+    app: Entity<AppUpdate>,
     api: Api,
+    party: Entity<Party>,
     /// The server and account that notices are dismissed for.
     account: String,
     /// `None` until the server answers.
@@ -77,12 +82,22 @@ pub struct Updates {
     checking: bool,
     check_error: Option<SharedString>,
     instructions: bool,
+    /// Asks before switching to the nightly track.
+    nightly_prompt: bool,
     scroll: ScrollHandle,
     _refresh: Task<()>,
 }
 
 impl Updates {
-    pub fn new(api: Api, email: &str, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: Entity<AppUpdate>,
+        api: Api,
+        email: &str,
+        party: Entity<Party>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        cx.observe(&party, |_, _, cx| cx.notify()).detach();
         let account = format!("{}:{email}", api.server());
         let mut dismissed: BTreeMap<String, String> = store::read(FILE).unwrap_or_default();
         let dismissed = dismissed.remove(&account);
@@ -103,13 +118,16 @@ impl Updates {
             }
         });
         Self {
+            app,
             api,
+            party,
             account,
             server: None,
             dismissed,
             checking: false,
             check_error: None,
             instructions: false,
+            nightly_prompt: false,
             scroll: ScrollHandle::new(),
             _refresh: refresh,
         }
@@ -119,10 +137,19 @@ impl Updates {
         self.server.as_ref()?.as_ref().ok()
     }
 
+    /// The updates of the app and of the server.
+    fn notices(&self, cx: &App) -> [Option<String>; 2] {
+        let server = self.status().and_then(ServerStatus::notice);
+        [self.app.read(cx).notice(), server]
+    }
+
     /// How many updates the sidebar points out.
-    pub fn count(&self) -> usize {
-        let notice = self.status().and_then(ServerStatus::notice);
-        usize::from(notice.is_some() && notice != self.dismissed)
+    pub fn count(&self, cx: &App) -> usize {
+        let notices = self.notices(cx);
+        if self.dismissed.as_deref() == Some(&token(&notices)) {
+            return 0;
+        }
+        notices.iter().flatten().count()
     }
 
     /// Whether the server is too old for this app.
@@ -132,7 +159,7 @@ impl Updates {
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.dismissed = self.status().and_then(ServerStatus::notice);
+        self.dismissed = Some(token(&self.notices(cx)));
         let mut dismissed: BTreeMap<String, String> = store::read(FILE).unwrap_or_default();
         dismissed.extend(self.dismissed.clone().map(|n| (self.account.clone(), n)));
         if let Err(error) = store::write(FILE, &dismissed) {
@@ -158,6 +185,198 @@ impl Updates {
             });
         })
         .detach();
+    }
+
+    fn this_app(&self, cx: &mut Context<Self>) -> Div {
+        let nightly_prompt = self.nightly_prompt.then(|| nightly_prompt(cx));
+        let app = self.app.read(cx);
+        let development = app.installation == Installation::Development;
+        let itself = app.installation.updates_itself();
+        let (track, enabled, phase) = (app.track, app.enabled, app.phase);
+        let needed = app
+            .release
+            .as_ref()
+            .map(|release| release.minimum_api_level);
+        let compatible = needed
+            .zip(self.status())
+            .is_some_and(|(needed, server)| server.api_level >= needed);
+        let platform = if cfg!(windows) { "Windows" } else { "Linux" };
+
+        let fixed =
+            development || app.installation == Installation::Flatpak || phase == Phase::Installing;
+        let this = cx.weak_entity();
+        let tracks = select(
+            "app-track",
+            vec!["Stable".into(), "Nightly".into()],
+            usize::from(track == Track::Nightly),
+            fixed,
+            move |chosen, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.nightly_prompt = chosen == 1;
+                    if chosen == 0 {
+                        this.set_track(Track::Stable, cx);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+        let automatic = div()
+            .id("app-auto-check")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(theme::checkbox(enabled))
+            .child(line("Check automatically"))
+            .map(|automatic| {
+                if development {
+                    return automatic.opacity(0.5);
+                }
+                automatic
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app
+                            .update(cx, |app, cx| app.configure(track, !enabled, cx));
+                    }))
+            });
+        let mut parts: Vec<AnyElement> = vec![
+            line(format!("{} · {platform}", app.version())).into_any_element(),
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(line("Client track"))
+                        .child(tracks),
+                )
+                .child(automatic)
+                .into_any_element(),
+        ];
+        let mut add = |part: AnyElement| parts.push(part);
+        if let Some(prompt) = nightly_prompt {
+            add(prompt.into_any_element());
+        }
+        if app.is_ahead() {
+            add(
+                line("Installed Nightly, following Stable. Waiting for the next stable release.")
+                    .into_any_element(),
+            );
+        }
+        if let Some(release) = &app.release {
+            let state = if itself {
+                "available"
+            } else {
+                "released upstream"
+            };
+            add(line(format!("{} {state}", release.version)).into_any_element());
+            let link = notes_link("app-release-notes", release.notes_url.clone());
+            add(div().flex().child(link).into_any_element());
+        }
+        if let Phase::Downloading(percent) = phase {
+            add(download_progress(percent).into_any_element());
+        }
+        if itself && app.release.is_some() && !compatible {
+            add(line(if self.status().is_some() {
+                "Update server first. This client requires a newer server API."
+            } else {
+                "Server compatibility is unknown. Reconnect before downloading."
+            })
+            .into_any_element());
+        }
+        match app.installation {
+            Installation::Development => add(line(
+                "Builds from source never check for updates. Pull the code and build it again.",
+            )
+            .into_any_element()),
+            Installation::Flatpak => add(line(
+                "Updates and track changes are managed by Flatpak. Use your software manager or \
+                 flatpak update.",
+            )
+            .into_any_element()),
+            Installation::Unknown => add(line(
+                "Update using your original installation method, after closing Conduit.",
+            )
+            .into_any_element()),
+            _ => {}
+        }
+
+        let action =
+            |button: Stateful<Div>, allowed: bool, act: fn(&mut Self, &mut Context<Self>)| {
+                if !allowed {
+                    return button.opacity(0.5).cursor_default();
+                }
+                button.on_click(cx.listener(move |this, _, _, cx| act(this, cx)))
+            };
+        let mut buttons = Vec::new();
+        let label = if phase == Phase::Checking {
+            "Checking…"
+        } else {
+            "Check for updates"
+        };
+        buttons.push(action(
+            small_button("check-app", label),
+            phase == Phase::Idle && !development,
+            |this, cx| this.app.update(cx, |app, cx| app.check(cx)),
+        ));
+        let primary = |id, label| theme::small(theme::button(id, label));
+        match phase {
+            Phase::Idle if itself && app.release.is_some() => buttons.push(action(
+                primary("download-app", "Download update"),
+                compatible,
+                |this, cx| this.app.update(cx, |app, cx| app.download(cx)),
+            )),
+            Phase::Downloading(_) => buttons.push(action(
+                small_button("cancel-app", "Cancel download"),
+                true,
+                |this, cx| this.app.update(cx, |app, cx| app.cancel(cx)),
+            )),
+            Phase::Ready => buttons.push(action(
+                primary("install-app", "Restart and update"),
+                compatible && self.party.read(cx).status().is_none(),
+                |this, cx| this.app.update(cx, |app, cx| app.install(cx)),
+            )),
+            _ => {}
+        }
+        add(div()
+            .mt(px(4.))
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .children(buttons)
+            .into_any_element());
+        if phase == Phase::Installing {
+            add(line("Installing update…").into_any_element());
+        }
+        if phase == Phase::Ready {
+            add(line(
+                "Ready to install. Leave any watch party before restarting, or keep using the \
+                 app and update later.",
+            )
+            .into_any_element());
+        }
+        if let Some(at) = app.checked_at {
+            let at = page::local_time(&at.to_string());
+            add(note(format!("Last successful check {at}"), 12.).into_any_element());
+        }
+        if let Some(error) = &app.error {
+            add(line(error.clone()).into_any_element());
+        }
+        card()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .children(parts)
+    }
+
+    fn set_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        self.nightly_prompt = false;
+        self.app
+            .update(cx, |app, cx| app.configure(track, app.enabled, cx));
     }
 
     fn connected_server(&self, cx: &mut Context<Self>) -> Div {
@@ -269,26 +488,11 @@ impl Updates {
     }
 
     fn release_actions(&self, release: &Release, cx: &mut Context<Self>) -> Div {
-        let url = release.notes_url.clone();
         div()
             .flex()
             .items_center()
             .gap(px(16.))
-            .child(
-                div()
-                    .id("release-notes")
-                    .cursor_pointer()
-                    .text_size(px(14.))
-                    .font_weight(theme::MEDIUM)
-                    .text_color(theme::amber_300())
-                    .hover(|link| link.underline())
-                    .child("Release notes")
-                    .on_click(move |_, _, cx| {
-                        if url.starts_with("https://") {
-                            cx.open_url(&url);
-                        }
-                    }),
-            )
+            .child(notes_link("release-notes", release.notes_url.clone()))
             .child(
                 small_button("instructions", "Update instructions").on_click(cx.listener(
                     |this, _, _, cx| {
@@ -298,6 +502,74 @@ impl Updates {
                 )),
             )
     }
+}
+
+/// Changes when there is something new to point out.
+fn token(notices: &[Option<String>; 2]) -> String {
+    let [app, server] = notices.each_ref().map(|n| n.as_deref().unwrap_or_default());
+    format!("{app}|{server}")
+}
+
+fn notes_link(id: &'static str, url: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .text_size(px(14.))
+        .font_weight(theme::MEDIUM)
+        .text_color(theme::amber_300())
+        .hover(|link| link.underline())
+        .child("Release notes")
+        .on_click(move |_, _, cx| {
+            if url.starts_with("https://") {
+                cx.open_url(&url);
+            }
+        })
+}
+
+fn nightly_prompt(cx: &mut Context<Updates>) -> Div {
+    div()
+        .p(px(16.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(alpha(theme::amber_400(), 0.3))
+        .bg(alpha(theme::amber_400(), 0.05))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(line(
+            "Nightly builds may break. Switching tracks changes future checks and does not \
+             update your server.",
+        ))
+        .child(
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(
+                    theme::small(theme::button("use-nightly", "Use Nightly"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_track(Track::Nightly, cx))),
+                )
+                .child(small_button("keep-stable", "Cancel").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.nightly_prompt = false;
+                        cx.notify();
+                    },
+                ))),
+        )
+}
+
+fn download_progress(percent: u8) -> Div {
+    let bar = div().h(px(4.)).rounded_full();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(line(format!("Downloading · {percent}%")))
+        .child(
+            div().h(px(4.)).rounded_full().bg(theme::zinc_800()).child(
+                bar.w(relative(f32::from(percent) / 100.))
+                    .bg(theme::amber_400()),
+            ),
+        )
 }
 
 fn small_button(id: &'static str, label: &'static str) -> Stateful<Div> {
@@ -373,26 +645,10 @@ fn instructions(version: &str) -> Div {
 
 impl Render for Updates {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dismiss = (self.count() > 0).then(|| {
+        let dismiss = (self.count(cx) > 0).then(|| {
             theme::small(theme::ghost_button("dismiss-updates", "Dismiss notice"))
                 .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))
         });
-        let app = card()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(facts([
-                ("Version", "Development build".into()),
-                (
-                    "Platform",
-                    if cfg!(windows) { "Windows" } else { "Linux" }.into(),
-                ),
-            ]))
-            .child(line(
-                "This experimental app has no releases. To update it, pull its branch and build \
-                 it again.",
-            ));
         // The web app's `lg`.
         let wide = window.viewport_size().width >= px(1024.);
         let column = |block: Div| block.when(wide, |block| block.flex_1().min_w_0());
@@ -414,7 +670,7 @@ impl Render for Updates {
                     .flex()
                     .gap(px(16.))
                     .when(!wide, |columns| columns.flex_col())
-                    .child(column(section("This app", "", div(), app)))
+                    .child(column(section("This app", "", div(), self.this_app(cx))))
                     .child(column(section(
                         "Connected server",
                         "",
