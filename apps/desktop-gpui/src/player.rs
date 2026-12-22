@@ -302,6 +302,9 @@ impl PlayerView {
         window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // Whatever had the keyboard may close, such as the queue in the drawer.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
 
         Self {
             focus,
