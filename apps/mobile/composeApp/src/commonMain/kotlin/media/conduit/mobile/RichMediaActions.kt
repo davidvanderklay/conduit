@@ -233,22 +233,24 @@ private fun BoxScope.WideArtwork(title: String, video: VideoItem?, metadata: Met
     ).distinct()
     var sourceIndex by remember(sources) { mutableIntStateOf(0) }
     val artwork = sources.getOrNull(sourceIndex)
-    if (artwork?.second == ContentScale.Fit) {
-        AsyncImage(
-            model = artwork.first,
+    PictureFade(artwork, Modifier.fillMaxSize()) { (url, scale), onLoaded ->
+        val whole = scale == ContentScale.Fit
+        if (whole) AsyncImage(
+            model = url,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alpha = .38f,
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        AsyncImage(
+            model = url,
+            contentDescription = title,
+            contentScale = scale,
             modifier = Modifier.fillMaxSize(),
+            onSuccess = onLoaded,
+            onError = { sourceIndex += 1 },
         )
     }
-    AsyncImage(
-        model = artwork?.first,
-        contentDescription = title,
-        contentScale = artwork?.second ?: ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
-        onError = { sourceIndex += 1 },
-    )
     if (artwork == null) {
         Text(
             title.take(1),
@@ -274,6 +276,7 @@ internal fun ContinueWatchingCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(if (pressed) .98f else 1f, label = "continue-card-press")
+    PreloadOnPress(entry.item, interaction)
     val haptics = LocalHapticFeedback.current
     val video = presentation.video
     val badge = continueWatchingBadgeLabel(progress, presentation, metadataReady = progress.mediaType != "series" || metadata != null)
@@ -380,6 +383,7 @@ internal fun RichPosterCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(if (pressed) .97f else 1f, label = "media-card-press")
+    PreloadOnPress(item, interaction)
     val haptics = LocalHapticFeedback.current
     val progress = watch?.progress
     val displayTitle = watch?.title ?: item.name

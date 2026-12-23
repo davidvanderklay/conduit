@@ -824,6 +824,12 @@ private class HeroOverscrollConnection(
     }
 }
 
+/** How long a title's page waits for its details before it shows what is known without them. */
+private const val SLOW_DETAILS_MS = 250L
+
+/** A title's logo is [Ready] once it has loaded and [Shown] once it has faded in. */
+private enum class TitleLogoState { Loading, Failed, Ready, Shown }
+
 private object HeroMotion {
     val maxPull = 128.dp
     const val pullResistance = .42f
@@ -931,7 +937,7 @@ internal fun MediaDetailsScreen(
     openMode: MediaOpenMode,
     playbackSession: PlaybackSessionController,
 ) {
-    var meta by remember(item.id, item.type) { mutableStateOf<MetaItem?>(null) }
+    var meta by remember(item.id, item.type) { mutableStateOf(api.cachedMeta(addons, item.type, item.id)) }
     var error by remember(item.id) { mutableStateOf<String?>(null) }
     var selectedVideo by remember(item.id) { mutableStateOf<VideoItem?>(null) }
     var streams by remember(item.id) { mutableStateOf<List<StreamSource>?>(null) }
@@ -999,6 +1005,7 @@ internal fun MediaDetailsScreen(
     }
     val detailsSeasonListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val titles = LocalTitlePreloader.current
     val uriHandler = LocalUriHandler.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var actionTarget by remember(item.id) { mutableStateOf<MediaActionTarget?>(null) }
@@ -1045,10 +1052,18 @@ internal fun MediaDetailsScreen(
     }
 
     LaunchedEffect(item.id, item.type, addons) {
-        runCatching { api.loadMeta(addons, item.type, item.id) }
+        (titles?.load(item)?.await() ?: runCatching { api.loadMeta(addons, item.type, item.id) })
             .onSuccess {
                 meta = it
             }.onFailure { error = it.message }
+    }
+    // The catalog's artwork is often not the one the details name, so no picture shows until they are known.
+    val settled = meta != null || error != null
+    // A quick answer lets the whole page fade in at once. During a slow one, what is known so far shows.
+    var slow by remember(item.id, item.type) { mutableStateOf(false) }
+    LaunchedEffect(item.id, item.type) {
+        delay(SLOW_DETAILS_MS)
+        slow = meta == null
     }
     val requestedProgress = snapshot?.progress.orEmpty()
         .filter { progress ->
@@ -2200,10 +2215,12 @@ internal fun MediaDetailsScreen(
             onDismiss = { answer.complete(null) },
         )
     }
+    val pageArtwork = if (settled) meta?.background ?: item.background ?: meta?.poster ?: item.poster else null
     if (tv != null) {
         tv.Details(
             TvDetailsModel(
                 item = actionItem,
+                artwork = pageArtwork,
                 meta = details,
                 error = error,
                 snapshot = snapshot,
@@ -2261,7 +2278,7 @@ internal fun MediaDetailsScreen(
     if (waitingForSavedPlayback || openingPlayback) {
         Box(Modifier.fillMaxSize()) {
             PlayerOpeningOverlay(
-                artwork = meta?.background ?: item.background ?: meta?.poster ?: item.poster,
+                artwork = pageArtwork,
                 logo = meta?.logo,
                 title = meta?.name ?: item.name,
                 status = if (waitingForSavedPlayback) "Finding source…" else "Starting playback…",
@@ -2290,7 +2307,7 @@ internal fun MediaDetailsScreen(
         Box(Modifier.fillMaxSize()) {
             StreamSelectionScreen(
                 title = meta?.name ?: item.name,
-                artwork = meta?.background ?: meta?.poster ?: item.background ?: item.poster,
+                artwork = pageArtwork,
                 episode = selectedVideo,
                 streams = streams.orEmpty(),
                 addonChoices = streamAddonChoices,
@@ -2349,9 +2366,13 @@ internal fun MediaDetailsScreen(
 
     val heroPullDp = with(LocalDensity.current) { heroPull.floatValue.toDp() }
     val heroScale = 1f + (heroPull.floatValue / maxHeroPullPx) * HeroMotion.expansionScale
-    val heroHeight = 326.dp
+    val heroHeight = HeroHeight
+    val pageAlpha by animateFloatAsState(if (settled || slow) 1f else 0f, fadeSpec(), label = "title-page")
+    val detailsAlpha by animateFloatAsState(if (details != null) 1f else 0f, fadeSpec(), label = "title-details")
     val titleLogo = details?.logo?.takeIf(String::isNotBlank)
     var titleLogoAnalysis by remember(titleLogo) { mutableStateOf<LogoAnalysis?>(null) }
+    var titleLogoState by remember(titleLogo) { mutableStateOf(TitleLogoState.Loading) }
+    val logoExpected = titleLogo != null && titleLogoState != TitleLogoState.Failed
     val titleLogoFilter = if (titleLogoAnalysis?.dark == true) ColorFilter.tint(Color.White) else null
     val detailHeaderCollapseOffset = with(LocalDensity.current) { (heroHeight - 72.dp).roundToPx() }
     val detailHeaderCollapsed by remember(detailsListState, detailHeaderCollapseOffset) {
@@ -2386,10 +2407,9 @@ internal fun MediaDetailsScreen(
         item {
             Box(Modifier.fillMaxWidth().height(heroHeight + 48.dp + heroPullDp)) {
                 Box(Modifier.fillMaxWidth().height(heroHeight + heroPullDp).clipToBounds()) {
-                    AsyncImage(
-                        model = details?.background ?: item.background ?: details?.poster ?: item.poster,
+                    FadingArtwork(
+                        url = pageArtwork,
                         contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             scaleX = heroScale
                             scaleY = heroScale
@@ -2399,37 +2419,64 @@ internal fun MediaDetailsScreen(
                     // Keep the artwork bright and fade into the page only behind the title and meta. A short
                     // static scrim at the very top keeps the status bar and back button legible on bright art.
                     val heroBackground = MaterialTheme.colorScheme.background
+                    if (slow && !settled) LoadingIndicator(Modifier.align(Alignment.Center))
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(.6f), .18f to Color.Black.copy(.35f), .32f to Color.Transparent, .70f to Color.Transparent, .89f to heroBackground.copy(alpha = .5f), 1f to heroBackground)))
                 }
                 // Logo (or title) and facts share one bottom-aligned column, so their gap is fixed rather than
                 // set by the logo's box. Centered under a logo, as in Infuse and Plex.
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = 8.dp),
-                    horizontalAlignment = if (titleLogo != null) Alignment.CenterHorizontally else Alignment.Start,
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = 8.dp)
+                        .graphicsLayer { alpha = pageAlpha },
+                    horizontalAlignment = if (logoExpected) Alignment.CenterHorizontally else Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                if (titleLogo != null) {
+                // The name stands in for a logo that is slow or missing, but does not flash before a quick one.
+                val logoAlpha = remember(titleLogo) { Animatable(if (titleLogoState == TitleLogoState.Shown) 1f else 0f) }
+                val logoFade = fadeSpec<Float>()
+                LaunchedEffect(titleLogo, titleLogoState) {
+                    if (titleLogoState == TitleLogoState.Ready) {
+                        logoAlpha.animateTo(1f, logoFade)
+                        titleLogoState = TitleLogoState.Shown
+                    }
+                }
+                Box(Modifier.fillMaxWidth()) {
+                if (!logoExpected || slow && titleLogoState != TitleLogoState.Shown) {
+                    Text(
+                        details?.name ?: item.name,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomStart).graphicsLayer { alpha = 1f - logoAlpha.value }.clickable {
+                            onBrowse(MobileBrowseTarget.Search(details?.name ?: item.name))
+                        },
+                    )
+                }
+                if (logoExpected) {
                     AsyncImage(
                         model = rememberLogoRequest(titleLogo),
                         contentDescription = details.name,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.BottomCenter,
                         colorFilter = titleLogoFilter,
-                        onSuccess = { titleLogoAnalysis = runCatching { it.analyzeLogo() }.getOrNull() },
-                        modifier = Modifier.logoBox(titleLogoAnalysis, .62f, 96.dp, wideWidthFraction = .74f),
-                    )
-                } else {
-                    Text(
-                        details?.name ?: item.name,
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable {
-                            onBrowse(MobileBrowseTarget.Search(details?.name ?: item.name))
+                        onSuccess = {
+                            if (titleLogoState != TitleLogoState.Loading) return@AsyncImage
+                            titleLogoAnalysis = runCatching { it.analyzeLogo() }.getOrNull()
+                            val instant = !slow && it.result.dataSource == coil3.decode.DataSource.MEMORY_CACHE
+                            titleLogoState = if (instant) TitleLogoState.Shown else TitleLogoState.Ready
                         },
+                        onError = { titleLogoState = TitleLogoState.Failed },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .graphicsLayer { alpha = if (titleLogoState == TitleLogoState.Shown) 1f else logoAlpha.value }
+                            .logoBox(titleLogoAnalysis, .62f, 96.dp, wideWidthFraction = .74f),
                     )
                 }
+                }
                 // Facts on one line, genres on a quieter second line right under them.
-                Column(horizontalAlignment = if (titleLogo != null) Alignment.CenterHorizontally else Alignment.Start, verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Column(
+                    // Room for both lines, so the name does not move up when they arrive.
+                    Modifier.heightIn(min = if (settled) 0.dp else 46.dp).graphicsLayer { alpha = detailsAlpha },
+                    horizontalAlignment = if (logoExpected) Alignment.CenterHorizontally else Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
                 TitleFactsRow(
                     facts = metadataFacts,
                     rating = details?.imdbRating?.trim()?.takeIf(String::isNotBlank),
@@ -2453,8 +2500,7 @@ internal fun MediaDetailsScreen(
             }
         }
         item {
-            Column(Modifier.padding(horizontal = PageGutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (details == null && error == null) LoadingIndicator()
+            Column(Modifier.padding(horizontal = PageGutter).graphicsLayer { alpha = pageAlpha }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(
                     onClick = {
@@ -2513,7 +2559,7 @@ internal fun MediaDetailsScreen(
                     // Long synopses stop at four lines with a "More" link that expands in place.
                     var expanded by remember(synopsis) { mutableStateOf(false) }
                     var overflows by remember(synopsis) { mutableStateOf(false) }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.graphicsLayer { alpha = detailsAlpha }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             synopsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .86f),
@@ -2533,7 +2579,7 @@ internal fun MediaDetailsScreen(
                 // One label/value table for genres, credits, and country, with even row spacing.
                 val hasEpisodes = !details?.videos.isNullOrEmpty()
                 // Series keep credits below the episode list so seasons stay within the first screen.
-                if (!hasEpisodes) Box(Modifier.padding(top = 4.dp)) { CreditRows(details, onBrowse) }
+                if (!hasEpisodes) Box(Modifier.padding(top = 4.dp).graphicsLayer { alpha = detailsAlpha }) { CreditRows(details, onBrowse) }
 
             }
         }
@@ -2543,7 +2589,7 @@ internal fun MediaDetailsScreen(
                 Spacer(Modifier.height(16.dp))
             }
             item(key = "season-chips") {
-                Column {
+                Column(Modifier.graphicsLayer { alpha = detailsAlpha }) {
                     LaunchedEffect(selectedSeason, seasons) { seasons.indexOf(selectedSeason).takeIf { it >= 0 }?.let { if (reducedMotion) detailsSeasonListState.scrollToItem(it) else detailsSeasonListState.animateScrollToItem(it) } }
                     LazyRow(state = detailsSeasonListState, contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(seasons) { season ->
@@ -2582,7 +2628,7 @@ internal fun MediaDetailsScreen(
                 val episodeTitle =
                     if (namedTitle != null && video.episode != null) "${video.episode}. $namedTitle"
                     else video.displayTitle
-                Column(Modifier.fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 4.dp)) {
+                Column(Modifier.graphicsLayer { alpha = detailsAlpha }.fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().combinedClickable(
                             onClickLabel = "Play ${video.displayTitle}",
@@ -2794,7 +2840,7 @@ internal fun PlayerOpeningOverlay(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.background(Color.Black)) {
-        artwork?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        FadingArtwork(artwork, null, Modifier.fillMaxSize())
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .64f)))
         val indicator = logo?.takeIf(String::isNotBlank) ?: artwork
         if (indicator != null) {
@@ -3685,7 +3731,7 @@ private fun StreamSelectionScreen(
         artwork?.let { image ->
             item(key = "artwork") {
                 Box(Modifier.fillMaxWidth().height(170.dp + heroPullDp).clipToBounds()) {
-                    AsyncImage(
+                    FadingArtwork(
                         image,
                         null,
                         Modifier.fillMaxSize().graphicsLayer {
@@ -3693,7 +3739,6 @@ private fun StreamSelectionScreen(
                             scaleY = heroScale
                             translationY = -heroPull.floatValue * HeroMotion.upwardTranslation
                         },
-                        contentScale = ContentScale.Crop,
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(.08f), MaterialTheme.colorScheme.background))))
                 }

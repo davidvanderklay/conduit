@@ -105,7 +105,7 @@ internal fun TvDetails(model: TvDetailsModel) {
 
     if (opening) {
         PlayerOpeningOverlay(
-            artwork = meta?.background ?: item.background ?: meta?.poster ?: item.poster,
+            artwork = model.artwork,
             logo = meta?.logo,
             title = meta?.name ?: item.name,
             status = model.openingStatus,
@@ -117,7 +117,7 @@ internal fun TvDetails(model: TvDetailsModel) {
     val videos = meta?.videos.orEmpty()
     val showPanel = streamsOpen || videos.isNotEmpty()
     Box(Modifier.fillMaxSize()) {
-        TvBackdrop(meta?.background ?: item.background ?: meta?.poster ?: item.poster)
+        TvBackdrop(model.artwork)
         Row(
             Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = TvSpacing.Edge),
             horizontalArrangement = Arrangement.spacedBy(32.dp),

@@ -120,6 +120,8 @@ internal class TvStreamsModel(
 
 internal class TvDetailsModel(
     val item: CatalogItem,
+    /** Null until it is known which picture the title's details name. */
+    val artwork: String?,
     val meta: MetaItem?,
     val error: String?,
     val snapshot: ProfileSnapshot?,

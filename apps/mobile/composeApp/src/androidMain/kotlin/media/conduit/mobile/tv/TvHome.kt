@@ -3,8 +3,6 @@
 package media.conduit.mobile.tv
 
 import media.conduit.mobile.requestFocusWhenReady
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -63,6 +61,7 @@ import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.mediaTypeLabel
 import media.conduit.mobile.account.titleKey
+import media.conduit.mobile.FadingArtwork
 import media.conduit.mobile.focusRing
 import media.conduit.mobile.latestProgress
 import media.conduit.mobile.progressTitleUiKey
@@ -127,15 +126,18 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
     )
     val continueRowState = rememberLazyListState()
     KeepHomeAtTop(continueRowState, rowKeys = continueWatching.map { progressTitleUiKey(it.progress) })
+    var lookedUp by remember { mutableStateOf<String?>(null) }
     // Enrich the hero after focus settles so fast scrolling does not fan out requests.
     LaunchedEffect(hero?.item?.id) {
         val focused = hero?.item ?: return@LaunchedEffect
         delay(350)
         metadataCache.load(focused, includeMovies = true)
+        lookedUp = focused.id
     }
 
     Box(Modifier.fillMaxSize()) {
-        TvBackdrop(hero?.item?.let { metadataCache.metadataFor(it)?.background ?: it.background ?: it.poster })
+        // The catalog's own artwork is often another picture than the details name, so it waits for them.
+        TvBackdrop(hero?.item?.let { metadataCache.metadataFor(it)?.background ?: if (lookedUp == it.id) it.background ?: it.poster else null })
         Column(Modifier.fillMaxSize().padding(start = TvSpacing.Rail + 14.dp)) {
             TvHero(hero, hero?.item?.let(metadataCache::metadataFor), Modifier.height(206.dp).padding(top = TvSpacing.Edge))
             // The focused row always scrolls to the top of the list, under the hero.
@@ -293,16 +295,12 @@ internal fun TvRow(
     }
 }
 
-/** Full-bleed artwork behind a screen, darkened toward the text side and the rows below. */
+/** Full-bleed artwork behind a screen, which stays until the next is ready. It is darkened toward the text side and the rows below. */
 @Composable
 internal fun TvBackdrop(artwork: String?) {
     val background = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize()) {
-        Crossfade(artwork, animationSpec = tween(320), label = "tv-backdrop") { url ->
-            if (url != null) {
-                AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            }
-        }
+        FadingArtwork(artwork, null, Modifier.fillMaxSize(), Alignment.TopCenter)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(

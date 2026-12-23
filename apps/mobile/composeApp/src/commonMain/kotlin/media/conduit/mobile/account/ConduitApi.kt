@@ -696,6 +696,11 @@ private data class MetadataCacheKey(val type: String, val id: String, val addons
 
 class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     private val metadataCache = linkedMapOf<MetadataCacheKey, MetaItem>()
+
+    /** A title's details, when they were loaded before. */
+    fun cachedMeta(addons: List<InstalledAddonSummary>, type: String, id: String): MetaItem? =
+        metadataCache[MetadataCacheKey(type, id, addons.filter { it.enabled })]
+
     suspend fun validate(baseUrl: String): ValidatedServer = try {
         validateServer(baseUrl)
     } catch (cause: ServerRequestException) {
