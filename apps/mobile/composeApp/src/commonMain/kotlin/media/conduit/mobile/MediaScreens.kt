@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
@@ -2397,6 +2399,26 @@ internal fun MediaDetailsScreen(
             if (tabs != null) tabs.offset < seasonPinThresholdPx else detailsListState.firstVisibleItemIndex > 3
         }
     }
+    // Blank room below a season that does not fill the screen, so the tabs stay where they were tapped.
+    var seasonRoom by remember { mutableIntStateOf(0) }
+    LaunchedEffect(detailsListState) {
+        snapshotFlow { detailsListState.layoutInfo }.collect { layout ->
+            if (seasonRoom == 0) return@collect
+            // Only what is on the screen stays, so it is gone once the viewer scrolls up.
+            val room = layout.visibleItemsInfo.lastOrNull()?.takeIf { it.key == "season-room" }
+            val visible = if (room == null) 0 else layout.viewportEndOffset - layout.afterContentPadding - room.offset
+            seasonRoom = visible.coerceIn(0, seasonRoom)
+        }
+    }
+    val selectSeason: (Int) -> Unit = { season ->
+        detailsSeasonManuallySelected = true
+        if (season != selectedSeason) {
+            selectedSeason = season
+            seasonRoom = detailsListState.layoutInfo.viewportSize.height
+            // Below pinned tabs a season starts at its first episode.
+            if (seasonTabsPinned) detailsListState.requestScrollToItem(3, 1 - seasonPinThresholdPx)
+        }
+    }
     val imdbId = listOfNotNull(details?.id, item.id).firstOrNull { id ->
         id.length > 2 && id.startsWith("tt") && id.drop(2).all(Char::isDigit)
     }
@@ -2565,8 +2587,9 @@ internal fun MediaDetailsScreen(
                 }
                 details?.description?.let(::tidyTruncatedText)?.takeIf(String::isNotBlank)?.let { synopsis ->
                     // Long synopses stop at four lines with a "More" link that expands in place.
-                    var expanded by remember(synopsis) { mutableStateOf(false) }
-                    var overflows by remember(synopsis) { mutableStateOf(false) }
+                    // Saved, or the page moves when it scrolls back here and the link comes a frame later.
+                    var expanded by rememberSaveable(synopsis) { mutableStateOf(false) }
+                    var overflows by rememberSaveable(synopsis) { mutableStateOf(false) }
                     Column(Modifier.graphicsLayer { alpha = detailsAlpha }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             synopsis,
@@ -2604,10 +2627,7 @@ internal fun MediaDetailsScreen(
                             WatchableSeasonChip(
                                 selected = selectedSeason == season,
                                 label = if (season == 0) "Specials" else "Season $season",
-                                onClick = {
-                                    detailsSeasonManuallySelected = true
-                                    selectedSeason = season
-                                },
+                                onClick = { selectSeason(season) },
                                 onLongClick = {
                                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                     actionTarget = MediaActionTarget(
@@ -2736,6 +2756,9 @@ internal fun MediaDetailsScreen(
         if (!details?.videos.isNullOrEmpty()) item(key = "series-credits") {
             Column(Modifier.padding(start = PageGutter, end = PageGutter, top = 20.dp)) { CreditRows(details, onBrowse) }
         }
+        if (seasonRoom > 0) item(key = "season-room") {
+            Spacer(Modifier.height(with(LocalDensity.current) { seasonRoom.toDp() }))
+        }
         }
         if (detailHeaderCollapsed) {
             // A short static fade under the bar so rows (and season tabs) recede instead of being sliced.
@@ -2783,7 +2806,8 @@ internal fun MediaDetailsScreen(
                     }
                 }
                 // Once the in-list season tabs scroll under the bar, a pinned copy keeps the season in view.
-                if (seasonTabsPinned && detailSeasons.size > 1) {
+                val tabsPinned = seasonTabsPinned && detailSeasons.size > 1
+                if (tabsPinned) {
                     val selectedSeasonIndex = detailSeasons.indexOf(selectedSeason).coerceAtLeast(0)
                     val pinnedSeasonState = rememberLazyListState(selectedSeasonIndex)
                     LaunchedEffect(selectedSeasonIndex) {
@@ -2799,17 +2823,15 @@ internal fun MediaDetailsScreen(
                             WatchableSeasonChip(
                                 selected = selectedSeason == season,
                                 label = if (season == 0) "Specials" else "Season $season",
-                                onClick = {
-                                    detailsSeasonManuallySelected = true
-                                    selectedSeason = season
-                                },
+                                onClick = { selectSeason(season) },
                                 onLongClick = {},
                             )
                         }
                     }
                 }
                 val fadeColor = MaterialTheme.colorScheme.background
-                Box(Modifier.fillMaxWidth().height(24.dp).background(Brush.verticalGradient(0f to fadeColor, .5f to fadeColor, .75f to fadeColor.copy(alpha = .5f), 1f to Color.Transparent)))
+                // Below the tabs it ends above a season's first episode.
+                Box(Modifier.fillMaxWidth().height(if (tabsPinned) 12.dp else 24.dp).background(Brush.verticalGradient(0f to fadeColor, .5f to fadeColor, .75f to fadeColor.copy(alpha = .5f), 1f to Color.Transparent)))
             }
         } else {
             MobileBackButton(
@@ -3085,6 +3107,7 @@ internal fun PlayerEpisodeDrawer(
                             label = if (value == 0) "Specials" else "Season $value",
                             onClick = {
                                 episodeManualInteraction = true
+                                if (value != activeSeason) episodeListState.requestScrollToItem(0)
                                 season = value
                             },
                             onLongClick = {
@@ -4346,9 +4369,9 @@ private fun HomeRowsSettingsScreen(
                 TextButton(onClick = { rows = arrangeHomeRows(addons) }) { Text("Reset") }
             }
             if (rows.isEmpty()) Text("No enabled add-on offers home catalogs.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-            rows.forEachIndexed { index, row ->
+            LookaheadScope { Column { rows.forEachIndexed { index, row -> key(row.key) {
                 HorizontalDivider(color = Color.White.copy(.06f))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.slideInOrder(this@LookaheadScope).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { move(index, -1) }, enabled = index > 0) { Icon(Icons.Rounded.ArrowUpward, "Move ${row.title} up") }
                     IconButton(onClick = { move(index, 1) }, enabled = index < rows.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Move ${row.title} down") }
                     Column(Modifier.weight(1f).clickable(onClickLabel = "Rename") { renaming = row }.padding(vertical = 10.dp)) {
@@ -4357,7 +4380,7 @@ private fun HomeRowsSettingsScreen(
                     }
                     Switch(checked = row.enabled, onCheckedChange = { enabled -> rows = rows.map { if (it.key == row.key) it.copy(enabled = enabled) else it } })
                 }
-            }
+            } } } }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(

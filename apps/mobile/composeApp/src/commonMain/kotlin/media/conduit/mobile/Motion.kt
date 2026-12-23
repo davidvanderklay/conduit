@@ -1,6 +1,8 @@
 package media.conduit.mobile
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateBounds
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
@@ -19,8 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LookaheadScope
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -41,6 +45,14 @@ internal const val ScreenFadeMillis = 350
 @ReadOnlyComposable
 internal fun <T> fadeSpec(millis: Int = FadeMillis): FiniteAnimationSpec<T> =
     if (LocalReducedMotion.current) snap() else tween(millis)
+
+/** Slides to its new place when the rows of [scope] change their order. Each row needs a `key` of its own. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun Modifier.slideInOrder(scope: LookaheadScope): Modifier {
+    val spec = fadeSpec<Rect>()
+    return animateBounds(scope, boundsTransform = { _, _ -> spec })
+}
 
 /** Bars that float over the screens. */
 @Composable
