@@ -1,5 +1,5 @@
 import { Type } from "@sinclair/typebox"
-import { and, asc, eq, gt, inArray, lte } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNull, lte, or } from "drizzle-orm"
 import type { FastifyInstance } from "fastify"
 import {
   progressAppliedOperations,
@@ -541,12 +541,7 @@ async function applyOperation(
     await tx
       .update(watchProgress)
       .set({ dismissed, revision, updatedAt: new Date() })
-      .where(
-        and(
-          eq(watchProgress.profileId, profileId),
-          eq(watchProgress.canonicalTitleId, canonicalTitleId),
-        ),
-      )
+      .where(rowsOfTitle(profileId, canonicalTitleId, operation.identity))
     return {
       payload: {
         kind: operation.type,
@@ -562,23 +557,44 @@ async function applyOperation(
       .where(
         and(
           eq(watchProgress.profileId, profileId),
-          eq(watchProgress.canonicalTitleId, canonicalTitleId),
-          eq(watchProgress.canonicalEpisodeKey, episodeKey),
+          or(
+            and(
+              eq(watchProgress.canonicalTitleId, canonicalTitleId),
+              eq(watchProgress.canonicalEpisodeKey, episodeKey),
+            ),
+            and(
+              isNull(watchProgress.canonicalTitleId),
+              eq(watchProgress.videoId, operation.identity.videoId ?? ""),
+            ),
+          ),
         ),
       )
     return { payload: { kind: "deleteEpisode", ...identity } }
   }
   await tx
     .delete(watchProgress)
-    .where(
-      and(
-        eq(watchProgress.profileId, profileId),
-        eq(watchProgress.canonicalTitleId, canonicalTitleId),
-      ),
-    )
+    .where(rowsOfTitle(profileId, canonicalTitleId, operation.identity))
   return {
     payload: { kind: "deleteTitle", canonicalTitleId, mediaType: operation.identity.mediaType },
   }
+}
+
+/**
+ * All progress of a title. The mobile app saves through the older progress route, whose rows have no
+ * canonical title, so those are found by their add-on's id.
+ */
+function rowsOfTitle(profileId: string, canonicalTitleId: string, identity: ProgressIdentity) {
+  return and(
+    eq(watchProgress.profileId, profileId),
+    or(
+      eq(watchProgress.canonicalTitleId, canonicalTitleId),
+      and(
+        isNull(watchProgress.canonicalTitleId),
+        eq(watchProgress.mediaType, identity.mediaType),
+        inArray(watchProgress.mediaId, [identity.mediaId, ...(identity.aliases ?? [])]),
+      ),
+    ),
+  )
 }
 
 function syncProgressItem(row: typeof watchProgress.$inferSelect) {
