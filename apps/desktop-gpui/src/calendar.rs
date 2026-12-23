@@ -46,8 +46,10 @@ pub struct Calendar {
     posters: Entity<Posters>,
     /// The first day of the month on show.
     month: Date,
-    /// Every known release, in order. `None` while titles are being looked up.
-    releases: Option<Vec<Release>>,
+    /// The known releases of that month, in order.
+    releases: Vec<Release>,
+    /// Some titles are still being looked up.
+    looking: bool,
     scroll: ScrollHandle,
     rail_scroll: UniformListScrollHandle,
 }
@@ -70,7 +72,8 @@ impl Calendar {
             library,
             posters,
             month: this_month(),
-            releases: None,
+            releases: Vec::new(),
+            looking: true,
             scroll: ScrollHandle::new(),
             rail_scroll: UniformListScrollHandle::new(),
         };
@@ -79,18 +82,20 @@ impl Calendar {
     }
 
     fn update(&mut self, cx: &mut Context<Self>) {
-        self.releases = self.library.update(cx, |library, cx| {
-            let items: Vec<_> = library.items()?.iter().map(|i| i.catalog_item()).collect();
+        let month = self.month;
+        (self.releases, self.looking) = self.library.update(cx, |library, cx| {
+            let Some(items) = library.items() else {
+                return (Vec::new(), true);
+            };
+            let items: Vec<_> = items.iter().map(|item| item.catalog_item()).collect();
             for item in &items {
                 library.want(item, cx);
             }
-            if !items.iter().all(|item| library.looked_up(&key(item))) {
-                return None;
-            }
+            let looking = !items.iter().all(|item| library.looked_up(&key(item)));
             let known = items
                 .iter()
                 .filter_map(|item| Some((item, library.meta(&key(item))?)));
-            Some(releases(known))
+            (releases(known, month), looking)
         });
         cx.notify();
     }
@@ -99,7 +104,7 @@ impl Calendar {
         self.month = month;
         self.rail_scroll
             .scroll_to_item(0, gpui::ScrollStrategy::Top);
-        cx.notify();
+        self.update(cx);
     }
 
     fn open(&self, release: &Release, cx: &mut Context<Self>) {
@@ -401,7 +406,13 @@ impl Calendar {
         )
     }
 
-    fn rail(&self, count: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // Rows that come late would move the ones above and below.
+        if self.looking {
+            let failed = self.library.read(cx).error().is_some();
+            return div().children((!failed).then(|| page::loading("Building your calendar…")));
+        }
+        let count = self.releases.len();
         if count == 0 {
             return div().child(
                 page::message(
@@ -419,9 +430,7 @@ impl Calendar {
             "releases",
             count,
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                let month = this.month;
-                let releases = this.releases.as_deref().unwrap_or_default();
-                let releases = in_month(releases, month).get(range.clone());
+                let releases = this.releases.get(range.clone());
                 let releases = releases.into_iter().flatten().enumerate();
                 releases
                     .map(|(index, release)| this.rail_release(range.start + index, release, cx))
@@ -454,23 +463,9 @@ impl Render for Calendar {
             .px(px(PADDING))
             .py(px(page::TOP));
 
-        let Some(releases) = &self.releases else {
-            let content = match error {
-                Some(error) => page::error(error),
-                None => page::loading("Building your calendar…"),
-            };
-            let top = div().flex().items_end().gap(px(GAP)).child(title);
-            let top = top.child(div().flex_1().flex().justify_center().child(control));
-            let top = top.children(wide.then(|| div().w(px(RAIL)).flex_none()));
-            return page
-                .child(top)
-                .child(content.mt(px(GAP)))
-                .into_any_element();
-        };
-        let shown = in_month(releases, self.month);
-        let count = shown.len();
-        let grid = self.grid(shown, wide, cx);
-        let rail = self.rail(count, window, cx);
+        let shown = (!self.looking).then_some(self.releases.len());
+        let grid = self.grid(&self.releases, wide, cx);
+        let rail = self.rail(window, cx);
         let error = error.map(|error| page::error(error).mt(px(GAP)).flex_none());
         if wide {
             return page
@@ -484,7 +479,7 @@ impl Render for Calendar {
                         .gap(px(GAP))
                         .child(title)
                         .child(div().flex_1().flex().justify_center().child(control))
-                        .child(rail_header(count).w(px(RAIL))),
+                        .child(rail_header(shown).w(px(RAIL))),
                 )
                 .children(error)
                 .child(
@@ -500,7 +495,8 @@ impl Render for Calendar {
                 .into_any_element();
         }
         // The list scrolls by itself once it is taller than this.
-        let height = (count as f32 * RELEASE).min(f32::from(size.height) - 160.);
+        let height = shown.map_or(0., |count| count as f32 * RELEASE);
+        let height = height.min(f32::from(size.height) - 160.);
         let page = page
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -508,16 +504,20 @@ impl Render for Calendar {
             .child(div().mt(px(GAP)).flex().child(control))
             .children(error)
             .child(grid.mt(px(GAP)))
-            .child(rail_header(count).mt(px(GAP)).mb(px(12.)))
-            .child(rail.when(count > 0, |rail| rail.h(px(height))));
+            .child(rail_header(shown).mt(px(GAP)).mb(px(12.)))
+            .child(rail.when(height > 0., |rail| rail.h(px(height))));
         scrollbar("calendar-scrollbar", &self.scroll, page, window, cx)
             .size_full()
             .into_any_element()
     }
 }
 
-fn rail_header(count: usize) -> Div {
-    let noun = if count == 1 { "release" } else { "releases" };
+/// `count` is `None` until all releases are known.
+fn rail_header(count: Option<usize>) -> Div {
+    let count = count.map(|count| match count {
+        1 => "1 release".to_owned(),
+        count => format!("{count} releases"),
+    });
     div()
         .flex_none()
         .h(px(40.))
@@ -535,7 +535,7 @@ fn rail_header(count: usize) -> Div {
             div()
                 .text_size(px(12.))
                 .text_color(theme::zinc_400())
-                .child(format!("{count} {noun}")),
+                .children(count),
         )
 }
 
@@ -594,15 +594,15 @@ fn weeks(month: Date) -> Vec<[Option<Date>; 7]> {
     weeks
 }
 
-/// The part of `releases`, which are in order, that falls in a month.
-fn in_month(releases: &[Release], month: Date) -> &[Release] {
-    let start = releases.partition_point(|release| release.date < month);
-    let end = releases.partition_point(|release| release.date <= month.last_of_month());
-    &releases[start..end]
-}
-
-fn releases<'a>(titles: impl Iterator<Item = (&'a CatalogItem, &'a Meta)>) -> Vec<Release> {
-    let day = |released: Option<&str>| release_date_key(released)?.parse::<Date>().ok();
+/// What comes out in a month, in order.
+fn releases<'a>(
+    titles: impl Iterator<Item = (&'a CatalogItem, &'a Meta)>,
+    month: Date,
+) -> Vec<Release> {
+    let day = |released: Option<&str>| {
+        let date = release_date_key(released)?.parse::<Date>().ok()?;
+        (date.first_of_month() == month).then_some(date)
+    };
     let mut releases = Vec::new();
     for (saved, meta) in titles {
         let item = CatalogItem {
@@ -693,18 +693,18 @@ mod tests {
             ),
             title(json!({ "id": "undated", "type": "movie", "name": "Undated" })),
         ];
-        let all = releases(titles.iter().map(|(item, meta)| (item, meta)));
+        let in_month = |month| releases(titles.iter().map(|(item, meta)| (item, meta)), month);
         let labels = |releases: &[Release]| {
             let labels = releases.iter().map(|release| release.subtitle.to_string());
             labels.collect::<Vec<_>>()
         };
-        let june = in_month(&all, date(2026, 6, 1));
+        let june = in_month(date(2026, 6, 1));
         assert_eq!(
-            labels(june),
+            labels(&june),
             ["Movie release", "S1 E1 · One", "S1 E2 · Two"]
         );
         assert_eq!(june[1].video_id.as_deref(), Some("a"));
-        assert_eq!(in_month(&all, date(2026, 7, 1)).len(), 1);
-        assert!(in_month(&all, date(2026, 5, 1)).is_empty());
+        assert_eq!(in_month(date(2026, 7, 1)).len(), 1);
+        assert!(in_month(date(2026, 5, 1)).is_empty());
     }
 }
