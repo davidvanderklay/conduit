@@ -80,7 +80,7 @@ BEGIN
       VALUE "ProductName", "Conduit"
       VALUE "FileVersion", "{version}"
       VALUE "ProductVersion", "{version}"
-      VALUE "OriginalFilename", "conduit-gpui.exe"
+      VALUE "OriginalFilename", "conduit.exe"
     END
   END
   BLOCK "VarFileInfo"

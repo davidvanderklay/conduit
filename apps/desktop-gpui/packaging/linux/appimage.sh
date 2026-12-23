@@ -6,12 +6,12 @@ here=$(dirname "$(readlink -f "$0")")
 programs=$1 output=$2
 dir=$(mktemp -d)
 
-install -Dm755 -t "$dir/usr/bin" "$programs/conduit-gpui" "$programs/conduit-p2p"
-install -Dm644 "$here/media.conduit.gpui.desktop" -t "$dir"
-install -Dm644 "$here/../../../desktop/icons/icon.png" "$dir/media.conduit.gpui.png"
+install -Dm755 -t "$dir/usr/bin" "$programs/conduit" "$programs/conduit-p2p"
+install -Dm644 "$here/media.conduit.desktop.desktop" -t "$dir"
+install -Dm644 "$here/../../../desktop/icons/icon.png" "$dir/media.conduit.desktop.png"
 install -Dm644 "$here/sources.txt" "$dir/usr/share/doc/conduit/libraries.txt"
-ln -s media.conduit.gpui.png "$dir/.DirIcon"
-ln -s usr/bin/conduit-gpui "$dir/AppRun"
+ln -s media.conduit.desktop.png "$dir/.DirIcon"
+ln -s usr/bin/conduit "$dir/AppRun"
 
 # These come from the system: its C library, graphics drivers and what those
 # load too, and fonts. A second copy would clash with them. The list is

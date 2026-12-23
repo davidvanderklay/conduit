@@ -102,7 +102,7 @@ impl Installation {
         } else if cfg!(windows) {
             Self::Installer
         } else if cfg!(target_os = "macos") {
-            // <name>.app/Contents/MacOS/conduit-gpui
+            // <name>.app/Contents/MacOS/conduit
             let program = std::env::current_exe().unwrap_or_default();
             match program.ancestors().nth(3) {
                 Some(path) if path.extension().is_some_and(|kind| kind == "app") => {

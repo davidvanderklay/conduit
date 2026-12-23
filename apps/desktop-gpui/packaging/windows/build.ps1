@@ -31,12 +31,12 @@ try {
         '--target-dir', "$app\target")
     $programs = "$app\target\installer"
     New-Item -ItemType Directory -Force $programs, "$root\dist" | Out-Null
-    Copy-Item "$app\target\dist\conduit-gpui.exe", "$app\target\dist\libmpv-2.dll",
+    Copy-Item "$app\target\dist\conduit.exe", "$app\target\dist\libmpv-2.dll",
         "$app\target\release\conduit-p2p.exe" $programs
     $numbers = ($Version -split '-')[0]
     Invoke-Checked $makensis @('/V2', "/DVERSION=$Version", "/DFILE_VERSION=$numbers.0",
         "/DPROGRAMS=$programs", "/DICON=$root\apps\desktop\icons\icon.ico",
-        "/DOUTPUT=$root\dist\conduit-gpui-$Version-windows-x64.exe", "$PSScriptRoot\installer.nsi")
+        "/DOUTPUT=$root\dist\conduit-$Version-windows-x64.exe", "$PSScriptRoot\installer.nsi")
 } finally {
     Pop-Location
     Remove-Item Env:CONDUIT_VERSION, Env:CONDUIT_UPDATE_FEED -ErrorAction SilentlyContinue

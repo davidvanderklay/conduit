@@ -1,6 +1,6 @@
-# Conduit desktop in GPUI (experiment)
+# Conduit desktop
 
-A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux,
+The desktop app, on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux,
 Windows and macOS. It has its own workspace, lockfile and dev shell, apart from the rest of the repository.
 
 ## Running it
@@ -52,7 +52,8 @@ as for the web app, or else `http://localhost:3000`. To play one file without a 
 `-- <file or URL>`.
 
 The app keeps its files in `~/.config/conduit-gpui`, `%LOCALAPPDATA%\conduit-gpui` on Windows, or
-`~/Library/Application Support/conduit-gpui` on macOS. None of them touch the Electron app's data:
+`~/Library/Application Support/conduit-gpui` on macOS. It leaves the data of the Electron app
+that came before it alone:
 
 - `session.json`: who is signed in
 - `server.json`: the chosen server, unless it is the default one
@@ -65,7 +66,7 @@ The app keeps its files in `~/.config/conduit-gpui`, `%LOCALAPPDATA%\conduit-gpu
 
 ### Torrents
 
-Torrents play through `conduit-p2p`, the same helper program the Electron app uses. Without it their sources
+Torrents play through `conduit-p2p`, a separate helper program. Without it their sources
 show "Not supported yet". Build it once from the repository root, on Linux inside
 `nix develop ./apps/desktop-gpui`:
 
@@ -80,10 +81,9 @@ does not have to build a torrent engine.
 
 ## Packages
 
-The packages install next to the Electron app, as "Conduit (experimental)". `.github/workflows/desktop-gpui.yml`
-builds them all, and `release.yml` adds them to every nightly desktop release, never to a stable one. The Electron
-app's release does not wait for them. The scripts below make the same packages in `dist` at the root of the
-repository.
+`.github/workflows/release.yml` builds these for every desktop release, stable or nightly. They keep the app ID,
+names and folders of the Electron app they replaced, so they install over it. The commands below make the same
+packages, in `dist` at the root of the repository unless they say otherwise.
 
 ### AppImage
 
@@ -98,12 +98,16 @@ fonts come from the system.
 
 ### Flatpak
 
+The manifest is `flatpak/media.conduit.desktop.yml`. It reads the version, feed and server from `release.env` next to
+it. An empty one makes a development build:
+
 ```sh
-VITE_API_URL=https://... ./apps/desktop-gpui/packaging/flatpak/build.sh 0.2.0
+touch flatpak/release.env
+flatpak-builder --user --install --install-deps-from=flathub --force-clean flatpak-build flatpak/media.conduit.desktop.yml
 ```
 
-This needs `flatpak-builder` and makes a bundle, which `flatpak install --user <file>` installs. It is not in the
-signed Conduit repository, so a newer bundle has to be installed by hand.
+For a release, it holds `export CONDUIT_VERSION=...`, `export CONDUIT_UPDATE_FEED=...` and `export VITE_API_URL=...`.
+Flatpak installs the updates, the app only announces them.
 
 ### Windows installer
 
@@ -114,7 +118,8 @@ $env:VITE_API_URL = "https://..."
 ./apps/desktop-gpui/packaging/windows/build.ps1 -Version 0.2.0 -Feed https://...
 ```
 
-It installs for the current user, without administrator rights. It is not signed.
+It installs for the current user, without administrator rights. It is not signed. If it finds the Electron app, it
+runs that app's uninstaller first, which keeps the user's data and shortcuts.
 
 ### macOS app
 
@@ -132,10 +137,8 @@ certificate and notarization.
 ### Updates
 
 `CONDUIT_UPDATE_FEED` is the address of the feed without the track, such as
-`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop-gpui`. It has the layout of the
-Electron app's feed but lists this app's own packages, or an update would install the Electron app. The release
-workflow writes only its `nightly` track. Without both variables
-the app never looks for updates, so a build from source is not offered the Electron app's releases.
+`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop`. Without both variables the app
+never looks for updates, so a build from source does not replace itself with a release.
 
 The app checks at the start and every 12 hours, downloads when asked to, and compares the SHA-512 sum. The AppImage
 replaces its own file, and on Windows the app runs the new installer. On macOS it unpacks the ZIP next to itself,

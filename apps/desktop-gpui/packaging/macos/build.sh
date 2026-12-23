@@ -23,16 +23,17 @@ cargo build --locked --release -p conduit-p2p --bin conduit-p2p --target-dir "$g
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-app="$work/Conduit (experimental).app"
+# The Electron version's name, so that this one takes its place in Applications.
+app="$work/conduit.app"
 mkdir -p "$app/Contents/"{MacOS,Frameworks,Resources}
-cp "$gpui/target/dist/conduit-gpui" "$gpui/target/release/conduit-p2p" "$app/Contents/MacOS"
+cp "$gpui/target/dist/conduit" "$gpui/target/release/conduit-p2p" "$app/Contents/MacOS"
 find apps/desktop/libmpv -name '*.dylib' -type f -exec cp {} "$app/Contents/Frameworks" \;
 cp apps/desktop/icons/icon.icns "$app/Contents/Resources"
 sed -e "s/@VERSION@/$CONDUIT_VERSION/" -e "s/@NUMBERS@/${CONDUIT_VERSION%%-*}/" \
   -e "s/@MINIMUM@/$MACOSX_DEPLOYMENT_TARGET/" "$here/Info.plist" > "$app/Contents/Info.plist"
 
 # build.rs also points to the libraries in this repository.
-install_name_tool -delete_rpath "$root/apps/desktop/libmpv" "$app/Contents/MacOS/conduit-gpui"
+install_name_tool -delete_rpath "$root/apps/desktop/libmpv" "$app/Contents/MacOS/conduit"
 foreign=$(otool -L "$app"/Contents/{MacOS,Frameworks}/* | grep $'^\t' |
   grep -vE $'^\t(@rpath|/usr/lib|/System)/' || true)
 if [[ -n $foreign ]]; then
@@ -47,11 +48,11 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
 arch=$(uname -m)
-name=dist/conduit-gpui-$CONDUIT_VERSION-macos-${arch/x86_64/x64}
+name=dist/conduit-$CONDUIT_VERSION-macos-${arch/x86_64/x64}
 mkdir -p dist
 rm -f "$name.zip"
 ditto -c -k --keepParent "$app" "$name.zip"
 ln -s /Applications "$work/Applications"
-hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "Conduit (experimental)" \
+hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "Conduit" \
   -srcfolder "$work" "$name.dmg"
 ls -lh "$name".*

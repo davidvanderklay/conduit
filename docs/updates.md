@@ -21,12 +21,12 @@ persist across restarts and updates. Switching tracks invalidates a downloaded
 installer and immediately checks the selected feed when automatic checks are on.
 Returning to Stable waits for a newer stable release and never downgrades silently.
 
-Windows and Mac download only after the user requests it. Restart applies the
-verified installer. Automatic installation on quit is disabled. Close playback
-and leave the watch party before restarting. Starting native playback cancels an
-active update download; restart the download later. Pending playback checkpoints
-are flushed before restart and retain their persisted outbox if the server is
-unavailable.
+Windows, Mac and the AppImage download only after the user requests it. Restart
+applies the verified installer. Automatic installation on quit is disabled.
+Close playback and leave the watch party before restarting. Starting native
+playback cancels an active update download; restart the download later. Pending
+playback checkpoints are flushed before restart and retain their persisted
+outbox if the server is unavailable.
 
 An unavailable server or a server without version reporting cannot establish
 compatibility for a new native installer. Reconnect or update the legacy server
@@ -47,9 +47,9 @@ flatpak install --user conduit media.conduit.desktop//master
 The install commands select a branch and Flatpak may ask to replace the installed
 branch. System installations use their system scope instead of `--user`. The
 client displays an upstream release notice, not a promise that a package has
-already reached your configured remote. AppImage users download the matching
-release and replace their file after closing the app. Unknown package sources
-use their original package manager.
+already reached your configured remote. The AppImage updates from inside the app
+and replaces its own file. Unknown package sources use their original package
+manager.
 
 ## Server operators
 
@@ -102,18 +102,17 @@ builds and a stable release that supersedes its current candidate by SemVer. Whe
 Stable supersedes Nightly, both feeds reference the same stable payloads.
 
 Desktop publication waits for its Windows installer, Intel and Apple Silicon
-DMGs/ZIPs, AppImage and Flatpak. Mac YAML is preserved per architecture before
-merging, and a feed cannot publish without both ZIP payloads. Server/web
+DMGs/ZIPs, AppImage and Flatpak. The feed job writes the desktop metadata from
+the published files, and fails if one of them is missing. Server/web
 publication waits only for its own image and counterpart compatibility test.
 Desktop and container releases upload into drafts, then become public only after
 all their uploads finish. Updater feed publication follows release verification.
 Existing release assets cannot be replaced. A changed artifact requires a new
 version; manual packaging runs produce workflow artifacts without publishing.
 
-Nightly desktop releases also carry the experimental GPUI app from
-`apps/desktop-gpui`, as `conduit-gpui-*` files. Its jobs run after or beside the
-Electron ones and cannot hold them back. It reads its own `desktop-gpui` feed on
-the same branch, so neither app is offered the other's packages.
+The desktop feed keeps electron-builder's layout and file names. Installed
+Electron versions read it too, and on Windows that is how they update to the app
+that replaced them.
 
 The scheduled Nightly workflow runs daily at 07:00 UTC and supports a manual run.
 It selects changed server, web, desktop, Android and iOS components against their last published
@@ -125,14 +124,7 @@ finish uploading. Mobile updater UI remains outside this first version.
 
 ### Repository secrets
 
-Windows and Mac signing are optional. To enable them, configure:
-
-- `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` for the Windows signing certificate.
-- `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` for an Apple Developer ID certificate.
-- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for notarization.
-  Notarization runs only when all three and the Mac signing certificate are set.
-
-Flatpak publication and scheduled Nightly releases still require:
+Flatpak publication and scheduled Nightly releases require:
 
 - The existing `FLATPAK_GPG_PRIVATE_KEY` and `FLATPAK_GPG_PASSPHRASE` for Flatpak.
 - `NIGHTLY_RELEASE_TOKEN` with permission to push repository tags and trigger their
@@ -141,18 +133,8 @@ Flatpak publication and scheduled Nightly releases still require:
   a private repository need the appropriate repo scope. Do not put this token in
   app builds.
 
-When a signing certificate is configured, builds force signing and verify the
-signature. Invalid configured credentials fail the build instead of silently
-publishing unsigned artifacts. Without a certificate, Windows builds are unsigned
-and Mac builds are ad-hoc signed without notarization. Both tracks use the same
-signing identities when configured.
-
-Mac in-app installation requires Developer ID signing. Ad-hoc-signed Mac
-builds require manual updates, including a manual installation of the first
-Developer ID signed release. See electron-builder's
-[macOS updater requirement](https://www.electron.build/v26/docs/features/auto-update/).
-Verify N to N+1 installation on Windows and both Mac architectures in native CI
-before announcing the feature as available.
+Windows builds are unsigned, and Mac builds are ad-hoc signed without
+notarization. The app checks each download against the SHA-512 sum in the feed.
 
 The feed and application currently declare API compatibility level 1. When making
 an API break, update `API_LEVEL` in the shared updates package and the corresponding
@@ -167,9 +149,9 @@ pnpm test:releases
 pnpm test:updates
 pnpm --filter @conduit/web test
 pnpm --filter @conduit/server test
-pnpm --filter @conduit/desktop electron:main:build
+cargo test --manifest-path apps/desktop-gpui/Cargo.toml
 ```
 
 Focused tests cover feed isolation, partial Mac publication, prerelease ordering,
 track switching, stale checks, authorization, Nightly opt-in and deployment pins.
-Native installer/signature verification needs packaged Windows and Mac builds.
+Installing an update needs packaged Windows and Mac builds to test.

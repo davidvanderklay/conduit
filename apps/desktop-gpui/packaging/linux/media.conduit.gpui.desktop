@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Conduit (experimental)
-Comment=Self-hosted film and television client
-Exec=conduit-gpui %f
-Icon=media.conduit.gpui
-StartupWMClass=media.conduit.gpui
-Categories=AudioVideo;Video;
-Terminal=false

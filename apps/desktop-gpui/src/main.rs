@@ -1,6 +1,6 @@
-//! Conduit's experimental native desktop client.
+//! Conduit's native desktop client.
 //!
-//! `conduit-gpui` signs in to a server. `conduit-gpui <file or URL>` only plays
+//! `conduit` signs in to a server. `conduit <file or URL>` only plays
 //! that file.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -94,6 +94,9 @@ use std::{
 };
 use theme::{alpha, icon};
 use updates::Updates;
+
+/// The packages use it too, and so did the Electron version.
+const APP_ID: &str = "media.conduit.desktop";
 
 /// The interval the web player saves at.
 const SAVE_EVERY: Duration = Duration::from_secs(15);
@@ -1448,13 +1451,24 @@ fn attach_console() {
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
+/// The taskbar puts the window with a pinned shortcut of the same name, such as
+/// one from the Electron version.
+#[cfg(windows)]
+fn name_process() {
+    use windows::{Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID, core::HSTRING};
+    let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID)) };
+}
+
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     memory::set_up();
     #[cfg(target_os = "linux")]
     prepare_linux();
     #[cfg(windows)]
-    attach_console();
+    {
+        attach_console();
+        name_process();
+    }
     let file = std::env::args().nth(1).map(|path| {
         // Not `canonicalize`: its `\\?\` paths on Windows are not for display.
         match std::path::absolute(&path) {
@@ -1496,7 +1510,7 @@ fn main() {
                     app_owns_titlebar_drag: true,
                     window_decorations: Some(WindowDecorations::Client),
                     window_min_size: Some(size(px(900.), px(560.))),
-                    app_id: Some("media.conduit.gpui".into()),
+                    app_id: Some(APP_ID.into()),
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| Conduit::new(start, window, cx)),

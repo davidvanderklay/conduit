@@ -35,9 +35,7 @@ const inputs = {
   desktop: [
     "apps/desktop",
     "apps/desktop-gpui",
-    "apps/web",
     "packages/core",
-    "packages/updates",
     "flatpak",
     "Cargo.toml",
     "Cargo.lock",

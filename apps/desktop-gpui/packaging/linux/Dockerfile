@@ -38,7 +38,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/t
     if [ -n "$(printenv "$name")" ]; then export "${name?}"; else unset "$name"; fi; \
   done \
   && cargo build --locked --profile dist --manifest-path apps/desktop-gpui/Cargo.toml \
-  && install -Dt /programs /target/dist/conduit-gpui
+  && install -Dt /programs /target/dist/conduit
 COPY --from=p2p /programs /programs
 RUN mkdir /out && apps/desktop-gpui/packaging/linux/appimage.sh /programs /out/conduit-linux-x86_64.AppImage
 

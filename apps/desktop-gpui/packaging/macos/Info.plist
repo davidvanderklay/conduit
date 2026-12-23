@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>media.conduit.gpui</string>
+	<string>media.conduit.desktop</string>
 	<key>CFBundleName</key>
-	<string>Conduit (experimental)</string>
+	<string>Conduit</string>
 	<key>CFBundleExecutable</key>
-	<string>conduit-gpui</string>
+	<string>conduit</string>
 	<key>CFBundleIconFile</key>
 	<string>icon</string>
 	<key>CFBundlePackageType</key>

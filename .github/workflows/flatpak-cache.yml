@@ -8,7 +8,6 @@ on:
     branches: [main]
     paths:
       - flatpak/media.conduit.desktop.yml
-      - flatpak/wasm-*
       - .github/workflows/flatpak-cache.yml
   schedule:
     - cron: "0 5 * * *"
@@ -32,7 +31,7 @@ jobs:
         id: cache
         with:
           path: .flatpak-builder
-          key: flatpak-modules-${{ hashFiles('flatpak/media.conduit.desktop.yml', 'flatpak/wasm-*') }}
+          key: flatpak-modules-${{ hashFiles('flatpak/media.conduit.desktop.yml') }}
           restore-keys: flatpak-modules-
       - name: Install Flatpak tooling
         if: steps.cache.outputs.cache-hit != 'true'
@@ -42,14 +41,10 @@ jobs:
       - name: Build every module before Conduit
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          # The manifest references these generated files, but only Conduit's own
-          # module reads them.
-          echo '[]' > flatpak/node-sources.json
-          echo '[]' > flatpak/cargo-sources.json
+          # The manifest names this file, but only Conduit's own module reads it.
+          touch flatpak/release.env
           flatpak remote-add --user --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user --noninteractive --no-static-deltas flathub \
-            org.freedesktop.Sdk.Extension.node24/x86_64/25.08
           flatpak-builder \
             --force-clean \
             --user \
