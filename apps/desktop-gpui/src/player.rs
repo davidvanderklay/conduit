@@ -5,6 +5,7 @@ mod track_menu;
 use crate::{
     api::Subtitle,
     episodes::{EpisodeList, Picked},
+    images::FADE,
     languages::{self, Candidate, Choices, Languages, Pick},
     media_session::{MediaControlEvent, MediaSession, SeekDirection},
     opening::{self, Artwork},
@@ -215,6 +216,9 @@ pub struct PlayerView {
     hide_controls: Option<Task<()>>,
     /// Whether the last frame had the controls.
     controls_drawn: bool,
+    /// How visible they were then, and when that was.
+    controls_opacity: f32,
+    controls_faded: Instant,
     menus: TrackMenus,
     dragging: Option<Slider>,
     /// Where the seek bar is held during a drag.
@@ -337,6 +341,8 @@ impl PlayerView {
             controls: true,
             hide_controls: None,
             controls_drawn: true,
+            controls_opacity: 1.,
+            controls_faded: Instant::now(),
             menus: TrackMenus::new(delay),
             dragging: None,
             seek_target: None,
@@ -794,6 +800,27 @@ impl PlayerView {
             || self.menus.open.is_some()
             || self.drawer_open()
             || self.dragging.is_some()
+    }
+
+    /// Moves the controls a frame closer to being shown or hidden. Turning
+    /// around halfway goes on from there.
+    fn fade_controls(&mut self, shown: bool, window: &Window, cx: &App) {
+        if self.controls_drawn != shown {
+            self.controls_faded = Instant::now();
+        }
+        self.controls_drawn = shown;
+        let goal = f32::from(u8::from(shown));
+        let step = self.controls_faded.elapsed().div_duration_f32(FADE);
+        self.controls_faded = Instant::now();
+        let opacity = self.controls_opacity;
+        self.controls_opacity = if cx.reduce_motion() {
+            goal
+        } else {
+            goal.clamp(opacity - step, opacity + step)
+        };
+        if self.controls_opacity != goal {
+            window.request_animation_frame();
+        }
     }
 
     fn show_controls(&mut self, cx: &mut Context<Self>) {
@@ -1304,7 +1331,7 @@ impl PlayerView {
         let drawer = self.drawer.as_ref()?;
         let open = drawer.open != DrawerOpen::Closed;
         // The handle would cover an open menu.
-        let handle_shown = self.controls_shown() && self.menus.open.is_none();
+        let handle_shown = self.controls_opacity > 0. && self.menus.open.is_none();
         if !open && !handle_shown {
             return None;
         }
@@ -1364,6 +1391,7 @@ impl PlayerView {
         if !open {
             let label = if series { "Episodes" } else { "Sources" };
             let handle = handle.tooltip(theme::tip(label));
+            let place = place.opacity(self.controls_opacity);
             return Some(place.child(handle).into_any_element());
         }
         let width = f32::from(window.viewport_size().width);
@@ -1691,7 +1719,7 @@ impl Render for PlayerView {
         if self.controls_drawn && !controls && window.is_window_hovered() {
             window.defer(cx, hide_cursor);
         }
-        self.controls_drawn = controls;
+        self.fade_controls(controls, window, cx);
         // The icons have no backing of their own. GPUI gradients have two stops,
         // so several of them make one soft edge.
         let scrim = |angle, layers: &[(f32, f32)]| {
@@ -1792,11 +1820,16 @@ impl Render for PlayerView {
                 .inset_0(),
             )
             .children(self.message(window, cx))
-            .when(controls, |page| {
-                page.children(scrim(180., &[(150., 0.65), (90., 0.4)]))
+            .when(self.controls_opacity > 0., |page| {
+                let controls = div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(self.controls_opacity)
+                    .children(scrim(180., &[(150., 0.65), (90., 0.4)]))
                     .children(scrim(0., &[(260., 0.5), (170., 0.5), (90., 0.4)]))
                     .child(self.top_bar(window, cx))
-                    .child(self.bottom_bar(window, cx))
+                    .child(self.bottom_bar(window, cx));
+                page.child(controls)
             })
             .children(self.track_menu(window, cx))
             .when(!self.drawer_open(), |page| {
