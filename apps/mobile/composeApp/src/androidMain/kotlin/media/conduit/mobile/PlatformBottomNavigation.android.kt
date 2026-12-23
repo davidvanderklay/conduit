@@ -23,13 +23,13 @@ internal actual fun PlatformBottomNavigation(
     onSelect: (AppDestination) -> Unit,
     modifier: Modifier,
 ) {
-    if (!visible) return
+    FadingChrome(visible, modifier) {
     Surface(
         color = if (classic) MaterialTheme.colorScheme.surfaceContainer else Color(0xDD202023),
         shape = if (classic) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(32.dp),
         border = if (classic) null else BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
         shadowElevation = if (classic) 4.dp else 14.dp,
-        modifier = modifier
+        modifier = Modifier
             .then(if (classic) Modifier else Modifier.navigationBarsPadding())
             .then(
                 if (classic) Modifier.fillMaxWidth()
@@ -52,5 +52,6 @@ internal actual fun PlatformBottomNavigation(
                 )
             }
         }
+    }
     }
 }

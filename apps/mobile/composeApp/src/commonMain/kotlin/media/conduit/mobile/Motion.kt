@@ -1,9 +1,12 @@
 package media.conduit.mobile
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -34,6 +37,12 @@ internal const val FadeMillis = 220
 @Composable
 @ReadOnlyComposable
 internal fun <T> fadeSpec(): FiniteAnimationSpec<T> = if (LocalReducedMotion.current) snap() else tween(FadeMillis)
+
+/** Bars that float over the screens. */
+@Composable
+internal fun FadingChrome(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(fadeSpec()), exit = fadeOut(fadeSpec())) { content() }
+}
 
 /** Lets every picture fade in once it has loaded. One that is still in memory shows at once. */
 @Composable

@@ -2275,8 +2275,15 @@ internal fun MediaDetailsScreen(
         )
         return
     }
+    val stepFade = rememberScreenFade(
+        when {
+            waitingForSavedPlayback || openingPlayback -> "opening"
+            streamPageOpen -> "streams"
+            else -> "details"
+        },
+    )
     if (waitingForSavedPlayback || openingPlayback) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
             PlayerOpeningOverlay(
                 artwork = pageArtwork,
                 logo = meta?.logo,
@@ -2304,7 +2311,7 @@ internal fun MediaDetailsScreen(
     }
     if (streamPageOpen) {
         val closeStreamPage = { closeStreamSelection() }
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
             StreamSelectionScreen(
                 title = meta?.name ?: item.name,
                 artwork = pageArtwork,
@@ -2396,7 +2403,7 @@ internal fun MediaDetailsScreen(
         details?.runtime?.let(::compactRuntime),
         details?.contentRating,
     ).map(String::trim).filter(String::isNotBlank)
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
         LazyColumn(
             state = detailsListState,
             modifier = Modifier.fillMaxSize().nestedScroll(heroPullConnection),
@@ -3937,6 +3944,9 @@ internal fun ProfileSettingsScreen(
         onBackCancelled = ::cancelInteractiveBack,
         interactiveBack = true,
     )
+    val pageFade = rememberScreenFade(route)
+    @Suppress("NAME_SHADOWING")
+    val modifier = modifier.fadeBetween(pageFade)
     when (val current = route) {
         ProfileRoute.Overview -> return ProfileOverviewScreen(activeProfile, profileSync.snapshot, { route = ProfileRoute.Settings }, { route = ProfileRoute.Switcher }, { activeProfile?.let { route = ProfileRoute.Edit(it) } }, modifier)
         ProfileRoute.Switcher -> return ProfileSwitcherScreen(account.bootstrap.households.flatMap { it.profiles }, activeProfile, { route = ProfileRoute.Overview }, { route = ProfileRoute.Edit(it) }, { route = ProfileRoute.Create }, { dispatch(AppAction.SelectProfile(it.id)); route = ProfileRoute.Overview }, modifier)

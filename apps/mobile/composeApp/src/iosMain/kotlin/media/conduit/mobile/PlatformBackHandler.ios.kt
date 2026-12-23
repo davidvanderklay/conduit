@@ -10,8 +10,15 @@ private class ConduitBackGestureHandler(
     var cancellationAction: (() -> Unit)?,
     var interactive: Boolean,
 ) : IosBackGestureHandler {
-    override fun onBack() = action()
-    override fun onBackCancelled() { cancellationAction?.invoke() }
+    // UIKit slides a picture of the old screen away, so the new one has to be there at once.
+    override fun onBack() {
+        systemMovesScreen()
+        action()
+    }
+    override fun onBackCancelled() {
+        systemMovesScreen()
+        cancellationAction?.invoke()
+    }
     override fun supportsInteractiveBack() = interactive && cancellationAction != null
 }
 
