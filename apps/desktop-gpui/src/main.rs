@@ -7,6 +7,7 @@
 
 mod addon_source;
 mod addons_page;
+mod answers;
 mod api;
 #[cfg(target_os = "macos")]
 mod app_menu;
@@ -1171,6 +1172,7 @@ impl Conduit {
             .detach();
         }
         Session::forget();
+        answers::forget();
         self.section = Section::Home;
         self.details = None;
         self.queue_panel = None;

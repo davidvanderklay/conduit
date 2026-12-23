@@ -9,10 +9,12 @@ use conduit_core::{
     media::{self, ContinueWatchingKind, Progress},
 };
 use jiff::{Timestamp, Zoned, civil::Date};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Meta {
     pub poster: Option<String>,
     pub background: Option<String>,
@@ -38,7 +40,7 @@ pub struct Meta {
 }
 
 /// An episode. The core type holds the fields its decisions need.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Video {
     pub core: media::Video,
     pub title: String,

@@ -1,6 +1,7 @@
 //! One catalog at a time, as in `apps/web/src/components/discover-view.tsx`.
 
 use crate::{
+    answers,
     api::Addon,
     library::{self, Library},
     meta::media_type_label,
@@ -122,13 +123,22 @@ impl Discover {
             genres.options.first().filter(|_| genres.is_required)
         });
         self.genre = genre.or(required.cloned());
-        self.items.clear();
+        self.items = self.last_items().unwrap_or_default();
         self.received = 0;
         self.more = !self.catalogs.is_empty();
         self.loading = None;
         self.error = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
+    }
+
+    /// What the chosen catalog had last time.
+    fn last_items(&self) -> Option<Vec<CatalogItem>> {
+        let (addon, catalog) = self.catalogs.get(self.chosen)?;
+        if self.genre.is_some() {
+            return None;
+        }
+        answers::last_catalog(&self.addons[*addon], &catalog.media_type, &catalog.id)
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -141,13 +151,19 @@ impl Discover {
         let addons = self.addons.clone();
         self.loading = Some(cx.spawn(async move |this, cx| {
             let addon = &addons[addon];
-            let result = addon
-                .catalog(&catalog.media_type, &catalog.id, extras)
-                .await;
+            let (media_type, id) = (&catalog.media_type, &catalog.id);
+            let result = if extras.is_empty() {
+                answers::catalog(addon, media_type, id).await
+            } else {
+                addon.catalog(media_type, id, extras).await
+            };
             let _ = this.update(cx, |this, cx| {
                 this.loading = None;
                 match result {
                     Ok(items) => {
+                        if this.received == 0 {
+                            this.items.clear();
+                        }
                         this.received += items.len();
                         // An add-on without pages sends the same titles again.
                         this.more = append(&mut this.items, items);
@@ -254,7 +270,8 @@ impl Render for Discover {
         let (grid, height) = self.posters.update(cx, |posters, cx| {
             posters.grid(&self.items, Place::Browse, width, view, cx)
         });
-        if self.more && self.loading.is_none() && end + AHEAD >= height {
+        let near_end = end + AHEAD >= height || self.received == 0;
+        if self.more && self.loading.is_none() && near_end {
             self.load_more(cx);
         }
         let content = if self.catalogs.is_empty() {

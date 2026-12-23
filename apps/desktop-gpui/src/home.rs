@@ -1,6 +1,7 @@
 //! Home: Continue Watching and one row per add-on catalog.
 
 use crate::{
+    answers,
     api::{Addon, Profile},
     continuing::{self, CARD_WIDTH, ContinueCard},
     discover::BrowseTarget,
@@ -18,10 +19,12 @@ use conduit_core::{
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, IntoElement,
-    ListAlignment, ListState, Render, ScrollHandle, SharedString, Stateful, Window, div, list,
-    prelude::*, px, relative,
+    ListAlignment, ListState, Render, ScrollHandle, SharedString, Stateful, Task, Window, div,
+    list, prelude::*, px, relative,
 };
-use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc, time::Duration};
+
+const SAVE_PAUSE: Duration = Duration::from_secs(2);
 
 pub struct Home {
     addons: Arc<[Addon]>,
@@ -34,6 +37,8 @@ pub struct Home {
     /// are empty, so rows that load late never move the scroll position.
     list: ListState,
     error: Option<SharedString>,
+    /// Keeps what is shown for the next start, once it stops changing.
+    saving: Task<()>,
 }
 
 struct Row {
@@ -41,7 +46,7 @@ struct Row {
     addon: usize,
     media_type: String,
     catalog_id: String,
-    /// `None` until the catalog answers.
+    /// What the catalog had last time until it answers, or `None`.
     items: Option<Rc<[CatalogItem]>>,
     scroll: ScrollHandle,
 }
@@ -70,6 +75,7 @@ impl Home {
             continue_scroll: ScrollHandle::new(),
             list,
             error: None,
+            saving: Task::ready(()),
         };
         home.load_rows(cx);
         home.update_continue_cards(cx);
@@ -82,13 +88,15 @@ impl Home {
             let (addon, media_type, id) =
                 (row.addon, row.media_type.clone(), row.catalog_id.clone());
             cx.spawn(async move |this, cx| {
-                let result = addons[addon].catalog(&media_type, &id, Vec::new()).await;
+                let result = answers::catalog(&addons[addon], &media_type, &id).await;
                 let _ = this.update(cx, |this, cx| {
-                    let items = result.unwrap_or_else(|error| {
+                    let last = this.rows[index].items.take();
+                    let items = result.map(Rc::from).unwrap_or_else(|error| {
                         this.error = Some(format!("A row could not load: {error:#}").into());
-                        Vec::new()
+                        last.unwrap_or_default()
                     });
-                    this.rows[index].items = Some(items.into());
+                    this.rows[index].items = Some(items);
+                    this.save(cx);
                     this.list.splice(index + 1..index + 2, 1);
                     // The scrollbar needs the height of the new row too.
                     this.list = this.list.clone().measure_all();
@@ -102,7 +110,30 @@ impl Home {
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
         self.continue_cards = continuing::cards(&self.library, cx);
         self.list.splice(0..1, 1);
+        self.save(cx);
         cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let library = self.library.read(cx);
+        if !library.answered() || library.error().is_some() {
+            return;
+        }
+        let rows = self.rows.iter();
+        let catalogs = rows.map(|row| (row.addon, row.media_type.clone(), row.catalog_id.clone()));
+        let catalogs: Vec<_> = catalogs.collect();
+        let watched = library.candidates().iter();
+        let titles =
+            watched.map(|entry| (entry.core.media_type.clone(), entry.core.media_id.clone()));
+        let titles: Vec<_> = titles.collect();
+        let addons = self.addons.clone();
+        let pause = cx.background_executor().timer(SAVE_PAUSE);
+        self.saving = cx.background_spawn(async move {
+            pause.await;
+            let catalogs = catalogs.iter();
+            let catalogs = catalogs.map(|(addon, kind, id)| (&addons[*addon], &**kind, &**id));
+            answers::save(&catalogs.collect::<Vec<_>>(), &titles);
+        });
     }
 
     fn continue_row(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -194,6 +225,10 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Continue Watching would push the rows down when it comes later.
+        if !self.library.read(cx).answered() {
+            return div().size_full();
+        }
         let width = f32::from(window.viewport_size().width - gutter(&self.list, cx))
             - theme::SIDEBAR
             - PADDING * 2.;
@@ -274,7 +309,12 @@ fn home_rows(profile: &Profile, addons: &[Addon]) -> Vec<Row> {
             addon: source.addon,
             media_type: source.catalog.media_type.clone(),
             catalog_id: source.catalog.id.clone(),
-            items: None,
+            items: answers::last_catalog(
+                &addons[source.addon],
+                &source.catalog.media_type,
+                &source.catalog.id,
+            )
+            .map(Rc::from),
             scroll: ScrollHandle::new(),
         })
         .collect()
