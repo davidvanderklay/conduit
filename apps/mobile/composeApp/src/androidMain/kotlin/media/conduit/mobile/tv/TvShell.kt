@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -63,6 +64,8 @@ import media.conduit.mobile.foundation.AppAction
 import media.conduit.mobile.foundation.AppDestination
 import media.conduit.mobile.foundation.ConduitMark
 import media.conduit.mobile.profileColor
+import media.conduit.mobile.fadeBetween
+import media.conduit.mobile.rememberScreenFade
 
 private data class TvRailEntry(val destination: AppDestination, val label: String, val icon: ImageVector)
 
@@ -130,9 +133,12 @@ internal fun TvShell(model: TvShellModel) {
         LocalPlatformBackEnabled provides (model.playbackSession.state.presentation != PlaybackPresentation.FullScreen),
         LocalContentColor provides Color.White,
     ) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Box(Modifier.fillMaxSize().tvFocusBlocked { covered || awaitingFocus }) {
-                Box(Modifier.fillMaxSize().focusRequester(contentFocus).focusGroup()) {
+        val background = MaterialTheme.colorScheme.background
+        val pages = rememberScreenFade(destination)
+        val layers = rememberScreenFade(model.detailsOpen)
+        Box(Modifier.fillMaxSize().background(background).drawBehind { with(layers) { if (last == true) drawGone() } }) {
+            Box(with(layers) { Modifier.fillMaxSize().staying(false, background) }.tvFocusBlocked { covered || awaitingFocus }) {
+                Box(Modifier.fillMaxSize().fadeBetween(pages).focusRequester(contentFocus).focusGroup()) {
                     when (destination) {
                         AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered)
                         AppDestination.Search -> TvDiscover(model, memory)
@@ -164,7 +170,7 @@ internal fun TvShell(model: TvShellModel) {
             }
             if (model.detailsOpen) {
                 Box(
-                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                    with(layers) { Modifier.fillMaxSize().leaving(background) }
                         .tvFocusBlocked(playerOpen || model.overlayOpen)
                         .tvFocusTrap(enabled = !playerOpen && !model.overlayOpen),
                 ) { model.details() }

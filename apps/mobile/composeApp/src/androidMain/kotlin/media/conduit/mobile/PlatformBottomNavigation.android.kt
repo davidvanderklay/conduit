@@ -23,33 +23,34 @@ internal actual fun PlatformBottomNavigation(
     onSelect: (AppDestination) -> Unit,
     modifier: Modifier,
 ) {
-    if (!visible) return
-    Surface(
-        color = if (classic) MaterialTheme.colorScheme.surfaceContainer else Color(0xDD202023),
-        shape = if (classic) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(32.dp),
-        border = if (classic) null else BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
-        shadowElevation = if (classic) 4.dp else 14.dp,
-        modifier = modifier
-            .then(if (classic) Modifier else Modifier.navigationBarsPadding())
-            .then(
-                if (classic) Modifier.fillMaxWidth()
-                else if (compact) Modifier.padding(horizontal = 64.dp, vertical = 10.dp).fillMaxWidth()
-                else Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth(),
-            ),
-    ) {
-        Row(
-            Modifier.fillMaxWidth()
-                .then(if (classic) Modifier.navigationBarsPadding() else Modifier)
-                .padding(horizontal = 8.dp, vertical = if (compact) 2.dp else 4.dp),
+    FadingChrome(visible, modifier) {
+        Surface(
+            color = if (classic) MaterialTheme.colorScheme.surfaceContainer else Color(0xDD202023),
+            shape = if (classic) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(32.dp),
+            border = if (classic) null else BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
+            shadowElevation = if (classic) 4.dp else 14.dp,
+            modifier = Modifier
+                .then(if (classic) Modifier else Modifier.navigationBarsPadding())
+                .then(
+                    if (classic) Modifier.fillMaxWidth()
+                    else if (compact) Modifier.padding(horizontal = 64.dp, vertical = 10.dp).fillMaxWidth()
+                    else Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth(),
+                ),
         ) {
-            destinations.forEach { destination ->
-                MobileNavigationItem(
-                    destination = destination,
-                    selected = selected == destination,
-                    onClick = { onSelect(destination) },
-                    showLabel = !compact,
-                    modifier = Modifier.weight(1f),
-                )
+            Row(
+                Modifier.fillMaxWidth()
+                    .then(if (classic) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(horizontal = 8.dp, vertical = if (compact) 2.dp else 4.dp),
+            ) {
+                destinations.forEach { destination ->
+                    MobileNavigationItem(
+                        destination = destination,
+                        selected = selected == destination,
+                        onClick = { onSelect(destination) },
+                        showLabel = !compact,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

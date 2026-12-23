@@ -1,9 +1,12 @@
 package media.conduit.mobile
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -27,13 +30,23 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import media.conduit.mobile.foundation.LocalReducedMotion
 
-/** How long anything takes to fade, so the whole app moves at one pace. */
+/** How long anything on a screen takes to fade, so the whole app moves at one pace. */
 internal const val FadeMillis = 220
 
-/** [FadeMillis], or no time at all when the viewer asks for reduced motion. */
+/** How long a whole screen takes to fade over another, with the bars that come and go with it. */
+internal const val ScreenFadeMillis = 350
+
+/** Takes [millis], or no time at all when the viewer asks for reduced motion. */
 @Composable
 @ReadOnlyComposable
-internal fun <T> fadeSpec(): FiniteAnimationSpec<T> = if (LocalReducedMotion.current) snap() else tween(FadeMillis)
+internal fun <T> fadeSpec(millis: Int = FadeMillis): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) snap() else tween(millis)
+
+/** Bars that float over the screens. */
+@Composable
+internal fun FadingChrome(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(fadeSpec(ScreenFadeMillis)), exit = fadeOut(fadeSpec(ScreenFadeMillis))) { content() }
+}
 
 /** Lets every picture fade in once it has loaded. One that is still in memory shows at once. */
 @Composable

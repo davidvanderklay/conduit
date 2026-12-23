@@ -54,6 +54,7 @@ import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -94,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import media.conduit.mobile.foundation.*
 import media.conduit.mobile.account.ConduitApi
@@ -1457,11 +1459,11 @@ private fun AppShell(
                             Modifier.fillMaxSize(),
                         )
                     }
-                    if (topChromeVisible) StatusBarDim(Modifier.align(Alignment.TopCenter))
+                    FadingChrome(topChromeVisible, Modifier.align(Alignment.TopCenter)) { StatusBarDim() }
                 }
             }
         }
-        if (tv == null && topChromeVisible) {
+        FadingChrome(tv == null && topChromeVisible, Modifier.align(Alignment.TopCenter)) {
             MainTopBar(
                 profiles = profiles,
                 activeProfile = activeProfile,
@@ -1483,8 +1485,7 @@ private fun AppShell(
                 onOpenQueue = { queueManagerOpen = true },
                 onSignOut = onSignOut,
                 backdrop = glassBackdrop,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .then(if (expanded) Modifier.padding(start = 80.dp) else Modifier),
+                modifier = if (expanded) Modifier.padding(start = 80.dp) else Modifier,
             )
         }
         val isIpad = platform.isIpad()
@@ -1549,7 +1550,11 @@ private fun AppShell(
             )
         }
         watchParty?.let { WatchPartySheet(it, api, account.session.token, inPlayer = playbackSession.state.presentation == PlaybackPresentation.FullScreen) }
-        if (initialLoading) {
+        androidx.compose.animation.AnimatedVisibility(
+            initialLoading,
+            enter = androidx.compose.animation.EnterTransition.None,
+            exit = androidx.compose.animation.fadeOut(fadeSpec(ScreenFadeMillis)),
+        ) {
             Surface(
                 onClick = {},
                 modifier = Modifier.fillMaxSize(),
@@ -1723,10 +1728,18 @@ private fun DestinationContent(
             onProfileDataChanged()
         }
     }
-    Box(modifier.fillMaxSize()) {
+    val title = selectedMedia?.let { MediaDetailsInstanceKey(it.type, it.id, selectedVideoId, selectedMediaOpenMode) }
+    val fade = rememberScreenFade<Any>(title ?: state.destination)
+    val background = MaterialTheme.colorScheme.background
+    Box(modifier.fillMaxSize().drawBehind { with(fade) { if (last is MediaDetailsInstanceKey) drawGone() } }) {
         AppDestination.entries.forEach { destination ->
             val active = selectedMedia == null && state.destination == destination
-            val tabModifier = if (active) Modifier.fillMaxSize() else Modifier.size(0.dp).clearAndSetSemantics {}
+            val tabModifier = when {
+                active -> with(fade) { Modifier.zIndex(1f).fillMaxSize().staying(destination, background) }
+                // The page being left stays below the new one until that has faded in.
+                destination == fade.last -> with(fade) { Modifier.fillMaxSize().clearAndSetSemantics {}.staying(destination, background) }
+                else -> Modifier.size(0.dp).clearAndSetSemantics {}
+            }
             when (destination) {
                 AppDestination.Home -> HomeScreen(
                     profileSync, api, activeProfile?.homeRows.orEmpty(), onSelectMedia, onSelectContinueWatching, onSelectContinueWatchingDetails, onProfileMutation,
@@ -1779,32 +1792,35 @@ private fun DestinationContent(
             }
         }
         if (selectedMedia != null) {
-            key(MediaDetailsInstanceKey(selectedMedia.type, selectedMedia.id, selectedVideoId, selectedMediaOpenMode)) {
-                MediaDetailsScreen(
-                    item = selectedMedia,
-                    initialVideoId = selectedVideoId,
-                    returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
-                    openMode = selectedMediaOpenMode,
-                    addons = profileSync.snapshot?.addons.orEmpty(),
-                    api = api,
-                    progressOutbox = progressOutbox,
-                    profile = activeProfile,
-                    snapshot = profileSync.snapshot,
-                    baseUrl = state.endpoint!!.baseUrl,
-                    token = account.session.token,
-                    accountId = account.bootstrap.user?.email ?: account.session.token,
-                    preferences = preferences,
-                    onPreferencesChanged = onPreferencesChanged,
-                    onProgressChanged = onPlaybackProgressChanged,
-                    onMutation = onProfileMutation,
-                    onBrowse = onBrowse,
-                    onPlayQueueItem = onSelectQueuedItem,
-                    onReturnToPlayer = onReturnToPlayer,
-                    onBack = onCloseMedia,
-                    onInteractiveBack = onInteractiveCloseMedia,
-                    onBackCancelled = onCancelInteractiveCloseMedia,
-                    playbackSession = playbackSession,
-                )
+            key(title) {
+                // The empty pointer input keeps taps from reaching the page below while it is still there.
+                Box(with(fade) { Modifier.zIndex(1f).fillMaxSize().pointerInput(Unit) {}.leaving(background) }) {
+                    MediaDetailsScreen(
+                        item = selectedMedia,
+                        initialVideoId = selectedVideoId,
+                        returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
+                        openMode = selectedMediaOpenMode,
+                        addons = profileSync.snapshot?.addons.orEmpty(),
+                        api = api,
+                        progressOutbox = progressOutbox,
+                        profile = activeProfile,
+                        snapshot = profileSync.snapshot,
+                        baseUrl = state.endpoint!!.baseUrl,
+                        token = account.session.token,
+                        accountId = account.bootstrap.user?.email ?: account.session.token,
+                        preferences = preferences,
+                        onPreferencesChanged = onPreferencesChanged,
+                        onProgressChanged = onPlaybackProgressChanged,
+                        onMutation = onProfileMutation,
+                        onBrowse = onBrowse,
+                        onPlayQueueItem = onSelectQueuedItem,
+                        onReturnToPlayer = onReturnToPlayer,
+                        onBack = onCloseMedia,
+                        onInteractiveBack = onInteractiveCloseMedia,
+                        onBackCancelled = onCancelInteractiveCloseMedia,
+                        playbackSession = playbackSession,
+                    )
+                }
             }
         }
         // Refresh status uses static text in SyncStatusRow rather than an indeterminate animation.
