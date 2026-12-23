@@ -3,14 +3,15 @@
 //! GPUI's own image cache keeps every image at full size until its view goes
 //! away. A poster wall needs downscaling and a memory limit.
 
-use crate::{api, memory};
+use crate::api;
 use anyhow::Result;
+use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use gpui::{
     App, Bounds, Element, ElementId, Global, GlobalElementId, ImageCacheError, ImageSource, Img,
     InspectorElementId, LayoutId, ObjectFit, Pixels, Point, Refineable as _, RenderImage,
     SharedString, Style, StyleRefinement, Styled, StyledImage as _, Window, img, px,
 };
-use image::{Frame, RgbaImage, imageops::FilterType};
+use image::{DynamicImage, Frame, RgbaImage};
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -34,7 +35,6 @@ const ONE_FRAME: Duration = Duration::from_millis(50);
 pub struct Images {
     entries: HashMap<Key, Entry>,
     bytes: usize,
-    loading: usize,
     /// When any picture was last asked for.
     last_used: Instant,
 }
@@ -44,7 +44,6 @@ impl Default for Images {
         Self {
             entries: HashMap::new(),
             bytes: 0,
-            loading: 0,
             last_used: Instant::now(),
         }
     }
@@ -239,9 +238,7 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
             let wanted = cx.update(|_, cx| {
                 let images = cx.global_mut::<Images>();
                 let wanted = !resizing || images.in_use(&images.entries[&key]);
-                if wanted {
-                    images.loading += 1;
-                } else {
+                if !wanted {
                     images.entries.remove(&key);
                 }
                 wanted
@@ -270,11 +267,6 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
 
 fn store(key: Key, result: Result<RgbaImage>, window: &mut Window, cx: &mut App) {
     let images = cx.global_mut::<Images>();
-    images.loading -= 1;
-    if images.loading == 0 {
-        // Each picture was decoded at its full size first.
-        memory::give_back();
-    }
     let state = match result {
         Ok(image) => {
             images.bytes += image.len();
@@ -315,13 +307,19 @@ fn store(key: Key, result: Result<RgbaImage>, window: &mut Window, cx: &mut App)
 
 fn decode(bytes: &[u8], (width, height): (u32, u32), crop: bool) -> Result<RgbaImage> {
     let image = image::load_from_memory(bytes)?;
-    let (width, height) = (width.max(1), height.max(1));
-    let image = if crop {
-        image.resize_to_fill(width, height, FilterType::Triangle)
+    let (mut width, mut height) = (width.max(1), height.max(1));
+    let mut options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
+    if crop {
+        options = options.fit_into_destination(None);
     } else {
-        image.resize(width, height, FilterType::Triangle)
-    };
-    let mut image = image.into_rgba8();
+        let (w, h) = (image.width() as f32, image.height() as f32);
+        let scale = (width as f32 / w).min(height as f32 / h);
+        width = ((w * scale).round() as u32).max(1);
+        height = ((h * scale).round() as u32).max(1);
+    }
+    let mut resized = DynamicImage::new(width, height, image.color());
+    Resizer::new().resize(&image, &mut resized, &options)?;
+    let mut image = resized.into_rgba8();
     // GPUI wants BGRA.
     for pixel in image.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);

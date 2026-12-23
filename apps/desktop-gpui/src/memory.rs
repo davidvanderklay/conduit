@@ -1,8 +1,18 @@
-//! Memory that the C library holds on to.
+//! Memory that glibc holds on to. Other systems give it back on their own.
 
-/// Gives freed memory back to the system. glibc keeps what each thread freed:
-/// about a gigabyte after a few videos, and a hundred megabytes after a page of
-/// posters. Other systems do this on their own.
+/// Gives each large block back as soon as it is freed. By default glibc soon
+/// keeps blocks of several megabytes, and each thread that decoded a picture
+/// kept a few. Runs before any other thread starts.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn set_up() {
+    const M_MMAP_THRESHOLD: i32 = -3;
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    unsafe { mallopt(M_MMAP_THRESHOLD, 128 * 1024) };
+}
+
+/// Gives back what is free now: about a gigabyte after a few videos.
 pub fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {

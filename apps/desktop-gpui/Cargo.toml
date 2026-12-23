@@ -15,6 +15,7 @@ anyhow = "1"
 async-channel = "2"
 base64 = "0.23"
 conduit-core = { path = "../../packages/core" }
+fast_image_resize = { version = "6", features = ["image"] }
 futures = "0.3"
 gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
 # On macOS there is no text without `font-kit`.

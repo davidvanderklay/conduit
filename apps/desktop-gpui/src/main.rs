@@ -201,7 +201,7 @@ struct Checkpoints {
 }
 
 impl Conduit {
-    fn new(file: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(start: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = Self {
             app_update: cx.new(AppUpdate::new),
             page: Page::Loading,
@@ -230,8 +230,8 @@ impl Conduit {
             }
         })
         .detach();
-        match (file, Session::load()) {
-            (Some(url), _) => {
+        match start {
+            Opening::File(url) => {
                 let name = Path::new(&url).file_name().and_then(|name| name.to_str());
                 let title = name.unwrap_or(&url).to_owned();
                 app.play(
@@ -246,12 +246,8 @@ impl Conduit {
                     cx,
                 );
             }
-            (None, Some(session)) => {
-                // Signing out stays on this server.
-                server::choose(&session.server);
-                app.connect(Api::new(session), None, window, cx);
-            }
-            (None, None) => app.show_sign_in(None, window, cx),
+            Opening::Account(api, account) => app.open(api, account, window, cx),
+            Opening::SignIn => app.show_sign_in(None, window, cx),
         }
         app
     }
@@ -288,18 +284,19 @@ impl Conduit {
             self.page = Page::Loading;
             cx.notify();
         }
+        let account = cx.background_spawn(load_account(api.clone(), wanted));
+        self.open(api, account, window, cx);
+    }
+
+    fn open(
+        &mut self,
+        api: Api,
+        account: Task<Result<Option<Loaded>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.connecting = cx.spawn_in(window, async move |this, cx| {
-            let result: Result<_> = async {
-                let accounts = Arc::new(api.accounts().await?);
-                let wanted = wanted.or_else(profiles::last);
-                let profile = profiles::choose(&accounts.profiles, wanted.as_deref()).cloned();
-                let Some(profile) = profile else {
-                    return Ok(None);
-                };
-                let addons: Arc<[Addon]> = api.addons(&profile.id).await?.into();
-                Ok(Some((accounts, Arc::new(profile), addons)))
-            }
-            .await;
+            let result = account.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(Some((accounts, profile, addons))) => {
                     profiles::remember(&profile.id);
@@ -1382,6 +1379,45 @@ impl Render for Conduit {
     }
 }
 
+/// What the app opens with.
+enum Opening {
+    File(String),
+    Account(Api, Task<Result<Option<Loaded>>>),
+    SignIn,
+}
+
+impl Opening {
+    /// Runs before the window opens: the server can answer while the graphics
+    /// driver starts.
+    fn new(file: Option<String>, cx: &App) -> Self {
+        if let Some(url) = file {
+            return Self::File(url);
+        }
+        let Some(session) = Session::load() else {
+            return Self::SignIn;
+        };
+        // Signing out stays on this server.
+        server::choose(&session.server);
+        let api = Api::new(session);
+        let account = cx.background_spawn(load_account(api.clone(), None));
+        Self::Account(api, account)
+    }
+}
+
+/// The household's accounts, the open profile and its add-ons.
+type Loaded = (Arc<Accounts>, Arc<Profile>, Arc<[Addon]>);
+
+/// The wanted profile, or the one that was open last. `None` without a profile.
+async fn load_account(api: Api, wanted: Option<String>) -> Result<Option<Loaded>> {
+    let accounts = Arc::new(api.accounts().await?);
+    let wanted = wanted.or_else(profiles::last);
+    let Some(profile) = profiles::choose(&accounts.profiles, wanted.as_deref()).cloned() else {
+        return Ok(None);
+    };
+    let addons = api.addons(&profile.id).await?.into();
+    Ok(Some((accounts, Arc::new(profile), addons)))
+}
+
 fn enabled(addons: &[Addon]) -> Arc<[Addon]> {
     let enabled = addons.iter().filter(|addon| addon.enabled);
     enabled.cloned().collect()
@@ -1413,6 +1449,8 @@ fn attach_console() {
 }
 
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    memory::set_up();
     #[cfg(target_os = "linux")]
     prepare_linux();
     #[cfg(windows)]
@@ -1444,6 +1482,7 @@ fn main() {
                 }
             })
             .detach();
+            let start = Opening::new(file, cx);
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -1460,7 +1499,7 @@ fn main() {
                     app_id: Some("media.conduit.gpui".into()),
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| Conduit::new(file, window, cx)),
+                |window, cx| cx.new(|cx| Conduit::new(start, window, cx)),
             )
             .detach_and_log_err(cx);
             cx.activate(true);

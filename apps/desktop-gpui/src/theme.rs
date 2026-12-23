@@ -85,6 +85,7 @@ pub fn icon(name: &'static str, size: impl Into<Pixels>) -> Svg {
     svg().path(name).size(size.into()).flex_none()
 }
 
+/// GPUI draws it at twice the size the file names, whatever size is shown.
 fn logo(svg: &[u8]) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
 }
