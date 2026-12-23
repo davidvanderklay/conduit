@@ -63,7 +63,17 @@ struct Key {
     url: SharedString,
     /// In physical pixels.
     size: (u32, u32),
-    crop: bool,
+    fit: Fit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Fit {
+    /// Fills the space, and is cropped.
+    Cover,
+    /// Is seen whole.
+    Contain,
+    /// The same at the bottom left, and white if it is too dark to read.
+    Title,
 }
 
 struct Entry {
@@ -85,7 +95,16 @@ pub fn artwork(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
     Artwork {
         url: url.into(),
         size,
+        fit: Fit::Cover,
         style: StyleRefinement::default(),
+    }
+}
+
+/// A title's logo, at the bottom left of `width` by `height` logical pixels.
+pub fn title_logo(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
+    Artwork {
+        fit: Fit::Title,
+        ..artwork(url, size).w(px(size.0)).h(px(size.1))
     }
 }
 
@@ -93,7 +112,7 @@ pub fn artwork(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
 pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
     let url = url.into();
     let source = move |window: &mut Window, cx: &mut App| match load(
-        Key::new(url.clone(), size, false, window),
+        Key::new(url.clone(), size, Fit::Contain, window),
         window,
         cx,
     ) {
@@ -120,6 +139,7 @@ pub fn failed(url: &str, cx: &App) -> bool {
 pub struct Artwork {
     url: SharedString,
     size: (f32, f32),
+    fit: Fit,
     style: StyleRefinement,
 }
 
@@ -178,7 +198,7 @@ impl Element for Artwork {
         if !bounds.intersects(&near) {
             return;
         }
-        let key = Key::new(self.url.clone(), self.size, true, window);
+        let key = Key::new(self.url.clone(), self.size, self.fit, window);
         let (State::Ready(image) | State::Loading(Some(image))) = load(key, window, cx) else {
             return;
         };
@@ -188,7 +208,14 @@ impl Element for Artwork {
         }
         style.paint(bounds, window, cx, |window, _| {
             let corners = style.corner_radii.to_pixels(window.rem_size());
-            let picture = ObjectFit::Cover.get_bounds(bounds, image.size(0));
+            let picture = if self.fit == Fit::Title {
+                let mut picture = ObjectFit::Contain.get_bounds(bounds, image.size(0));
+                picture.origin.x = bounds.left();
+                picture.origin.y = bounds.bottom() - picture.size.height;
+                picture
+            } else {
+                ObjectFit::Cover.get_bounds(bounds, image.size(0))
+            };
             if let Err(error) = window.paint_image(bounds, picture, corners, image, 0, false) {
                 eprintln!("could not paint {}: {error:#}", self.url);
             }
@@ -197,12 +224,12 @@ impl Element for Artwork {
 }
 
 impl Key {
-    fn new(url: SharedString, size: (f32, f32), crop: bool, window: &Window) -> Self {
+    fn new(url: SharedString, size: (f32, f32), fit: Fit, window: &Window) -> Self {
         let pixels = |length: f32| (length * window.scale_factor()).round() as u32;
         Self {
             url,
             size: (pixels(size.0), pixels(size.1)),
-            crop,
+            fit,
         }
     }
 }
@@ -219,7 +246,7 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
         let State::Ready(image) = &entry.image else {
             return None;
         };
-        (other.url == key.url && other.crop == key.crop).then(|| image.clone())
+        (other.url == key.url && other.fit == key.fit).then(|| image.clone())
     });
     let resizing = other_size.is_some();
     let state = State::Loading(other_size);
@@ -251,7 +278,7 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
                 cx.background_executor()
                     .spawn({
                         let key = key.clone();
-                        async move { decode(&bytes, key.size, key.crop) }
+                        async move { decode(&bytes, key.size, key.fit) }
                     })
                     .await
             };
@@ -305,11 +332,11 @@ fn store(key: Key, result: Result<RgbaImage>, window: &mut Window, cx: &mut App)
     }
 }
 
-fn decode(bytes: &[u8], (width, height): (u32, u32), crop: bool) -> Result<RgbaImage> {
+fn decode(bytes: &[u8], (width, height): (u32, u32), fit: Fit) -> Result<RgbaImage> {
     let image = image::load_from_memory(bytes)?;
     let (mut width, mut height) = (width.max(1), height.max(1));
     let mut options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
-    if crop {
+    if fit == Fit::Cover {
         options = options.fit_into_destination(None);
     } else {
         let (w, h) = (image.width() as f32, image.height() as f32);
@@ -320,9 +347,49 @@ fn decode(bytes: &[u8], (width, height): (u32, u32), crop: bool) -> Result<RgbaI
     let mut resized = DynamicImage::new(width, height, image.color());
     Resizer::new().resize(&image, &mut resized, &options)?;
     let mut image = resized.into_rgba8();
+    if fit == Fit::Title && is_dark(&image) {
+        for pixel in image.as_chunks_mut::<4>().0 {
+            pixel[..3].fill(255);
+        }
+    }
     // GPUI wants BGRA.
     for pixel in image.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Ok(image)
+}
+
+/// Whether a logo is too dark to read on the app's pages. The same rule as in
+/// `apps/web/src/lib/logo-contrast.ts`.
+fn is_dark(image: &RgbaImage) -> bool {
+    let solid = image.pixels().filter(|pixel| pixel[3] >= 160);
+    let (count, total) = solid.fold((0u64, 0u64), |(count, total), pixel| {
+        let brightest = pixel[0].max(pixel[1]).max(pixel[2]);
+        (count + 1, total + u64::from(brightest))
+    });
+    count >= 24 && total * 2 < count * 255
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn dark_logos_turn_white_and_keep_their_shape() {
+        let shown = |color: [u8; 3], fit| {
+            let [r, g, b] = color;
+            // The right half is empty.
+            let logo =
+                RgbaImage::from_fn(40, 20, |x, _| Rgba([r, g, b, if x < 20 { 255 } else { 0 }]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            logo.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let image = decode(png.get_ref(), (40, 40), fit).unwrap();
+            assert_eq!(image.dimensions(), (40, 20));
+            (image.get_pixel(5, 5).0, image.get_pixel(35, 5).0[3])
+        };
+        assert_eq!(shown([20, 10, 60], Fit::Title), ([255; 4], 0));
+        assert_eq!(shown([250, 10, 0], Fit::Title), ([0, 10, 250, 255], 0));
+        assert_eq!(shown([20, 10, 60], Fit::Contain), ([60, 10, 20, 255], 0));
+    }
 }

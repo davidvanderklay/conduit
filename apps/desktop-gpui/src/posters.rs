@@ -160,20 +160,11 @@ impl Posters {
             .w(px(width))
             .cursor_pointer()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
-            .child(
-                poster(item, (width, width * 1.5), state)
-                    .when(fraction > 0., |poster| {
-                        poster.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(12.))
-                                .overflow_hidden()
-                                .child(progress_line(fraction, 4.).absolute().bottom_0().w_full()),
-                        )
-                    })
-                    .when(resumable, |poster| poster.child(resume_mark())),
-            )
+            .child(with_progress(
+                poster(item, (width, width * 1.5), state),
+                fraction,
+                resumable,
+            ))
             .child(
                 div()
                     .mt(px(8.))
@@ -194,28 +185,90 @@ impl Posters {
         view: Range<f32>,
         cx: &mut Context<Self>,
     ) -> (Div, f32) {
-        let columns = poster_columns(width);
-        let poster_width = (width - GAP * (columns - 1) as f32) / columns as f32;
-        let row_height = poster_width * 1.5 + 8. + TITLE_LINE * 2. + ROW_GAP;
-        let rows = items.len().div_ceil(columns);
-        let height = (rows as f32 * row_height - ROW_GAP).max(0.);
-        let first = (view.start / row_height).floor().max(0.) as usize * columns;
-        let last = (view.end / row_height).ceil().max(0.) as usize * columns;
-        let last = last.min(items.len());
-        let cards = (first.min(last)..last).map(|index| {
-            let (row, column) = (index / columns, index % columns);
-            self.card(index, &items[index], place, poster_width, cx)
-                .absolute()
-                .top(px(row as f32 * row_height))
-                .left(px(column as f32 * (poster_width + GAP)))
-        });
-        let grid = div().relative().h(px(height)).children(cards);
-        (grid, height)
+        lay_out(items.len(), 0., width, view, |index, width| {
+            self.card(index, &items[index], place, width, cx)
+        })
     }
 }
 
+/// Places posters in rows, for `Posters::grid` and for pages with posters of
+/// their own. `extra` is the height of what is below the two title lines.
+pub fn lay_out(
+    count: usize,
+    extra: f32,
+    width: f32,
+    view: Range<f32>,
+    mut card: impl FnMut(usize, f32) -> Stateful<Div>,
+) -> (Div, f32) {
+    let columns = poster_columns(width);
+    let poster_width = (width - GAP * (columns - 1) as f32) / columns as f32;
+    let row_height = poster_width * 1.5 + 8. + TITLE_LINE * 2. + extra + ROW_GAP;
+    let rows = count.div_ceil(columns);
+    let height = (rows as f32 * row_height - ROW_GAP).max(0.);
+    let first = (view.start / row_height).floor().max(0.) as usize * columns;
+    let last = (view.end / row_height).ceil().max(0.) as usize * columns;
+    let last = last.min(count);
+    let cards = (first.min(last)..last).map(|index| {
+        let (row, column) = (index / columns, index % columns);
+        card(index, poster_width)
+            .absolute()
+            .top(px(row as f32 * row_height))
+            .left(px(column as f32 * (poster_width + GAP)))
+    });
+    let grid = div().relative().h(px(height)).children(cards);
+    (grid, height)
+}
+
+/// A poster that shows how far its title was watched, with `below` under the
+/// title.
+pub fn watching(
+    item: &CatalogItem,
+    width: f32,
+    fraction: f32,
+    resumable: bool,
+    dots: Stateful<Div>,
+    below: Div,
+) -> Div {
+    let name = div()
+        .h(px(TITLE_LINE * 2.))
+        .line_clamp(2)
+        .text_ellipsis()
+        .text_size(px(14.))
+        .line_height(px(TITLE_LINE))
+        .font_weight(theme::MEDIUM)
+        .child(SharedString::from(item.name.clone()));
+    let picture = poster(item, (width, width * 1.5), PosterWatchState::Unwatched);
+    div()
+        .group("poster")
+        .w(px(width))
+        .cursor_pointer()
+        .child(with_progress(picture, fraction, resumable))
+        .child(
+            div()
+                .mt(px(8.))
+                .flex()
+                .child(div().flex_1().min_w_0().child(name).child(below))
+                .child(dots.mt(px(-4.))),
+        )
+}
+
+fn with_progress(poster: Div, fraction: f32, resumable: bool) -> Div {
+    poster
+        .when(fraction > 0., |poster| {
+            poster.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(12.))
+                    .overflow_hidden()
+                    .child(progress_line(fraction, 4.).absolute().bottom_0().w_full()),
+            )
+        })
+        .when(resumable, |poster| poster.child(resume_mark()))
+}
+
 /// Whether enough was watched to offer going on.
-fn is_well_started(row: &Progress) -> bool {
+pub fn is_well_started(row: &Progress) -> bool {
     let fraction = row.position_ms as f64 / row.duration_ms.max(1) as f64;
     !row.watched && row.duration_ms > 0 && row.position_ms >= 30_000 && fraction < 0.9
 }

@@ -144,8 +144,8 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let (items, candidates, progress) = futures::join!(
                 api.library(&profile.id),
-                api.progress(&profile.id, "continue", 50),
-                api.progress(&profile.id, "status", 1000),
+                api.unfinished(&profile.id),
+                api.progress(&profile.id),
             );
             let _ = this.update(cx, |this, cx| {
                 if refresh < this.applied {
@@ -364,6 +364,36 @@ impl Library {
                 (Some(_), _) => "Watched state could not be saved",
                 (None, true) => "Marked as watched",
                 (None, false) => "Marked as unwatched",
+            };
+            let _ = this.update(cx, |this, cx| this.finish(&key, notice, cx).detach());
+        })
+        .detach();
+    }
+
+    /// Marks the video of a progress row as watched, or as unwatched if it was.
+    pub fn toggle_row(&mut self, item: &CatalogItem, row: &WatchProgress, cx: &mut Context<Self>) {
+        let mut video = movie_video(item);
+        video.core.id = row.core.video_id.clone();
+        video.core.season = row.core.season;
+        video.core.episode = row.core.episode;
+        self.mark(item, vec![video], !row.core.watched, cx);
+    }
+
+    /// Takes a title out of Continue Watching.
+    pub fn dismiss(&mut self, row: &WatchProgress, cx: &mut Context<Self>) {
+        let key = (row.core.media_type.clone(), row.core.media_id.clone());
+        if !self.busy.insert(key.clone()) {
+            return;
+        }
+        cx.notify();
+        let (api, profile, watching) = (self.api.clone(), self.profile.clone(), row.watching());
+        cx.spawn(async move |this, cx| {
+            let notice = match api.dismiss(&profile.id, &watching).await {
+                Ok(()) => "Removed from Continue Watching",
+                Err(error) => {
+                    eprintln!("could not remove from Continue Watching: {error:#}");
+                    "Continue Watching could not be saved"
+                }
             };
             let _ = this.update(cx, |this, cx| this.finish(&key, notice, cx).detach());
         })

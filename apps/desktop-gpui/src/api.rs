@@ -320,6 +320,14 @@ pub struct WatchProgress {
     pub playback_source: Option<PlaybackSource>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProgressPage {
+    items: Vec<WatchProgress>,
+    #[serde(default)]
+    next_offset: Option<u32>,
+}
+
 impl WatchProgress {
     pub fn watching(&self) -> Watching {
         Watching {
@@ -405,6 +413,19 @@ pub struct Watching {
     pub season: Option<i32>,
     pub episode: Option<i32>,
     pub source: Option<PlaybackSource>,
+}
+
+impl Watching {
+    fn identity(&self) -> Value {
+        json!({
+            "canonicalTitleId": self.canonical_title_id,
+            "mediaType": self.media_type,
+            "mediaId": self.media_id,
+            "videoId": self.video_id,
+            "season": self.season,
+            "episode": self.episode,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -775,19 +796,28 @@ impl Api {
         self.send(self.request(Method::DELETE, &path)).await
     }
 
-    /// `view` is `continue` or `status`.
-    pub async fn progress(
-        &self,
-        profile: &str,
-        view: &str,
-        limit: u32,
-    ) -> Result<Vec<WatchProgress>> {
-        #[derive(Deserialize)]
-        struct Items {
-            items: Vec<WatchProgress>,
+    /// Everything that Continue Watching picks from.
+    pub async fn unfinished(&self, profile: &str) -> Result<Vec<WatchProgress>> {
+        let (mut items, mut offset) = (Vec::new(), 0);
+        loop {
+            let page = self.progress_page(profile, "continue", offset).await?;
+            items.extend(page.items);
+            match page.next_offset {
+                Some(next) if next > offset => offset = next,
+                _ => return Ok(items),
+            }
         }
-        let path = format!("/v1/profiles/{profile}/progress?view={view}&limit={limit}");
-        Ok(self.get::<Items>(path).await?.items)
+    }
+
+    /// The latest progress of every kind.
+    pub async fn progress(&self, profile: &str) -> Result<Vec<WatchProgress>> {
+        Ok(self.progress_page(profile, "status", 0).await?.items)
+    }
+
+    async fn progress_page(&self, profile: &str, view: &str, offset: u32) -> Result<ProgressPage> {
+        let path =
+            format!("/v1/profiles/{profile}/progress?view={view}&limit=1000&offset={offset}");
+        self.get(path).await
     }
 
     pub async fn save_progress(
@@ -818,34 +848,36 @@ impl Api {
         checkpoint: Checkpoint,
         forget_source: bool,
     ) -> Result<()> {
-        let body = json!({
-            "operationId": uuid::Uuid::new_v4(),
-            "operation": {
-                "type": "upsert",
-                "identity": {
-                    "canonicalTitleId": watching.canonical_title_id,
-                    "mediaType": watching.media_type,
-                    "mediaId": watching.media_id,
-                    "videoId": watching.video_id,
-                    "season": watching.season,
-                    "episode": watching.episode,
-                },
-                "name": watching.name,
-                "poster": watching.poster,
-                "videoTitle": watching.video_title,
-                "positionMs": checkpoint.position_ms,
-                "durationMs": checkpoint.duration_ms,
-                "watched": checkpoint.watched,
-                "playbackSource": watching.source,
-                "checkpointSessionId": &*checkpoint.session,
-                "checkpointSequence": checkpoint.sequence,
-            },
-        });
-        let mut body = without_nulls(body);
+        let mut operation = without_nulls(json!({
+            "type": "upsert",
+            "identity": watching.identity(),
+            "name": watching.name,
+            "poster": watching.poster,
+            "videoTitle": watching.video_title,
+            "positionMs": checkpoint.position_ms,
+            "durationMs": checkpoint.duration_ms,
+            "watched": checkpoint.watched,
+            "playbackSource": watching.source,
+            "checkpointSessionId": &*checkpoint.session,
+            "checkpointSequence": checkpoint.sequence,
+        }));
         if forget_source {
             // Leaving it out would keep the old one.
-            body["operation"]["playbackSource"] = Value::Null;
+            operation["playbackSource"] = Value::Null;
         }
+        self.change_progress(profile, operation).await
+    }
+
+    /// Takes a title out of Continue Watching. Its progress stays, and playing
+    /// it brings it back.
+    pub async fn dismiss(&self, profile: &str, watching: &Watching) -> Result<()> {
+        let operation = json!({ "type": "dismissTitle", "identity": watching.identity() });
+        self.change_progress(profile, without_nulls(operation))
+            .await
+    }
+
+    async fn change_progress(&self, profile: &str, operation: Value) -> Result<()> {
+        let body = json!({ "operationId": uuid::Uuid::new_v4(), "operation": operation });
         let path = format!("/v1/profiles/{profile}/progress/operations");
         self.send(self.request(Method::POST, &path).json(&body))
             .await
