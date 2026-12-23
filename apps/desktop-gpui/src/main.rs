@@ -30,6 +30,7 @@ mod media_session;
 mod memory;
 mod menu;
 mod meta;
+mod motion;
 mod opening;
 mod page;
 mod party;
@@ -1596,6 +1597,7 @@ fn main() {
         .with_assets(theme::Assets)
         .run(move |cx: &mut App| {
             theme::load_fonts(cx).expect("bundled fonts");
+            motion::follow_system(cx);
             input::bind_keys(cx);
             #[cfg(target_os = "macos")]
             app_menu::install(cx);

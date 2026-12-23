@@ -133,7 +133,7 @@ pub struct Details {
     waited: bool,
     /// The name was shown before it was known whether there is a logo.
     late: bool,
-    /// The picture behind the page. It stays until the next one has loaded.
+    /// The picture behind the page. It stays until the next one covers it.
     backdrop: Option<String>,
     /// The episode the list was opened at.
     next: Option<usize>,
@@ -1086,8 +1086,8 @@ impl Details {
         let logo = self.meta.as_ref().and_then(|meta| meta.logo.clone());
         let logo = logo.map(|url| title_logo(url, window));
         let logo_failed = logo.as_ref().is_some_and(|logo| logo.failed(cx));
-        let shows_logo = logo.as_ref().is_some_and(|logo| logo.is_ready(cx));
-        let shows_name = !shows_logo && (logo.is_none() || logo_failed || self.waited);
+        let logo_shown = logo.as_ref().map_or(0., |logo| logo.shown(cx));
+        let shows_name = logo.is_none() || logo_failed || self.waited;
         // Both take the same space, so that what is below stays in place.
         let title = div()
             .relative()
@@ -1098,7 +1098,9 @@ impl Details {
                 let (width, height) = logo_size(window);
                 title.min_w(px(width)).min_h(px(height))
             })
-            .when(shows_name, |title| title.child(heading(name.clone())))
+            .when(shows_name && logo_shown < 1., |title| {
+                title.child(heading(name.clone()).opacity(1. - logo_shown))
+            })
             .children(logo.map(|logo| logo.absolute().bottom_0().left_0()));
         let title = div().flex().child(
             title
@@ -1457,7 +1459,7 @@ impl Render for Details {
         };
         let backdrop = backdrop.map(|url| (full_size(url.clone(), window), url));
         let former = match &backdrop {
-            Some((picture, url)) if picture.is_ready(cx) => {
+            Some((picture, url)) if picture.shown(cx) == 1. => {
                 self.backdrop = Some(url.clone());
                 None
             }
