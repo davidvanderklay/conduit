@@ -57,13 +57,7 @@ const inputs = {
     "pnpm-lock.yaml",
     "Cargo.lock",
   ],
-  desktop: [
-    "apps/desktop",
-    "apps/desktop-gpui",
-    "packages/core",
-    "flatpak",
-    "Cargo.lock",
-  ],
+  desktop: ["apps/desktop", "apps/desktop-gpui", "packages/core", "flatpak", "Cargo.lock"],
   android: [
     "apps/mobile/composeApp/src/commonMain",
     "apps/mobile/composeApp/src/androidMain",
