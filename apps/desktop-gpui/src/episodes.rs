@@ -4,6 +4,7 @@ use crate::{
     api::WatchProgress,
     home::progress_line,
     images::artwork,
+    input::{Kind, TextField},
     library::{self, Library, released_videos},
     menu,
     meta::{Video, display_date, is_released, season_label, seasons},
@@ -17,9 +18,9 @@ use conduit_core::{
     media::{EpisodeWatchState, episode_progress, episode_watch_state},
 };
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, Stateful, Window, div,
-    prelude::*, px,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, Focusable,
+    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, Stateful,
+    Window, div, prelude::*, px,
 };
 use std::sync::Arc;
 
@@ -33,6 +34,9 @@ pub struct EpisodeList {
     season: i32,
     /// The id of the episode being played.
     current: Option<String>,
+    search: Entity<TextField>,
+    /// What it had when the list was last built.
+    query: String,
     queue: Entity<Queue>,
     library: Entity<Library>,
     scroll: ScrollHandle,
@@ -51,20 +55,45 @@ impl EpisodeList {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
+        let search =
+            cx.new(|cx| TextField::new("", "Search this season", Kind::Search, cx).compact());
+        cx.observe(&search, |this, search, cx| {
+            let query = search.read(cx).text().trim().to_lowercase();
+            if this.query != query {
+                this.query = query;
+                this.scroll = ScrollHandle::new();
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             item,
             videos: Arc::default(),
             progress: Vec::new(),
             season: 1,
             current: None,
+            search,
+            query: String::new(),
             queue,
             library,
             scroll: ScrollHandle::new(),
         }
     }
 
-    pub fn set_series(&mut self, item: CatalogItem, videos: Arc<[Video]>, season: i32) {
-        (self.item, self.videos, self.season) = (item, videos, season);
+    /// Lists a series from the episode at `next`, or else from the start.
+    pub fn set_series(
+        &mut self,
+        item: CatalogItem,
+        videos: Arc<[Video]>,
+        next: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let first = seasons(&videos).first().copied().unwrap_or(1);
+        (self.item, self.videos) = (item, videos);
+        match next {
+            Some(next) => self.show(next, cx),
+            None => self.set_season(first, cx),
+        }
     }
 
     pub fn set_progress(&mut self, progress: Vec<WatchProgress>, cx: &mut Context<Self>) {
@@ -80,21 +109,33 @@ impl EpisodeList {
     /// Scrolls to the episode being played.
     pub fn show_current(&mut self, cx: &mut Context<Self>) {
         let is_current = |video: &Video| Some(&video.core.id) == self.current.as_ref();
-        let Some(current) = self.videos.iter().find(|video| is_current(video)) else {
-            return;
-        };
-        self.season = current.season();
-        self.scroll = ScrollHandle::new();
-        let place = self.shown().iter().position(|(_, video)| is_current(video));
-        self.scroll.scroll_to_top_of_item(place.unwrap_or(0));
-        cx.notify();
+        if let Some(current) = self.videos.iter().position(is_current) {
+            self.show(current, cx);
+        }
     }
 
-    /// The season's episodes in order.
+    fn show(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.set_season(self.videos[index].season(), cx);
+        let place = self.shown().iter().position(|(other, _)| *other == index);
+        self.scroll.scroll_to_top_of_item(place.unwrap_or(0));
+    }
+
+    /// Empties the search if someone is typing there.
+    pub fn escape(list: &Entity<Self>, window: &Window, cx: &mut App) -> bool {
+        let search = list.read(cx).search.clone();
+        let typing = search.focus_handle(cx).is_focused(window);
+        if !typing || search.read(cx).text().is_empty() {
+            return false;
+        }
+        search.update(cx, |search, cx| search.set_text("", cx));
+        true
+    }
+
+    /// The season's episodes in order, or the ones that match the search.
     fn shown(&self) -> Vec<(usize, &Video)> {
         let videos = self.videos.iter().enumerate();
         let mut shown: Vec<_> = videos
-            .filter(|(_, video)| video.season() == self.season)
+            .filter(|(_, video)| video.season() == self.season && matches(video, &self.query))
             .collect();
         shown.sort_by_key(|(_, video)| video.core.episode);
         shown
@@ -149,16 +190,8 @@ impl EpisodeList {
 
     fn row(&self, index: usize, video: &Video, cx: &mut Context<Self>) -> Stateful<Div> {
         const THUMBNAIL: (f32, f32) = (96., 54.);
-        let mut progress = self.progress.iter();
-        let progress = progress
-            .find(|row| row.core.video_id == video.core.id)
-            .map(|row| &row.core);
-        let watched = episode_watch_state(progress) == EpisodeWatchState::Watched;
-        let fraction = if watched {
-            1.
-        } else {
-            episode_progress(progress) as f32
-        };
+        let fraction = watched_part(video, &self.progress);
+        let watched = fraction == 1.;
         let queued = QueueItem::new(&self.item, Some(video)).is_some_and(|item| {
             self.queue
                 .read(cx)
@@ -297,6 +330,8 @@ impl EpisodeList {
 impl EpisodeList {
     fn set_season(&mut self, season: i32, cx: &mut Context<Self>) {
         self.season = season;
+        self.query.clear();
+        self.search.update(cx, |search, cx| search.set_text("", cx));
         self.scroll = ScrollHandle::new();
         cx.notify();
     }
@@ -371,7 +406,46 @@ impl EpisodeList {
 impl Render for EpisodeList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown();
-        let count = format!("{} episodes in {}", shown.len(), season_label(self.season));
+        let count = |count: usize, name: &str| {
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{count} {name}{plural}")
+        };
+        let has_videos = !self.videos.is_empty();
+        let totals = has_videos.then(|| {
+            let seasons = count(seasons(&self.videos).len(), "season");
+            format!("{seasons} · {}", count(self.videos.len(), "episode"))
+        });
+        let season = has_videos.then(|| {
+            let watched = shown
+                .iter()
+                .map(|(_, video)| watched_part(video, &self.progress));
+            // `sum` of nothing would be shown as -0.
+            let watched = watched.fold(0., |sum, part| sum + part) / shown.len().max(1) as f32;
+            let in_season = count(shown.len(), "episode");
+            div()
+                .child(
+                    div()
+                        .mt(px(16.))
+                        .flex()
+                        .justify_between()
+                        .gap(px(16.))
+                        .text_size(px(12.))
+                        .child(
+                            div()
+                                .font_weight(theme::MEDIUM)
+                                .text_color(theme::amber_300())
+                                .child(format!("{:.0}% watched", watched * 100.)),
+                        )
+                        .child(
+                            div()
+                                .text_color(theme::zinc_400())
+                                .child(format!("{in_season} in {}", season_label(self.season))),
+                        ),
+                )
+                .child(progress_line(watched, 2.).mt(px(8.)))
+                .child(self.season_row(cx))
+                .child(div().mt(px(12.)).child(self.search.clone()))
+        });
         let header = div()
             .p(px(24.))
             .border_b_1()
@@ -383,19 +457,58 @@ impl Render for EpisodeList {
                     .font_weight(theme::SEMIBOLD)
                     .child("Episodes"),
             )
-            .child(
+            .children(totals.map(|totals| {
                 div()
                     .mt(px(8.))
                     .text_size(px(12.))
                     .text_color(theme::zinc_400())
-                    .child(count),
-            )
-            .child(self.season_row(cx));
+                    .child(totals)
+            }))
+            .children(season);
+        let nothing = shown.is_empty().then(|| {
+            div()
+                .p(px(24.))
+                .text_center()
+                .text_size(px(14.))
+                .text_color(theme::zinc_400())
+                .child(if has_videos {
+                    "No matching episodes."
+                } else {
+                    "This add-on did not supply an episode list."
+                })
+        });
         let rows = shown
             .into_iter()
             .map(|(index, video)| self.row(index, video, cx));
-        let body = div().p(px(8.)).flex().flex_col().children(rows);
+        let body = div()
+            .p(px(8.))
+            .flex()
+            .flex_col()
+            .children(nothing)
+            .children(rows);
         rail("episodes", header, body, &self.scroll, window, cx)
+    }
+}
+
+/// Whether an episode's number or title has the search in it, which is in lower
+/// case.
+fn matches(video: &Video, query: &str) -> bool {
+    let number = video.core.episode.map(|episode| episode.to_string());
+    let name = format!("{} {}", number.unwrap_or_default(), video.title);
+    name.to_lowercase().contains(query)
+}
+
+/// How much of an episode was watched, from 0 to 1.
+fn watched_part(video: &Video, progress: &[WatchProgress]) -> f32 {
+    let row = progress
+        .iter()
+        .find(|row| row.core.video_id == video.core.id);
+    let row = row.map(|row| &row.core);
+    if episode_watch_state(row) == EpisodeWatchState::Watched {
+        1.
+    } else {
+        // Only a watched one is complete.
+        (episode_progress(row) as f32).min(0.99)
     }
 }
 
@@ -416,4 +529,45 @@ pub fn rail(
         .child(header)
         .child(scrollbar((id, 0_usize), scroll, body, window, cx).flex_1())
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::movie_video;
+    use serde_json::json;
+
+    fn episode(number: i32, title: &str) -> Video {
+        let item = json!({ "id": "show", "type": "series", "name": title });
+        let mut video = movie_video(&serde_json::from_value(item).unwrap());
+        video.core.episode = Some(number);
+        video.title = title.into();
+        video
+    }
+
+    #[test]
+    fn a_search_finds_numbers_and_titles() {
+        let video = episode(12, "The Long Way");
+        assert!(matches(&video, ""));
+        assert!(matches(&video, "12"));
+        assert!(matches(&video, "long w"));
+        assert!(matches(&video, "12 the"));
+        assert!(!matches(&video, "13"));
+    }
+
+    #[test]
+    fn only_a_watched_episode_counts_in_full() {
+        let video = episode(1, "One");
+        let row = |position: i64, watched: bool| -> Vec<WatchProgress> {
+            let row = json!({
+                "videoId": video.core.id, "mediaType": "series", "mediaId": "show", "name": "Show",
+                "season": 1, "episode": 1, "positionMs": position, "durationMs": 1000,
+                "watched": watched, "updatedAt": "2026-01-01T00:00:00Z",
+            });
+            vec![serde_json::from_value(row).unwrap()]
+        };
+        assert_eq!(watched_part(&video, &[]), 0.);
+        assert_eq!(watched_part(&video, &row(250, false)), 0.25);
+        assert_eq!(watched_part(&video, &row(0, true)), 1.);
+    }
 }

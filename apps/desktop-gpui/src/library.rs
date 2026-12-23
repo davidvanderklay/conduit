@@ -462,7 +462,7 @@ pub fn released_videos(videos: &[Video], season: Option<i32>) -> Vec<Video> {
 }
 
 /// A movie is its own only video.
-fn movie_video(item: &CatalogItem) -> Video {
+pub fn movie_video(item: &CatalogItem) -> Video {
     Video {
         core: media::Video {
             id: item.id.clone(),
