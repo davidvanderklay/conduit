@@ -2,6 +2,7 @@
 //! as in `apps/web/src/components/progress-view.tsx`.
 
 use crate::{
+    answers,
     api::WatchProgress,
     focus::Press as _,
     home::progress_line,
@@ -18,7 +19,7 @@ use crate::{
 };
 use conduit_core::{
     CatalogItem,
-    media::{ContinueWatchingKind, continue_watching, group_continue_watching},
+    media::{ContinueWatchingKind, Progress, continue_watching, group_continue_watching},
 };
 use gpui::{
     Anchor, App, ClickEvent, Context, Div, Entity, IntoElement, Pixels, Point, Render,
@@ -71,7 +72,9 @@ pub fn cards(library: &Entity<Library>, cx: &mut App) -> Vec<ContinueCard> {
         let (today, now) = (today(), now_ms());
         let cards = grouped.iter().filter_map(|entry| {
             let key = library::key(&catalog_item(entry));
-            let meta = library.meta(&key);
+            let known = library.meta(&key);
+            let last = known.is_none().then(|| answers::last_title(&key)).flatten();
+            let meta = known.or(last.as_ref());
             let watched: HashSet<String> = library
                 .progress(&key)
                 .iter()
@@ -83,11 +86,40 @@ pub fn cards(library: &Entity<Library>, cx: &mut App) -> Vec<ContinueCard> {
             let video = decision
                 .video_index
                 .and_then(|index| meta?.videos.get(index));
-            (decision.kind != ContinueWatchingKind::Completed)
-                .then(|| continue_card(entry, meta, video, decision.kind))
+            if let Some(meta) = known {
+                answers::remember_title(&key, brief(meta, &entry.core, video));
+            }
+            // A poster would soon make way for a better picture.
+            let looking = meta.is_none() && !library.looked_up(&key);
+            (decision.kind != ContinueWatchingKind::Completed).then(|| {
+                let mut card = continue_card(entry, meta, video, decision.kind);
+                if looking {
+                    card.images.clear();
+                }
+                card
+            })
         });
         cards.collect()
     })
+}
+
+/// The part of a title's details that its card takes: pictures, the episode
+/// that was watched and the one that is next.
+fn brief(meta: &Meta, progress: &Progress, next: Option<&Video>) -> Meta {
+    let watched = |video: &Video| {
+        let place = (video.core.season, video.core.episode);
+        video.core.id == progress.video_id || place == (progress.season, progress.episode)
+    };
+    let videos = meta
+        .videos
+        .iter()
+        .filter(|video| watched(video) || next.is_some_and(|next| next.core.id == video.core.id));
+    Meta {
+        poster: meta.poster.clone(),
+        background: meta.background.clone(),
+        videos: videos.cloned().collect(),
+        ..Meta::default()
+    }
 }
 
 pub fn open_menu(
@@ -512,5 +544,38 @@ mod tests {
         assert_eq!(names(None, 1), ["a", "b", "C"]);
         assert_eq!(names(None, 2), ["C", "b", "a"]);
         assert_eq!(names(Some("movie"), 0), ["b", "a"]);
+    }
+
+    #[test]
+    fn what_a_card_keeps_of_a_series_shows_the_same_card() {
+        let raw = json!({
+            "background": "https://a.example/wide.png",
+            "videos": (1..=9).map(|episode| json!({
+                "id": format!("e{episode}"), "season": 1, "episode": episode,
+                "title": format!("Part {episode}"), "released": "2020-01-01",
+            })).collect::<Vec<_>>(),
+        });
+        for watched in [false, true] {
+            let row: WatchProgress = serde_json::from_value(json!({
+                "videoId": "e4", "mediaType": "series", "mediaId": "show", "name": "Show",
+                "season": 1, "episode": 4, "positionMs": 30, "durationMs": 100,
+                "watched": watched, "updatedAt": "2026-01-01T00:00:00Z",
+            }))
+            .unwrap();
+            let meta = crate::meta::normalize_meta(&raw, &catalog_item(&row));
+            let next = &meta.videos[if watched { 4 } else { 3 }];
+            let kept = brief(&meta, &row.core, Some(next));
+            assert_eq!(kept.videos.len(), if watched { 2 } else { 1 });
+            let shown = |meta: &Meta| {
+                let videos = meta.core_videos();
+                let decision =
+                    continue_watching(&row.core, &videos, &today(), now_ms(), &HashSet::new());
+                let video = decision.video_index.map(|index| &meta.videos[index]);
+                let card = continue_card(&row, Some(meta), video, decision.kind);
+                (card.images, card.badge, card.episode, card.title)
+            };
+            assert_eq!(shown(&kept), shown(&meta));
+            assert_eq!(shown(&kept).3.as_deref(), Some(&*next.title));
+        }
     }
 }

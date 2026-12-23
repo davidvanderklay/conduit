@@ -117,6 +117,11 @@ impl Library {
         self.items.as_deref()
     }
 
+    /// Whether the server has answered, with or without success.
+    pub fn answered(&self) -> bool {
+        self.applied > 0
+    }
+
     pub fn error(&self) -> Option<SharedString> {
         self.error.clone()
     }
