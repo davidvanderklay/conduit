@@ -4,6 +4,7 @@ use crate::{
     api::{Addon, Profile},
     continuing::{self, CARD_WIDTH, ContinueCard},
     discover::BrowseTarget,
+    focus::{self, Press as _},
     library::Library,
     meta::catalog_title,
     page::{self, PADDING},
@@ -119,17 +120,17 @@ impl Home {
             let card = &self.continue_cards[index];
             let open = card.open.clone();
             let ahead = open.clone();
-            let dots = menu_button(("continue-menu", index), "continue-card")
+            let menu = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if let Some(card) = this.continue_cards.get(index) {
+                    let (posters, library) = (&this.posters, &this.library);
+                    continuing::open_menu(card, posters, library, event.position(), window, cx);
+                }
+            });
+            let dots = menu_button(("continue-menu", index), "continue-card", menu)
                 .absolute()
                 .right(px(8.))
-                .bottom(px(12.))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(card) = this.continue_cards.get(index) {
-                        let (posters, library) = (&this.posters, &this.library);
-                        continuing::open_menu(card, posters, library, event.position(), window, cx);
-                    }
-                }));
+                .bottom(px(12.));
             continuing::card_view(index, card, cx)
                 .mr(px(GAP))
                 .group("continue-card")
@@ -138,16 +139,17 @@ impl Home {
                         posters.hover(&ahead, *hovered, window, cx);
                     });
                 }))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.posters.update(cx, |_, cx| cx.emit(open.clone()));
                 }))
                 .child(dots)
         });
         let cards: Vec<_> = cards.collect();
         let count = self.continue_cards.len();
+        focus::scrolls_sideways(&self.continue_scroll, cx);
         let cards = strip("continue", &self.continue_scroll, step, shown, count, cards);
         let all = see_all("see-all-continue")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(BrowseTarget::ContinueWatching)));
+            .on_press(cx.listener(|_, _, _, cx| cx.emit(BrowseTarget::ContinueWatching)));
         section("Continue Watching".into(), Some(all), cards)
     }
 
@@ -174,9 +176,10 @@ impl Home {
             cards.collect()
         });
         let id = ("row", index);
+        focus::scrolls_sideways(&row.scroll, cx);
         let posters = strip(id, &row.scroll, step, shown, items.len(), posters);
         let all = (items.len() > columns).then(|| {
-            see_all(("see-all", index)).on_click(cx.listener(move |this, _, _, cx| {
+            see_all(("see-all", index)).on_press(cx.listener(move |this, _, _, cx| {
                 let row = &this.rows[index];
                 cx.emit(BrowseTarget::Catalog {
                     addon: row.addon,
@@ -356,6 +359,9 @@ fn strip(
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .track_scroll(scroll)
+        // Room for the ring around the last line's dots.
+        .pb(px(4.))
+        .mb(px(-4.))
         .child(space(shown.start))
         .children(cards)
         .child(space(count - shown.end))

@@ -82,6 +82,9 @@ These player shortcuts work on desktop and web:
 | [ / ] | Slower or faster |
 | Shift+N | Next episode or queued title |
 
+Outside the player, Tab and Shift+Tab move between buttons, Enter presses one,
+and Escape goes back.
+
 ## Build and contribute
 
 Start with [Contributing](contributing.md) to find work, ask questions, report

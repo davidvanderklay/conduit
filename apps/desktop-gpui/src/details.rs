@@ -6,6 +6,7 @@ use crate::{
     discover::BrowseTarget,
     episodes::{EpisodeList, Picked, rail},
     external_player,
+    focus::{self, Press as _},
     home::progress_line,
     images,
     library::{self, Library},
@@ -147,6 +148,7 @@ pub struct Details {
     streams: Option<Vec<StreamCandidate>>,
     /// Why nothing started by itself.
     message: Option<&'static str>,
+    summary_scroll: ScrollHandle,
     sources_scroll: ScrollHandle,
     resume: Resume,
     /// The last video whose saved source was looked for. Picked again, it lists
@@ -214,6 +216,7 @@ impl Details {
             episode: None,
             streams: None,
             message: None,
+            summary_scroll: ScrollHandle::new(),
             sources_scroll: ScrollHandle::new(),
             resume: Resume::Off,
             auto_selected: None,
@@ -911,7 +914,7 @@ impl Details {
         Some(
             theme::secondary_button("queue-toggle", label)
                 .child(action.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     let item = item.clone();
                     this.queue
                         .update(cx, |queue, cx| queue.apply(action, item, cx));
@@ -932,7 +935,7 @@ impl Details {
             };
             theme::button("play", icon("play", px(16.)).text_color(theme::zinc_950()))
                 .child(label)
-                .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+                .on_press(cx.listener(|this, _, _, cx| this.start(cx)))
         });
         let watched = self
             .progress_for(self.video_id())
@@ -982,7 +985,7 @@ impl Details {
         Some(
             theme::secondary_button("trailer", glyph)
                 .child("Trailer")
-                .on_click(move |_, _, cx| cx.open_url(&trailer)),
+                .on_press(move |_, _, cx| cx.open_url(&trailer)),
         )
     }
 
@@ -1001,7 +1004,7 @@ impl Details {
             theme::secondary_button("library-toggle", glyph)
                 .text_color(color)
                 .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.library
                         .update(cx, |library, cx| library.toggle_saved(&item, cx));
                 })),
@@ -1023,7 +1026,7 @@ impl Details {
         Some(
             theme::secondary_button("watched-toggle", glyph)
                 .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     let (item, videos) = (this.item(), vec![video.clone()]);
                     this.library
                         .update(cx, |library, cx| library.mark(&item, videos, !watched, cx));
@@ -1106,7 +1109,7 @@ impl Details {
             title
                 .id("title")
                 .cursor_pointer()
-                .on_click(browse(BrowseTarget::Search(name), cx)),
+                .on_press(browse(BrowseTarget::Search(name), cx)),
         );
         let Some(meta) = &self.meta else {
             let description = self.open.item.description.clone();
@@ -1196,7 +1199,7 @@ impl Details {
             .when(self.is_series(), |header| {
                 header.child(
                     icon_button("back-to-episodes", "chevron-left")
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_episode(None, cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.choose_episode(None, cx))),
                 )
             })
             .child(
@@ -1232,7 +1235,7 @@ impl Details {
                 .map(|addon| (Some(addon.id.clone()), addon.manifest.name.as_str()));
             let pills = all.chain(each).enumerate().map(|(index, (id, name))| {
                 let selected = id.as_deref() == only.map(|addon| addon.id.as_str());
-                addon_pill(index, name, selected).on_click(cx.listener(move |this, _, _, cx| {
+                addon_pill(index, name, selected).on_press(cx.listener(move |this, _, _, cx| {
                     this.sources_scroll = ScrollHandle::new();
                     let id = id.clone();
                     preferences::update(|preferences| preferences.last_stream_addon_id = id);
@@ -1299,7 +1302,7 @@ impl Details {
                 .child(
                     theme::button("manage-addons", "Manage add-ons")
                         .mt(px(20.))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DetailsEvent::ManageAddons))),
+                        .on_press(cx.listener(|_, _, _, cx| cx.emit(DetailsEvent::ManageAddons))),
                 ),
             ),
             Some(streams) => {
@@ -1340,7 +1343,7 @@ impl Details {
             .rounded_full()
             .tooltip(theme::tip("Refresh sources"))
             .when(!loading, |button| {
-                button.on_click(cx.listener(|this, _, _, cx| {
+                button.on_press(cx.listener(|this, _, _, cx| {
                     this.message = None;
                     this.load_streams(cx);
                     cx.notify();
@@ -1378,7 +1381,7 @@ impl Details {
         let external = external.map(|url| {
             side_button("open-externally", "monitor-play")
                 .tooltip(theme::tip("Open in external player"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_externally(&url, cx);
                 }))
@@ -1419,8 +1422,8 @@ impl Details {
             });
         let candidate = candidate.clone();
         match link {
-            Some(link) => row.on_click(move |_, _, cx| cx.open_url(&link)),
-            None if playable => row.on_click(cx.listener(move |this, _, _, cx| {
+            Some(link) => row.on_press(move |_, _, cx| cx.open_url(&link)),
+            None if playable => row.on_press(cx.listener(move |this, _, _, cx| {
                 this.play(&candidate, StartedBy::Click, cx);
             })),
             None => row,
@@ -1436,6 +1439,7 @@ impl Focusable for Details {
 
 impl Render for Details {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::scrolls_down(&self.summary_scroll, cx);
         let page = div()
             .id("details")
             .key_context("Details")
@@ -1502,6 +1506,7 @@ impl Render for Details {
                         .flex_1()
                         .min_w_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.summary_scroll)
                         .px(px(20.))
                         // Below the back button.
                         .pt(px(64.))
@@ -1526,7 +1531,7 @@ impl Render for Details {
                 .absolute()
                 .top(px(20.))
                 .left(px(20.))
-                .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.back(cx))),
         )
     }
 }
@@ -1750,7 +1755,7 @@ fn chips(
             .cursor_pointer()
             .hover(|chip| chip.bg(theme::amber_400()).text_color(theme::zinc_950()))
             .child(name.clone())
-            .on_click(browse(target(name), cx))
+            .on_press(browse(target(name), cx))
     });
     let line = div().h(px(CHIP)).overflow_hidden().flex().flex_wrap();
     (!names.is_empty()).then(|| credit(label, line.gap(px(6.)).children(chips)))

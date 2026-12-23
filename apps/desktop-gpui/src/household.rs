@@ -2,6 +2,7 @@
 
 use crate::{
     api::Api,
+    focus::Press as _,
     input::{Kind, Submitted, TextField},
     theme::{self, icon},
 };
@@ -130,11 +131,11 @@ impl Render for HouseholdSetup {
                             .child(
                                 theme::button("create-household", label)
                                     .when(busy, |button| button.opacity(0.5).cursor_default())
-                                    .on_click(
+                                    .on_press(
                                         cx.listener(|this, _, window, cx| this.submit(window, cx)),
                                     ),
                             )
-                            .child(theme::ghost_button("sign-out", "Log out").on_click(
+                            .child(theme::ghost_button("sign-out", "Log out").on_press(
                                 cx.listener(|_, _, _, cx| cx.emit(HouseholdEvent::SignOut)),
                             )),
                     ),

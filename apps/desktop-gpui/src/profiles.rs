@@ -4,6 +4,7 @@
 use crate::{
     addon_source::{Action, Choice, Outcome, Subject, new_profile_fields},
     api::{Accounts, Api, Profile, ProfileValues},
+    focus::{self, Press as _},
     images::artwork,
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
@@ -245,7 +246,7 @@ impl ProfileMenu {
                 row.border_color(gpui::transparent_black())
                     .hover(|row| row.border_color(theme::zinc_800()).bg(theme::zinc_900()))
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(&id, cx)))
+            .on_press(cx.listener(move |this, _, _, cx| this.choose(&id, cx)))
             .child(avatar(profile, 40., 14.))
             .child(
                 div()
@@ -274,6 +275,7 @@ impl Focusable for ProfileMenu {
 
 impl Render for ProfileMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let profiles = &self.accounts.profiles;
         let others = profiles.iter().filter(|p| p.id != self.active.id);
         let short: Vec<_> = std::iter::once(&*self.active)
@@ -334,7 +336,7 @@ impl Render for ProfileMenu {
                 .font_weight(theme::SEMIBOLD)
                 .text_color(theme::zinc_400())
                 .hover(|button| button.bg(theme::zinc_900()).text_color(theme::zinc_200()))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.show_all = !this.show_all;
                     cx.notify();
                 }))
@@ -344,7 +346,7 @@ impl Render for ProfileMenu {
             .mt(px(8.))
             .rounded(px(16.))
             .p(px(9.))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(MenuEvent::Create)));
+            .on_press(cx.listener(|_, _, _, cx| cx.emit(MenuEvent::Create)));
         let action = |id: &'static str, label: &'static str, event: fn() -> MenuEvent| {
             div()
                 .id(id)
@@ -366,7 +368,7 @@ impl Render for ProfileMenu {
                         .group_hover("action", |icon| icon.text_color(theme::white())),
                 )
                 .child(label)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
+                .on_press(cx.listener(move |_, _, _, cx| cx.emit(event())))
         };
         div()
             .key_context("Menu")
@@ -559,7 +561,7 @@ impl AvatarPicker {
         let default = self.gradient.as_ref().map(|id| {
             self.swatch("default-color", chosen.is_none())
                 .bg(gradient(id))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.color = None;
                     this.custom = false;
                     cx.notify();
@@ -568,7 +570,7 @@ impl AvatarPicker {
         let colors = COLORS.map(|color| {
             self.swatch(color, chosen.is_some_and(|c| c.eq_ignore_ascii_case(color)))
                 .bg(parse_color(color).expect("a valid color"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.color = Some(color.into());
                     this.custom = false;
                     cx.notify();
@@ -583,7 +585,7 @@ impl AvatarPicker {
                     .border_color(theme::zinc_700())
                     .hover(|swatch| swatch.border_color(alpha(theme::amber_400(), 0.7))),
             })
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_press(cx.listener(|this, _, window, cx| {
                 this.custom = true;
                 let color = this.color.clone().unwrap_or_default();
                 this.code.update(cx, |code, cx| code.set_text(color, cx));
@@ -635,7 +637,7 @@ impl Render for AvatarPicker {
                         tab.text_color(theme::zinc_400())
                     }
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.picture = picture;
                     cx.notify();
                 }))
@@ -811,7 +813,7 @@ impl CreateProfile {
                     .items_center()
                     .gap(px(16.))
                     .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.is_kids = !this.is_kids;
                         cx.notify();
                     }))
@@ -844,6 +846,7 @@ impl Focusable for CreateProfile {
 
 impl Render for CreateProfile {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let ready = !self.pending && !self.name.read(cx).text().trim().is_empty();
         let heading = div()
             .flex()
@@ -883,7 +886,7 @@ impl Render for CreateProfile {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::zinc_900()))
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                    .on_press(cx.listener(|this, _, _, cx| this.close(cx)))
                     .child(icon("x", px(18.)).text_color(theme::zinc_400())),
             );
         let label = if self.pending {
@@ -900,7 +903,7 @@ impl Render for CreateProfile {
             .border_color(theme::zinc_800())
             .child(
                 theme::ghost_button("cancel", "Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    .on_press(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .child(
                 theme::button(
@@ -909,7 +912,7 @@ impl Render for CreateProfile {
                 )
                 .child(label)
                 .when(!ready, |button| button.opacity(0.5).cursor_default())
-                .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.submit(cx))),
             );
         let dialog = div()
             .key_context("Menu")

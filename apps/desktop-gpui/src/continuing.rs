@@ -3,6 +3,7 @@
 
 use crate::{
     api::WatchProgress,
+    focus::Press as _,
     home::progress_line,
     images::{self, artwork},
     library::{self, Library},
@@ -359,15 +360,17 @@ impl ContinuePage {
         let card = &self.cards[index];
         let open = card.open.clone();
         let ahead = open.clone();
-        let dots = menu_button("menu", "poster").on_click(cx.listener(
-            move |this, event: &ClickEvent, window, cx| {
+        let dots = menu_button(
+            "menu",
+            "poster",
+            cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if let Some(card) = this.cards.get(index) {
                     let (posters, library) = (&this.posters, &this.library);
                     open_menu(card, posters, library, event.position(), window, cx);
                 }
-            },
-        ));
+            }),
+        );
         let badge = div()
             .h(px(BADGE_LINE))
             .truncate()
@@ -390,9 +393,12 @@ impl ContinuePage {
                 posters.hover(&ahead, *hovered, window, cx);
             });
         }))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.posters.update(cx, |_, cx| cx.emit(open.clone()));
-        }))
+        .on_press_picture(
+            width * 1.5,
+            cx.listener(move |this, _, _, cx| {
+                this.posters.update(cx, |_, cx| cx.emit(open.clone()));
+            }),
+        )
     }
 }
 

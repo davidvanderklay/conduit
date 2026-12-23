@@ -4,6 +4,7 @@
 use crate::{
     addon_source::{self, Outcome, Subject},
     api::{Accounts, Addon, Api, Profile},
+    focus::Press as _,
     images,
     input::{Kind, Submitted, TextField},
     page::{self, PADDING},
@@ -221,7 +222,7 @@ impl AddonsPage {
                 }
                 switch
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.update(&id, json!({ "enabled": !enabled }), cx);
                     }))
             });
@@ -268,18 +269,18 @@ impl AddonsPage {
                         .gap(px(4.))
                         .child(
                             arrow("move-up", "arrow-up", up.is_some())
-                                .when_some(up, |button, up| button.on_click(up)),
+                                .when_some(up, |button, up| button.on_press(up)),
                         )
                         .child(
                             arrow("move-down", "arrow-down", down.is_some())
-                                .when_some(down, |button, down| button.on_click(down)),
+                                .when_some(down, |button, down| button.on_press(down)),
                         )
                         .child(switch)
                         .child(
                             theme::icon_button(("uninstall", index), trash, !self.busy)
                                 .group("uninstall")
                                 .when(!self.busy, |button| {
-                                    button.on_click(cx.listener(move |this, _, window, cx| {
+                                    button.on_press(cx.listener(move |this, _, window, cx| {
                                         this.uninstall(index, window, cx);
                                     }))
                                 }),
@@ -361,7 +362,7 @@ impl Render for AddonsPage {
                             "Install"
                         })
                         .when(self.installing, |button| button.opacity(0.5))
-                        .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.install(cx))),
                     ),
             )
             .children(self.install_error.as_ref().map(|e| problem(e).mt(px(12.))));
@@ -374,7 +375,7 @@ impl Render for AddonsPage {
             if self.busy {
                 return button.opacity(0.5);
             }
-            button.on_click(cx.listener(|this, _, _, cx| this.sync(cx)))
+            button.on_press(cx.listener(|this, _, _, cx| this.sync(cx)))
         });
         let rows = self.addons.iter().enumerate();
         let rows: Vec<_> = rows

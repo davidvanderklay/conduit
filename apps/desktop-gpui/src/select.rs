@@ -1,6 +1,7 @@
 //! A dropdown, like `apps/web/src/components/ui/select.tsx`.
 
 use crate::{
+    focus::Press as _,
     menu,
     theme::{self, icon},
 };
@@ -66,7 +67,7 @@ pub fn select(
             field
                 .cursor_pointer()
                 .hover(|field| field.border_color(theme::zinc_700()))
-                .on_click(move |_, window, cx| open(window, cx))
+                .on_press(move |_, window, cx| open(window, cx))
         })
         .child(
             canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})

@@ -19,6 +19,7 @@ mod details;
 mod discover;
 mod episodes;
 mod external_player;
+mod focus;
 mod home;
 mod household;
 mod images;
@@ -60,6 +61,7 @@ mod up_next;
 mod updates;
 mod video;
 
+use crate::focus::Press as _;
 use addons_page::{AddonsEvent, AddonsPage};
 use anyhow::Result;
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
@@ -212,6 +214,8 @@ struct Checkpoints {
 
 impl Conduit {
     fn new(start: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.on_focus_lost(window, |_, window, cx| focus::lost(window, cx))
+            .detach();
         let mut app = Self {
             app_update: cx.new(AppUpdate::new),
             page: Page::Loading,
@@ -1239,7 +1243,7 @@ impl Conduit {
                         buttons.child(
                             header_button("fullscreen", fullscreen.0)
                                 .tooltip(theme::tip(fullscreen.1))
-                                .on_click(|_, window, _| window.toggle_fullscreen()),
+                                .on_press(|_, window, _| window.toggle_fullscreen()),
                         )
                     })
                     .children((queued > 0).then(|| {
@@ -1252,19 +1256,19 @@ impl Conduit {
                             .rounded(px(12.))
                             .cursor_pointer()
                             .hover(|button| button.bg(theme::zinc_900()))
-                            .on_click(
+                            .on_press(
                                 cx.listener(|this, _, window, cx| this.open_queue(window, cx)),
                             )
                             .child(queue_panel::queue_icon(queued, 18., theme::zinc_400()))
                     }))
                     .child({
                         let active = account.party.read(cx).status().is_some();
-                        party_dialog::button(active).on_click(
+                        party_dialog::button(active).on_press(
                             cx.listener(|this, _, window, cx| this.open_party_dialog(window, cx)),
                         )
                     })
                     .child(
-                        profiles::trigger(&account.profile, self.profile_menu.is_some()).on_click(
+                        profiles::trigger(&account.profile, self.profile_menu.is_some()).on_press(
                             cx.listener(|this, _, window, cx| this.open_profile_menu(window, cx)),
                         ),
                     )
@@ -1272,13 +1276,13 @@ impl Conduit {
                         let address = format!("{}/admin", account.api.server());
                         header_button("administration", "shield")
                             .tooltip(theme::tip("Instance administration"))
-                            .on_click(move |_, _, cx| cx.open_url(&address))
+                            .on_press(move |_, _, cx| cx.open_url(&address))
                     })),
             );
         let outdated = account.updates.read(cx).server_is_outdated().then(|| {
             let details = div()
                 .id("server-outdated")
-                .on_click(cx.listener(|this, _, window, cx| this.navigate(UPDATES, window, cx)));
+                .on_press(cx.listener(|this, _, window, cx| this.navigate(UPDATES, window, cx)));
             updates::outdated_banner(details)
         });
         let hovered = self.hovered;
@@ -1345,7 +1349,7 @@ impl Conduit {
                         .text_color(theme::white())
                         .child(count.to_string())
                 }))
-                .on_click(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)))
+                .on_press(cx.listener(move |this, _, window, cx| this.navigate(index, window, cx)))
         });
         let sidebar = div()
             .w(px(theme::SIDEBAR))
@@ -1393,7 +1397,7 @@ impl Conduit {
                         .id("queue-backdrop")
                         .absolute()
                         .inset_0()
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_press(cx.listener(|this, _, _, cx| {
                             this.queue_panel = None;
                             cx.notify();
                         })),
@@ -1468,6 +1472,7 @@ impl Conduit {
 
 impl Render for Conduit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::begin_frame(cx);
         let page = if let Some(player) = &self.player {
             player.clone().into_any_element()
         } else if let Some(details) = &self.details {
@@ -1606,10 +1611,16 @@ fn main() {
             queue_panel::bind_keys(cx);
             menu::bind_keys(cx);
             prompt::install(cx);
-            cx.intercept_keystrokes(|event, _, _| {
+            cx.intercept_keystrokes(|event, window, cx| {
+                let modifiers = event.keystroke.modifiers;
                 // The player sends an empty key to hide the mouse cursor.
                 if !event.keystroke.key.is_empty() {
                     up_next::note_input();
+                }
+                let shift = gpui::Modifiers::shift();
+                if event.keystroke.key == "tab" && (!modifiers.modified() || modifiers == shift) {
+                    focus::step(modifiers.shift, window, cx);
+                    cx.stop_propagation();
                 }
             })
             .detach();

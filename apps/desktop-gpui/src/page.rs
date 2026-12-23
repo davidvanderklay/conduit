@@ -1,6 +1,7 @@
 //! What the pages have in common, as in `apps/web/src/components/ui`.
 
 use crate::{
+    focus::Press as _,
     scrollbar::gutter,
     theme::{self, alpha, icon},
 };
@@ -60,7 +61,7 @@ pub fn turner(
     let button = |id, name, page: Option<usize>| {
         turn_button(id, name, page.is_none()).when_some(page, |button, page| {
             let turn = turn.clone();
-            button.on_click(move |_, window, cx| turn(&page, window, cx))
+            button.on_press(move |_, window, cx| turn(&page, window, cx))
         })
     };
     let next = Some(page + 1).filter(|page| *page < pages);

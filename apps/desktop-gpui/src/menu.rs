@@ -2,6 +2,7 @@
 //! and the window draws it above every page.
 
 use crate::{
+    focus::{self, Press as _},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
 };
@@ -151,6 +152,7 @@ pub fn observe<T: 'static>(cx: &mut Context<T>) {
 /// The open menu. Anything pressed outside only closes it.
 pub fn layer(window: &mut Window, cx: &mut App) -> Option<Div> {
     let menu = cx.try_global::<Current>()?.0.clone()?;
+    focus::modal(&menu.focus, cx);
     let rows = menu.items.iter().enumerate().map(|(index, item)| {
         let select = item.select.clone();
         let (color, hovered) = if item.destructive {
@@ -176,7 +178,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<Div> {
                 }
                 row.cursor_pointer()
                     .hover(move |row| row.bg(hovered))
-                    .on_click(move |_, window, cx| {
+                    .on_press(move |_, window, cx| {
                         close(window, cx);
                         select(window, cx);
                     })
@@ -226,6 +228,11 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<Div> {
             .key_context("Menu")
             .track_focus(&menu.focus)
             .on_action(|_: &Dismiss, window, cx| close(window, cx))
+            .on_key_down(|event, window, cx| match event.keystroke.key.as_str() {
+                "down" => focus::step(false, window, cx),
+                "up" => focus::step(true, window, cx),
+                _ => {}
+            })
             .on_mouse_down(MouseButton::Left, outside)
             .on_mouse_down(MouseButton::Right, outside)
             .child(

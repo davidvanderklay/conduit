@@ -258,7 +258,7 @@ impl TextField {
         true
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // These keys belong to the input method while it composes.
         if self.composing.is_some() {
             return;
@@ -270,8 +270,6 @@ impl TextField {
         let key = event.keystroke.key.as_str();
         match key {
             "enter" => cx.emit(Submitted),
-            "tab" if modifiers.shift => window.focus_prev(cx),
-            "tab" => window.focus_next(cx),
             "escape" if self.kind == Kind::Search && !self.text.is_empty() => {
                 self.set_text("", cx);
             }

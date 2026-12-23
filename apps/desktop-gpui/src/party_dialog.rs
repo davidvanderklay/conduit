@@ -3,6 +3,7 @@
 
 use crate::{
     api::Api,
+    focus::{self, Press as _},
     images::artwork,
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
@@ -337,7 +338,7 @@ impl PartyDialog {
             let glyph = icon(glyph, px(16.)).text_color(theme::zinc_950());
             self.waiting(theme::button("invite", glyph).child(label))
                 .font_weight(theme::SEMIBOLD)
-                .on_click(cx.listener(move |this, _, _, cx| match url.clone() {
+                .on_press(cx.listener(move |this, _, _, cx| match url.clone() {
                     Some(url) => this.copy(url, cx),
                     None => this.invite(id.clone(), cx),
                 }))
@@ -358,7 +359,7 @@ impl PartyDialog {
                 20.,
                 theme::red_300(),
             ))
-            .on_click(cx.listener(move |this, _, _, cx| this.leave(id.clone(), host, cx)));
+            .on_press(cx.listener(move |this, _, _, cx| this.leave(id.clone(), host, cx)));
         div()
             .flex_none()
             .mx(px(24.))
@@ -406,7 +407,7 @@ impl PartyDialog {
                     .child(line(detail, 12., 16., detail_color).mt(px(4.))),
             )
             .children(chosen.then(|| icon("check", px(16.)).text_color(color)))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 this.shared = shared;
                 cx.notify();
             }))
@@ -417,7 +418,7 @@ impl PartyDialog {
         let start = theme::button("start-party", "Start party")
             .mt(px(16.))
             .font_weight(theme::SEMIBOLD)
-            .on_click(cx.listener(|this, _, _, cx| this.start(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.start(cx)));
         let joinable = self.parties.iter().enumerate();
         let parties = joinable.map(|(index, party)| {
             let id = party.id.clone();
@@ -435,7 +436,7 @@ impl PartyDialog {
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::zinc_900()))
                 .child(line("Join", 12., 16., theme::white()))
-                .on_click(cx.listener(move |this, _, _, cx| this.join(id.clone(), true, cx)));
+                .on_press(cx.listener(move |this, _, _, cx| this.join(id.clone(), true, cx)));
             div()
                 .mt(px(16.))
                 .pt(px(16.))
@@ -463,7 +464,7 @@ impl PartyDialog {
             .when(empty || self.request.is_some(), |button| {
                 button.opacity(0.4).cursor_default()
             })
-            .on_click(cx.listener(|this, _, _, cx| this.accept(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.accept(cx)));
         div()
             .flex()
             .flex_col()
@@ -526,7 +527,7 @@ impl PartyDialog {
                     .flex_1()
                     .font_weight(theme::SEMIBOLD),
             )
-            .child(close.on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))))
+            .child(close.on_press(cx.listener(|_, _, _, cx| cx.emit(Closed))))
     }
 
     /// "Working…" and what went wrong.
@@ -558,6 +559,7 @@ impl Focusable for PartyDialog {
 
 impl Render for PartyDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let current = self.party.read(cx).status().cloned();
         let content = match &current {
             Some(current) => self.current(current),

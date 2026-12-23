@@ -2,6 +2,7 @@
 //! Escape or a click outside answers with its last button.
 
 use crate::{
+    focus::{self, Press as _},
     menu::Dismiss,
     theme::{self, alpha},
 };
@@ -59,6 +60,7 @@ impl Focusable for Prompt {
 
 impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let last = self.answers.len() - 1;
         let answers = self.answers.iter().enumerate().map(|(index, label)| {
             let button = if index == last {
@@ -70,7 +72,7 @@ impl Render for Prompt {
             } else {
                 theme::secondary_button(("answer", index), label.clone())
             };
-            button.on_click(cx.listener(move |this, _, window, cx| this.answer(index, window, cx)))
+            button.on_press(cx.listener(move |this, _, window, cx| this.answer(index, window, cx)))
         });
         let mut answers: Vec<_> = answers.collect();
         answers.reverse();
