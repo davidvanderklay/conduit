@@ -310,11 +310,18 @@ flatpak run media.conduit.desktop
 Tagged releases publish a signed OSTree repository through GitHub Pages. The
 workflow restores the previous repository from the dedicated `flatpak-repo`
 branch, appends the new release, validates signatures and AppStream metadata,
-then pushes the history and calls the shared Pages publisher. That publisher
-combines current documentation from `main` with the current `flatpak-repo`
-snapshot and deploys them atomically. Docs live under `/conduit/docs/`; the
-Flatpak repository, descriptor, and signing-key URLs retain their existing paths.
-The branch is workflow-owned: do not edit it manually, delete it, or force-push it.
+then pushes the history and starts the shared Pages publisher as a run of its
+own. That publisher combines current documentation from `main` with the current
+`flatpak-repo` snapshot, deploys them atomically, and fails if the site does not
+serve that snapshot afterwards. Run it again in that case. Docs live under
+`/conduit/docs/`; the Flatpak repository, descriptor, and signing-key URLs retain
+their existing paths. The branch is workflow-owned: do not edit it manually,
+delete it, or force-push it.
+
+GitHub Pages allows 1 GB, so each release keeps only the last three versions of
+Stable and of Nightly. Older installations still update to the newest version,
+but nobody can install a removed one from the repository. Its bundle stays on
+the GitHub release.
 
 Documentation pushes and desktop releases share one publishing lock. The
 publisher fetches both branches after acquiring it, so a queued run does not

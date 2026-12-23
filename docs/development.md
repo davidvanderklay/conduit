@@ -366,7 +366,7 @@ assembling Pages preserves Flatpak files. Links to source files outside `docs/`
 should use GitHub URLs, because those files are not part of the site.
 
 `.github/workflows/pages.yml` is the only Pages publisher. Documentation changes
-on `main` trigger it; desktop releases call it after updating the signed
+on `main` trigger it; desktop releases start it after updating the signed
 `flatpak-repo` branch. It can also be run manually. One concurrency group covers
 the checkout, build, and deployment. Each run reads current `main` and
 `flatpak-repo`, builds docs under `/conduit/docs/`, and preserves Flatpak files

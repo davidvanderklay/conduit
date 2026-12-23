@@ -21,8 +21,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 # All desktop tags share the signed Flatpak repository history.
 concurrency:
@@ -205,10 +203,14 @@ jobs:
           printf '%s\n' "$GPG_KEY_ID" \
             > flatpak-site/conduit-flatpak-signing-key.txt
 
+          # Keeps the last three versions of each branch, because GitHub Pages
+          # allows 1 GB. Older installations still update to the newest one.
           flatpak build-update-repo \
             --gpg-sign="$GPG_KEY_ID" \
             --gpg-homedir="${HOME}/.gnupg" \
             --generate-static-deltas \
+            --prune \
+            --prune-depth=2 \
             --title="Conduit" \
             --comment="Self-hosted film and television client" \
             --description="Signed releases of the Conduit desktop application" \
@@ -389,10 +391,19 @@ jobs:
           done
 
   publish-pages:
-    name: Publish documentation and Flatpak
+    name: Start publishing documentation and Flatpak
     if: github.event_name == 'push'
     needs: [linux-flatpak]
-    uses: ./.github/workflows/pages.yml
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # A run of its own: GitHub Pages reports success but changes nothing when a
+      # tag deploys a commit that main has deployed already.
+      # https://github.com/actions/deploy-pages/issues/383
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   update-feed:
     if: github.event_name == 'push'

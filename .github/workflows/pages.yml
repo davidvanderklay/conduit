@@ -9,8 +9,8 @@ on:
       - requirements-docs.txt
       - scripts/pages_site.py
       - .github/workflows/pages.yml
+  # The desktop release starts it this way.
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -58,3 +58,18 @@ jobs:
       - name: Deploy combined site atomically
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # GitHub can report success without publishing anything.
+      - name: Check that the site has the current Flatpak repository
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for attempt in {1..20}; do
+            if curl --fail --silent --show-error --location \
+              --output served-summary "${PAGE_URL%/}/repo/summary?run=$GITHUB_RUN_ID-$attempt" &&
+              cmp served-summary pages-site/repo/summary; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The site still has an older Flatpak repository. Run this workflow again."
+          exit 1
