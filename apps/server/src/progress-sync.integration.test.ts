@@ -197,6 +197,51 @@ describe("incremental progress protocol", () => {
     expect(invalid.statusCode).toBe(400)
   })
 
+  it("removes titles that were saved through the older route", async () => {
+    const save = async (videoId: string, episode: number) => {
+      const response = await app.inject({
+        method: "PUT",
+        url: `/v1/profiles/${profileId}/progress/${encodeURIComponent(videoId)}`,
+        payload: {
+          mediaType: "series",
+          mediaId: "phone-show",
+          name: "Show",
+          season: 1,
+          episode,
+          positionMs: 30_000,
+          durationMs: 60_000,
+          watched: false,
+        },
+      })
+      expect(response.statusCode, response.body).toBeLessThan(300)
+    }
+    const videos = async (view: string) => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/v1/profiles/${profileId}/progress?view=${view}`,
+      })
+      const items: Array<{ mediaId: string; videoId: string }> = response.json().items
+      return items.flatMap((item) => (item.mediaId === "phone-show" ? [item.videoId] : [])).sort()
+    }
+    const identity = {
+      mediaType: "series",
+      mediaId: "phone-show",
+      videoId: "phone-show:1:1",
+      season: 1,
+      episode: 1,
+    }
+    await save("phone-show:1:1", 1)
+    await save("phone-show:1:2", 2)
+    expect(await videos("continue")).toHaveLength(1)
+    await operation("20000000-0000-4000-8000-000000000001", { type: "dismissTitle", identity })
+    expect(await videos("continue")).toEqual([])
+    expect(await videos("status")).toEqual(["phone-show:1:1", "phone-show:1:2"])
+    await operation("20000000-0000-4000-8000-000000000002", { type: "deleteEpisode", identity })
+    expect(await videos("status")).toEqual(["phone-show:1:2"])
+    await operation("20000000-0000-4000-8000-000000000003", { type: "deleteTitle", identity })
+    expect(await videos("status")).toEqual([])
+  })
+
   async function operation(operationId: string, operation: Record<string, unknown>) {
     const response = await app.inject({
       method: "POST",
