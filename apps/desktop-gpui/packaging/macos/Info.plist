@@ -5,7 +5,7 @@
 	<key>CFBundleIdentifier</key>
 	<string>media.conduit.desktop</string>
 	<key>CFBundleName</key>
-	<string>Conduit</string>
+	<string>conduit</string>
 	<key>CFBundleExecutable</key>
 	<string>conduit</string>
 	<key>CFBundleIconFile</key>
@@ -29,6 +29,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Conduit connects to your server and add-ons on your local network.</string>
+	<string>conduit connects to your server and add-ons on your local network.</string>
 </dict>
 </plist>

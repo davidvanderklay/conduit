@@ -15,7 +15,7 @@ ManifestDPIAware true
 !include LogicLib.nsh
 !include FileFunc.nsh
 
-!define NAME "Conduit"
+!define NAME "conduit"
 ; What electron-builder makes out of the name media.conduit.desktop.
 !define ID "bbc8e518-6307-5d3a-a652-17798c6a6943"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
@@ -76,7 +76,7 @@ FunctionEnd
     IntOp $0 $0 + 1
     ${If} $Updated != 1
     ${OrIf} $0 >= 30
-      ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close Conduit to continue." /SD IDCANCEL IDCANCEL`
+      ${If} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close ${NAME} to continue." /SD IDCANCEL IDCANCEL`
         SetErrorLevel 1
         Quit
       ${EndIf}
@@ -119,6 +119,9 @@ Section
   File "${PROGRAMS}\libmpv-2.dll"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
+  ; 0.1.7 wrote them with a capital, which writing to them again does not change.
+  Rename "$SMPROGRAMS\Conduit.lnk" "$SMPROGRAMS\${NAME}.lnk"
+  Rename "$DESKTOP\Conduit.lnk" "$DESKTOP\${NAME}.lnk"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\conduit.exe"
   ; Whoever deleted it does not get it back with every update.
   ${If} $Updated != 1

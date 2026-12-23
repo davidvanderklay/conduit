@@ -36,12 +36,12 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
     ]);
     cx.set_menus([
-        Menu::new("Conduit").items([
-            MenuItem::action("Hide Conduit", Hide),
+        Menu::new("conduit").items([
+            MenuItem::action("Hide conduit", Hide),
             MenuItem::action("Hide Others", HideOthers),
             MenuItem::action("Show All", ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Quit Conduit", Quit),
+            MenuItem::action("Quit conduit", Quit),
         ]),
         Menu::new("Edit").items([
             MenuItem::os_action("Cut", Cut, OsAction::Cut),

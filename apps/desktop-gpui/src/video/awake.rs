@@ -48,7 +48,7 @@ impl Awake {
 }
 
 fn inhibit(desktop: &Connection) -> zbus::Result<u32> {
-    let reply = call(desktop, "Inhibit", &("Conduit", "Playing a video"))?;
+    let reply = call(desktop, "Inhibit", &("conduit", "Playing a video"))?;
     reply.body().deserialize()
 }
 
