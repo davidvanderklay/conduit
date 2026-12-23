@@ -54,7 +54,7 @@ internal class ScreenFade<T>(screen: T, private var live: GraphicsLayer, private
 
     suspend fun run() {
         if (last == null) return
-        animate(0f, 1f, animationSpec = tween(FadeMillis)) { value, _ -> progress = value }
+        animate(0f, 1f, animationSpec = tween(ScreenFadeMillis)) { value, _ -> progress = value }
         last = null
     }
 

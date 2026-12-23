@@ -1553,7 +1553,7 @@ private fun AppShell(
         androidx.compose.animation.AnimatedVisibility(
             initialLoading,
             enter = androidx.compose.animation.EnterTransition.None,
-            exit = androidx.compose.animation.fadeOut(fadeSpec()),
+            exit = androidx.compose.animation.fadeOut(fadeSpec(ScreenFadeMillis)),
         ) {
             Surface(
                 onClick = {},
@@ -1795,31 +1795,31 @@ private fun DestinationContent(
             key(title) {
                 // The empty pointer input keeps taps from reaching the page below while it is still there.
                 Box(with(fade) { Modifier.zIndex(1f).fillMaxSize().pointerInput(Unit) {}.leaving(background) }) {
-                MediaDetailsScreen(
-                    item = selectedMedia,
-                    initialVideoId = selectedVideoId,
-                    returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
-                    openMode = selectedMediaOpenMode,
-                    addons = profileSync.snapshot?.addons.orEmpty(),
-                    api = api,
-                    progressOutbox = progressOutbox,
-                    profile = activeProfile,
-                    snapshot = profileSync.snapshot,
-                    baseUrl = state.endpoint!!.baseUrl,
-                    token = account.session.token,
-                    accountId = account.bootstrap.user?.email ?: account.session.token,
-                    preferences = preferences,
-                    onPreferencesChanged = onPreferencesChanged,
-                    onProgressChanged = onPlaybackProgressChanged,
-                    onMutation = onProfileMutation,
-                    onBrowse = onBrowse,
-                    onPlayQueueItem = onSelectQueuedItem,
-                    onReturnToPlayer = onReturnToPlayer,
-                    onBack = onCloseMedia,
-                    onInteractiveBack = onInteractiveCloseMedia,
-                    onBackCancelled = onCancelInteractiveCloseMedia,
-                    playbackSession = playbackSession,
-                )
+                    MediaDetailsScreen(
+                        item = selectedMedia,
+                        initialVideoId = selectedVideoId,
+                        returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
+                        openMode = selectedMediaOpenMode,
+                        addons = profileSync.snapshot?.addons.orEmpty(),
+                        api = api,
+                        progressOutbox = progressOutbox,
+                        profile = activeProfile,
+                        snapshot = profileSync.snapshot,
+                        baseUrl = state.endpoint!!.baseUrl,
+                        token = account.session.token,
+                        accountId = account.bootstrap.user?.email ?: account.session.token,
+                        preferences = preferences,
+                        onPreferencesChanged = onPreferencesChanged,
+                        onProgressChanged = onPlaybackProgressChanged,
+                        onMutation = onProfileMutation,
+                        onBrowse = onBrowse,
+                        onPlayQueueItem = onSelectQueuedItem,
+                        onReturnToPlayer = onReturnToPlayer,
+                        onBack = onCloseMedia,
+                        onInteractiveBack = onInteractiveCloseMedia,
+                        onBackCancelled = onCancelInteractiveCloseMedia,
+                        playbackSession = playbackSession,
+                    )
                 }
             }
         }

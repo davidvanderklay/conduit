@@ -356,7 +356,7 @@ profile and continue-watching refreshes stop when the application is inactive;
 failed profile refreshes back off to at most sixteen minutes. Authentication
 failures preserve queued progress edits without consuming retry attempts.
 The app's Reduce animations preference and the operating system motion setting
-both disable optional shared transitions. Screen readers keep player controls
+both disable optional shared transitions and fades. Screen readers keep player controls
 from automatically hiding. Shared loading indicators are stationary.
 
 New offline-state labels and library/history labels use Compose resources.
