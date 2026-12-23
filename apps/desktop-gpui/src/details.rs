@@ -136,6 +136,9 @@ pub struct Details {
     message: Option<&'static str>,
     sources_scroll: ScrollHandle,
     resume: Resume,
+    /// The last video whose saved source was looked for. Picked again, it lists
+    /// its sources, or there would be no way to change it.
+    auto_selected: Option<String>,
     /// The source being played. The next video prefers one like it.
     playing: Option<StreamCandidate>,
     /// Counts automatic starts, so a canceled one does not start late.
@@ -163,14 +166,6 @@ impl Details {
             }
         })
         .detach();
-        let resume = if open.start == Start::Saved && preferences::get().auto_select_saved_streams {
-            Resume::Finding {
-                failed: None,
-                clicked: false,
-            }
-        } else {
-            Resume::Off
-        };
         let episodes =
             cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), library.clone(), cx));
         cx.subscribe(&episodes, |this, _, Picked(index), cx| {
@@ -198,11 +193,15 @@ impl Details {
             streams: None,
             message: None,
             sources_scroll: ScrollHandle::new(),
-            resume,
+            resume: Resume::Off,
+            auto_selected: None,
             playing: None,
             transition: 0,
             starting: false,
         };
+        if !details.is_series() || details.open.video_id.is_some() {
+            details.auto_select();
+        }
         details.load(cx);
         details
     }
@@ -241,6 +240,23 @@ impl Details {
             });
         })
         .detach();
+    }
+
+    /// Looks for the saved source of the current video, if the settings say so.
+    fn auto_select(&mut self) {
+        let video_id = Some(self.video_id().to_owned());
+        let wanted = !matches!(self.open.start, Start::Details | Start::Automatic)
+            && preferences::get().auto_select_saved_streams
+            && self.auto_selected != video_id;
+        self.auto_selected = video_id;
+        self.resume = if wanted {
+            Resume::Finding {
+                failed: None,
+                clicked: false,
+            }
+        } else {
+            Resume::Off
+        };
     }
 
     fn update_progress(&mut self, cx: &mut Context<Self>) {
@@ -497,10 +513,10 @@ impl Details {
             || matches!(self.resume, Resume::Finding { clicked, .. } if clicked || saved())
     }
 
-    /// Playback ended or was closed.
+    /// Playback ended or was closed, or its start was canceled.
     pub fn player_closed(&mut self, cx: &mut Context<Self>) {
         self.transition += 1;
-        self.open.start = Start::Browse;
+        self.browse();
         self.playing = None;
         self.resume = Resume::Off;
         self.episodes
@@ -510,6 +526,23 @@ impl Details {
             self.load_streams(cx);
         }
         cx.notify();
+    }
+
+    /// What was asked for when the title was opened is done.
+    fn browse(&mut self) {
+        if self.open.start != Start::Details {
+            self.open.start = Start::Browse;
+        }
+    }
+
+    /// Leaves the wait for a source: to where the title was opened to play, or
+    /// else to the sources.
+    fn stop_starting(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.open.start, Start::Saved | Start::Automatic) {
+            cx.emit(DetailsEvent::Closed);
+        } else {
+            self.player_closed(cx);
+        }
     }
 
     fn is_series(&self) -> bool {
@@ -610,8 +643,9 @@ impl Details {
         self.episode = index;
         self.resume = Resume::Off;
         self.open.video_id = None;
-        self.open.start = Start::Browse;
+        self.browse();
         if index.is_some() {
+            self.auto_select();
             self.load_streams(cx);
         }
         cx.notify();
@@ -1336,10 +1370,10 @@ impl Render for Details {
             .relative();
         if self.is_starting() {
             let title = self.video().map_or(self.name(), |video| &video.title);
-            let back = cx.listener(|_, _, _, cx| cx.emit(DetailsEvent::Closed));
+            let back = cx.listener(|this, _, _, cx| this.stop_starting(cx));
             let opening = opening::finding_source(&self.artwork(), title, back, window, cx);
             return page
-                .on_action(cx.listener(|_, _: &Back, _, cx| cx.emit(DetailsEvent::Closed)))
+                .on_action(cx.listener(|this, _: &Back, _, cx| this.stop_starting(cx)))
                 .child(opening);
         }
         let viewport = window.viewport_size();

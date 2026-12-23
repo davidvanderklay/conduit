@@ -103,7 +103,7 @@ pub fn open_menu(
         items.push(open_item(posters, play, "play", card.open.clone()));
     }
     let details = OpenTitle {
-        start: Start::Browse,
+        start: Start::Details,
         ..card.open.clone()
     };
     items.push(open_item(posters, "Details", "info", details));
