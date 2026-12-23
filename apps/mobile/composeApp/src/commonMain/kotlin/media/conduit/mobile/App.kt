@@ -133,6 +133,7 @@ fun App() {
         LocalReducedMotion provides (preferences.reduceAnimations || accessibility.reduceMotion),
         LocalScreenReader provides accessibility.screenReader,
     ) {
+    PicturesFadeIn()
     ConduitTheme(amoledBlack = preferences.amoledBlack) {
         val store = remember(services.settings, services.secure) {
             AppStore(services.settings, SessionVault(services.secure))
@@ -978,6 +979,7 @@ private fun AppShell(
             ),
         )
     }
+    val titles = rememberTitlePreloader(api, profileSync.snapshot?.addons.orEmpty())
     var queueManagerOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     suspend fun synchronizeProfileData(profileId: String, fullResync: Boolean = false): ProfileSyncState {
         val progress = try {
@@ -1120,7 +1122,7 @@ private fun AppShell(
         selectedMediaReturnsToOrigin = false
         selectedMediaOpenMode = MediaOpenMode.Details
     }
-    CompositionLocalProvider(LocalWatchParty provides watchParty) {
+    CompositionLocalProvider(LocalWatchParty provides watchParty, LocalTitlePreloader provides titles) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
         // A rotated phone can be wider than 720dp while still having very little
         // vertical room. Treat only genuinely large windows as the expanded
