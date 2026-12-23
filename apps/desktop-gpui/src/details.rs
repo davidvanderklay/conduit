@@ -3,10 +3,11 @@
 
 use crate::{
     api::{Addon, WatchProgress, Watching, load_meta},
+    discover::BrowseTarget,
     episodes::{EpisodeList, Picked, rail},
     external_player,
     home::progress_line,
-    images::artwork,
+    images::{self, artwork},
     library::{self, Library},
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
     opening::{self, Artwork},
@@ -29,11 +30,14 @@ use conduit_core::{
 };
 use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div, linear_color_stop,
-    linear_gradient, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div,
+    linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 use std::{collections::HashSet, sync::Arc};
+
+/// The height of a name that leads to another page.
+const CHIP: f32 = 28.;
 
 actions!(details, [Back]);
 
@@ -43,6 +47,8 @@ pub fn bind_keys(cx: &mut App) {
 
 pub enum DetailsEvent {
     Play(Box<Playback>),
+    /// A link to another page.
+    Browse(BrowseTarget),
     /// Automatic playback found nothing, so a source has to be picked by hand.
     PickSource,
     Closed,
@@ -831,6 +837,7 @@ impl Details {
                     .gap(px(8.))
                     .children(play)
                     .children(self.watched_button(cx))
+                    .children(self.trailer_button())
                     .children(self.library_button(cx))
                     .children(self.queue_button(cx)),
             )
@@ -852,6 +859,17 @@ impl Details {
                     }))
                     .child(div().min_w_0().truncate().child(source))
             }))
+    }
+
+    fn trailer_button(&self) -> Option<Stateful<Div>> {
+        let meta = self.meta.as_ref().filter(|_| self.video().is_none())?;
+        let trailer = meta.trailer.clone()?;
+        let glyph = icon("circle-play", px(16.)).text_color(theme::zinc_100());
+        Some(
+            theme::secondary_button("trailer", glyph)
+                .child("Trailer")
+                .on_click(move |_, _, cx| cx.open_url(&trailer)),
+        )
     }
 
     fn library_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -901,102 +919,144 @@ impl Details {
 
     /// The title and what is known about it, with `actions` high up, where a
     /// long text cannot push them off the page.
-    fn summary(&self, actions: Div) -> Div {
-        let (meta, video) = (self.meta.as_ref(), self.video());
-        let title = |text: String| {
-            div()
-                .text_size(px(64.))
-                .line_height(relative(1.))
-                .font_weight(theme::SEMIBOLD)
-                .child(text)
-        };
-        let facts = |facts: Vec<Option<String>>| {
-            div()
-                .mt(px(12.))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(16.))
-                .text_size(px(14.))
-                .font_weight(theme::MEDIUM)
-                .text_color(theme::zinc_200())
-                .children(facts.into_iter().flatten().map(|fact| div().child(fact)))
-        };
-        let paragraph = |text: String| {
-            div()
-                .mt(px(24.))
-                .mb(px(16.))
-                .max_w(px(768.))
-                .line_clamp(4)
-                .text_size(px(16.))
-                .line_height(px(28.))
-                .text_color(theme::zinc_200())
-                .child(text)
-        };
-        if let Some(video) = video {
-            let released = video.core.released.as_deref().map(display_date);
-            return div()
-                .child(
-                    div()
-                        .mb(px(8.))
-                        .text_size(px(12.))
-                        .font_weight(theme::SEMIBOLD)
-                        .text_color(theme::amber_300())
-                        .child(format!("{} · {}", self.name(), video.label())),
-                )
-                .child(title(video.title.clone()))
-                .child(facts(vec![released, video.runtime.clone()]))
-                .child(actions)
-                .children(video.overview.clone().map(paragraph));
+    fn summary(&self, actions: Div, window: &Window, cx: &mut Context<Self>) -> Div {
+        match self.video() {
+            Some(video) => self.episode_summary(video, actions),
+            None => self.title_summary(actions, window, cx),
         }
-        let rating = meta.and_then(|meta| meta.rating.clone()).map(|rating| {
+    }
+
+    fn episode_summary(&self, video: &Video, actions: Div) -> Div {
+        let fact = |name, text: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon(name, px(15.)).text_color(theme::zinc_300()))
+                .child(text)
+        };
+        let released = video.core.released.as_deref().map(display_date);
+        let available = video.core.available.map(|available| {
+            let (label, color) = if available {
+                ("Available", theme::emerald_300())
+            } else {
+                ("Not yet available", theme::zinc_400())
+            };
+            div().text_color(color).child(label)
+        });
+        div()
+            .child(
+                div()
+                    .mb(px(8.))
+                    .text_size(px(12.))
+                    .font_weight(theme::SEMIBOLD)
+                    .text_color(theme::amber_300())
+                    .child(format!("{} · {}", self.name(), video.label())),
+            )
+            .child(heading(video.title.clone()))
+            .child(
+                facts()
+                    .children(released.map(|day| fact("calendar-days", day)))
+                    .children(video.runtime.clone().map(|time| fact("clock-3", time)))
+                    .children(available),
+            )
+            .child(actions)
+            .child(match video.overview.clone() {
+                Some(overview) => paragraph(overview),
+                None => missing("No episode overview was supplied."),
+            })
+    }
+
+    fn title_summary(&self, actions: Div, window: &Window, cx: &mut Context<Self>) -> Div {
+        let name = self.name().to_owned();
+        let logo = self.meta.as_ref().and_then(|meta| meta.logo.clone());
+        let title = match logo.filter(|url| !images::failed(url, cx)) {
+            Some(url) => {
+                let height = f32::from(window.viewport_size().height) * 0.12;
+                div()
+                    .w(px(448.))
+                    .child(images::title_logo(url, (448., height.clamp(56., 112.))))
+            }
+            None => heading(name.clone()),
+        };
+        let title = div().flex().child(
+            title
+                .id("title")
+                .cursor_pointer()
+                .on_click(browse(BrowseTarget::Search(name), cx)),
+        );
+        let Some(meta) = &self.meta else {
+            let description = self.open.item.description.clone();
+            return div()
+                .child(title)
+                .child(actions)
+                .children(description.map(paragraph));
+        };
+        let released = meta.released.as_deref().map(display_date);
+        let rating = meta.rating.clone().map(|rating| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
                 .child(icon("star", px(14.)).text_color(theme::amber_400()))
                 .child(rating)
+                .child(
+                    div()
+                        .px(px(4.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(theme::amber_400())
+                        .text_size(px(9.))
+                        .line_height(px(12.))
+                        .font_weight(theme::BOLD)
+                        .text_color(theme::zinc_950())
+                        .child("IMDb"),
+                )
         });
-        let people = |label: &'static str, names: &[String]| {
-            (!names.is_empty()).then(|| {
-                let names = names.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
-                div()
-                    .mt(px(8.))
-                    .flex()
-                    .gap(px(16.))
-                    .line_height(px(28.))
-                    .child(
-                        div()
-                            .w(px(64.))
-                            .flex_none()
-                            .text_size(px(12.))
-                            .font_weight(theme::MEDIUM)
-                            .text_color(theme::zinc_400())
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(theme::zinc_300())
-                            .child(names),
-                    )
-            })
+        let known = [
+            meta.runtime.clone(),
+            meta.release_info.clone().or(released),
+            meta.content_rating.clone(),
+        ];
+        let genre = |genre: &String| BrowseTarget::Genre {
+            media_type: self.open.item.media_type.clone(),
+            genre: genre.clone(),
         };
-        let description = meta
-            .and_then(|meta| meta.description.clone())
-            .or_else(|| self.open.item.description.clone());
+        let search = |name: &String| BrowseTarget::Search(name.clone());
+        let country = meta.country.as_slice();
+        let people = [
+            ("Directors", meta.director.as_slice()),
+            ("Cast", &meta.cast),
+            ("Writers", &meta.writer),
+            ("Country", country),
+        ];
+        let people = people.map(|(label, names)| chips(label, names, search, cx));
+        let awards = meta.awards.clone().map(|awards| {
+            let awards = div().truncate().text_size(px(14.)).child(awards);
+            credit("Awards", awards.text_color(theme::zinc_300()))
+        });
         div()
-            .child(title(self.name().to_owned()))
-            .children(meta.map(|meta| {
-                let genres = meta.genres.iter().take(6).cloned().collect::<Vec<_>>();
-                facts(vec![meta.release_info.clone(), meta.runtime.clone()])
-                    .children(rating)
-                    .children((!genres.is_empty()).then(|| div().child(genres.join(", "))))
-            }))
+            .child(title)
+            .child(
+                facts()
+                    .children(known.into_iter().flatten().map(|fact| div().child(fact)))
+                    .children(rating),
+            )
             .child(actions)
-            .children(description.map(paragraph))
-            .children(meta.and_then(|meta| people("Cast", &meta.cast)))
-            .children(meta.and_then(|meta| people("Director", &meta.director)))
+            .child(match meta.description.clone() {
+                Some(description) => paragraph(description),
+                None => missing("No synopsis was supplied."),
+            })
+            .child(
+                div()
+                    .max_w(px(768.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(chips("Genres", &meta.genres, genre, cx))
+                    .children(people.into_iter().flatten())
+                    .children(awards),
+            )
     }
 
     fn sources(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1198,12 +1258,14 @@ impl Render for Details {
                     .gap(px(20.))
                     .child(
                         div()
+                            .id("summary")
                             .flex_1()
                             .min_w_0()
+                            .overflow_y_scroll()
                             .px(px(20.))
                             // Below the back button.
                             .pt(px(64.))
-                            .child(self.summary(self.actions(cx))),
+                            .child(self.summary(self.actions(cx), window, cx)),
                     )
                     .child(
                         div()
@@ -1289,6 +1351,102 @@ async fn find_streams(
     }
     found.sort_by_key(|source| addons.iter().position(|addon| addon.id == source.addon_id));
     found
+}
+
+fn heading(text: String) -> Div {
+    div()
+        .text_size(px(64.))
+        .line_height(relative(1.))
+        .font_weight(theme::SEMIBOLD)
+        .child(text)
+}
+
+/// The line below the title.
+fn facts() -> Div {
+    div()
+        .mt(px(12.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(16.))
+        .gap_y(px(6.))
+        .text_size(px(14.))
+        .font_weight(theme::MEDIUM)
+        .text_color(theme::zinc_200())
+}
+
+fn paragraph(text: String) -> Div {
+    div()
+        .my(px(24.))
+        .max_w(px(768.))
+        .line_clamp(4)
+        .text_size(px(16.))
+        .line_height(px(28.))
+        .text_color(theme::zinc_200())
+        .child(text)
+}
+
+/// Stands in for a paragraph.
+fn missing(text: &'static str) -> Div {
+    div()
+        .my(px(24.))
+        .text_size(px(14.))
+        .italic()
+        .text_color(theme::zinc_400())
+        .child(text)
+}
+
+/// A line of what is known about a title.
+fn credit(label: &'static str, content: Div) -> Div {
+    div()
+        .flex()
+        .gap(px(16.))
+        .line_height(px(CHIP))
+        .child(
+            div()
+                .w(px(88.))
+                .flex_none()
+                .text_size(px(12.))
+                .font_weight(theme::MEDIUM)
+                .text_color(theme::zinc_400())
+                .child(label),
+        )
+        .child(content.flex_1().min_w_0())
+}
+
+/// Names that lead to other pages. Those that do not fit on the line are not
+/// shown.
+fn chips(
+    label: &'static str,
+    names: &[String],
+    target: impl Fn(&String) -> BrowseTarget,
+    cx: &mut Context<Details>,
+) -> Option<Div> {
+    let chips = names.iter().enumerate().map(|(index, name)| {
+        div()
+            .id((label, index))
+            .h(px(CHIP))
+            .max_w_full()
+            .px(px(12.))
+            .rounded_full()
+            .truncate()
+            .bg(alpha(theme::white(), 0.08))
+            .text_size(px(12.))
+            .text_color(theme::zinc_200())
+            .cursor_pointer()
+            .hover(|chip| chip.bg(theme::amber_400()).text_color(theme::zinc_950()))
+            .child(name.clone())
+            .on_click(browse(target(name), cx))
+    });
+    let line = div().h(px(CHIP)).overflow_hidden().flex().flex_wrap();
+    (!names.is_empty()).then(|| credit(label, line.gap(px(6.)).children(chips)))
+}
+
+fn browse(
+    target: BrowseTarget,
+    cx: &mut Context<Details>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |_, _, _, cx| cx.emit(DetailsEvent::Browse(target.clone())))
 }
 
 fn icon_button(id: &'static str, name: &'static str) -> Stateful<Div> {

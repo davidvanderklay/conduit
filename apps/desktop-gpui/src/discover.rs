@@ -21,6 +21,24 @@ use std::{collections::HashSet, sync::Arc};
 const AHEAD: f32 = 600.;
 const FOOTER: f32 = 112.;
 
+/// What a link on Home or on a title's page leads to.
+#[derive(Clone)]
+pub enum BrowseTarget {
+    /// The page with all of Continue Watching.
+    ContinueWatching,
+    /// `addon` is its place among the add-ons that are turned on.
+    Catalog {
+        addon: usize,
+        media_type: String,
+        id: String,
+    },
+    Genre {
+        media_type: String,
+        genre: String,
+    },
+    Search(String),
+}
+
 pub struct Discover {
     addons: Arc<[Addon]>,
     posters: Entity<Posters>,
@@ -72,6 +90,28 @@ impl Discover {
         };
         discover.choose(0, None, cx);
         discover
+    }
+
+    /// Shows a catalog of an add-on, where it is one of the choices.
+    pub fn show_catalog(
+        &mut self,
+        addon: usize,
+        media_type: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut catalogs = self.catalogs.iter();
+        let place = catalogs.position(|(from, catalog)| {
+            *from == addon && catalog.media_type == media_type && catalog.id == id
+        });
+        self.choose(place.unwrap_or(0), None, cx);
+    }
+
+    /// Shows a genre in the first catalog that has it.
+    pub fn show_genre(&mut self, media_type: &str, genre: String, cx: &mut Context<Self>) {
+        let catalogs = self.catalogs.iter().map(|(_, catalog)| catalog);
+        let (place, genre) = with_genre(catalogs, media_type, genre);
+        self.choose(place, genre, cx);
     }
 
     /// Shows a catalog from its beginning.
@@ -281,6 +321,26 @@ fn is_browsable(catalog: &CatalogDescriptor) -> bool {
     extras.all(|extra| !extra.is_required || extra.name == "genre")
 }
 
+/// The first catalog of a type that has the genre, or else the first one of
+/// the type, without a genre.
+fn with_genre<'a>(
+    catalogs: impl Iterator<Item = &'a CatalogDescriptor> + Clone,
+    media_type: &str,
+    genre: String,
+) -> (usize, Option<String>) {
+    let of_type = catalogs
+        .enumerate()
+        .filter(|(_, catalog)| catalog.media_type == media_type);
+    let mut having = of_type.clone().filter(|(_, catalog)| {
+        let mut extras = catalog.extra.iter();
+        extras.any(|extra| extra.name == "genre" && extra.options.contains(&genre))
+    });
+    match having.next() {
+        Some((place, _)) => (place, Some(genre)),
+        None => (of_type.map(|(place, _)| place).next().unwrap_or(0), None),
+    }
+}
+
 /// The genres to choose from, with their labels.
 fn genres(catalog: Option<&CatalogDescriptor>) -> Vec<(Option<String>, String)> {
     let mut extras = catalog.into_iter().flat_map(|catalog| &catalog.extra);
@@ -345,6 +405,24 @@ mod tests {
         assert!(!is_browsable(&catalog(
             json!([{ "name": "search", "isRequired": true }])
         )));
+    }
+
+    #[test]
+    fn a_genre_opens_the_first_catalog_that_has_it() {
+        let genres = |options: &[&str]| json!([{ "name": "genre", "options": options }]);
+        let mut series = catalog(genres(&["Drama"]));
+        series.media_type = "series".into();
+        let catalogs = [
+            series,
+            catalog(json!([])),
+            catalog(genres(&["Comedy"])),
+            catalog(genres(&["Drama", "Comedy"])),
+        ];
+        let find = |kind, genre: &str| with_genre(catalogs.iter(), kind, genre.into());
+        assert_eq!(find("movie", "Drama"), (3, Some("Drama".into())));
+        assert_eq!(find("series", "Drama"), (0, Some("Drama".into())));
+        assert_eq!(find("movie", "Western"), (1, None));
+        assert_eq!(find("channel", "Drama"), (0, None));
     }
 
     #[test]

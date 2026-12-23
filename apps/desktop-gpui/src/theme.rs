@@ -284,6 +284,7 @@ icons![
     "ellipsis-vertical",
     "external-link",
     "eye",
+    "eye-off",
     "film",
     "gauge",
     "grip-vertical",
