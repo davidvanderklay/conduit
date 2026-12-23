@@ -110,6 +110,11 @@ all their uploads finish. Updater feed publication follows release verification.
 Existing release assets cannot be replaced. A changed artifact requires a new
 version; manual packaging runs produce workflow artifacts without publishing.
 
+Nightly desktop releases also carry the experimental GPUI app from
+`apps/desktop-gpui`, as `conduit-gpui-*` files. Its jobs run after or beside the
+Electron ones and cannot hold them back. It reads its own `desktop-gpui` feed on
+the same branch, so neither app is offered the other's packages.
+
 The scheduled Nightly workflow runs daily at 07:00 UTC and supports a manual run.
 It selects changed server, web, desktop, Android and iOS components against their last published
 feed revision. Failed or unpublished tags do not count as a successful build.

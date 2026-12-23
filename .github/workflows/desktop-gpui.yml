@@ -1,0 +1,120 @@
+name: Experimental GPUI desktop app
+
+# Builds the packages of `apps/desktop-gpui`. release.yml calls this for nightly
+# releases and publishes the result. A manual run only builds.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build. Nothing is published.
+        type: string
+        default: 0.0.0-nightly.0
+
+permissions:
+  contents: read
+
+env:
+  VITE_API_URL: ${{ vars.PRODUCTION_API_URL }}
+  VERSION: ${{ inputs.version }}
+  # Apart from the Electron app's. Otherwise each would install the other.
+  FEED: https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop-gpui
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - name: Prepare pinned libmpv
+        shell: pwsh
+        run: apps/desktop/scripts/setup-windows.ps1
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+          }
+      - name: Build the installer
+        shell: pwsh
+        run: apps/desktop-gpui/packaging/windows/build.ps1 -Version $env:VERSION -Feed $env:FEED
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - name: Build the app
+        run: apps/desktop-gpui/packaging/macos/build.sh "$VERSION" "$FEED"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-macos-${{ matrix.arch }}
+          path: |
+            dist/*-macos-${{ matrix.arch }}.dmg
+            dist/*-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Build the AppImage
+        run: |
+          docker build --file apps/desktop-gpui/packaging/linux/Dockerfile --output dist \
+            --build-arg VITE_API_URL \
+            --build-arg "CONDUIT_VERSION=$VERSION" \
+            --build-arg "CONDUIT_UPDATE_FEED=$FEED" .
+          mv dist/conduit-linux-x86_64.AppImage "dist/conduit-gpui-$VERSION-linux-x86_64.AppImage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  flatpak:
+    name: Linux Flatpak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+      - name: Build the bundle
+        run: apps/desktop-gpui/packaging/flatpak/build.sh "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error

@@ -1,7 +1,7 @@
 # Conduit desktop in GPUI (experiment)
 
 A native desktop client on GPUI 0.3 and `conduit-core`, with video from libmpv. It runs on Linux,
-Windows and macOS. It has its own workspace, lockfile and dev shell, so no existing build includes it.
+Windows and macOS. It has its own workspace, lockfile and dev shell, apart from the rest of the repository.
 
 ## Running it
 
@@ -80,8 +80,10 @@ does not have to build a torrent engine.
 
 ## Packages
 
-The packages install next to the Electron app, as "Conduit (experimental)". No workflow builds them yet. They end
-up in `dist` at the root of the repository.
+The packages install next to the Electron app, as "Conduit (experimental)". `.github/workflows/desktop-gpui.yml`
+builds them all, and `release.yml` adds them to every nightly desktop release, never to a stable one. The Electron
+app's release does not wait for them. The scripts below make the same packages in `dist` at the root of the
+repository.
 
 ### AppImage
 
@@ -94,8 +96,14 @@ All three arguments are optional. It runs on x86-64 with glibc 2.35 or newer and
 `packaging/linux/libraries.sh` from the pinned sources in `sources.txt`. The graphics drivers, Wayland, X11, ALSA and
 fonts come from the system.
 
-Its mpv and FFmpeg are under the GPL. Before a release, `THIRD_PARTY_NOTICES.md` has to say so, as it does for the
-Mac and iPhone apps.
+### Flatpak
+
+```sh
+VITE_API_URL=https://... ./apps/desktop-gpui/packaging/flatpak/build.sh 0.2.0
+```
+
+This needs `flatpak-builder` and makes a bundle, which `flatpak install --user <file>` installs. It is not in the
+signed Conduit repository, so a newer bundle has to be installed by hand.
 
 ### Windows installer
 
@@ -124,15 +132,14 @@ certificate and notarization.
 ### Updates
 
 `CONDUIT_UPDATE_FEED` is the address of the feed without the track, such as
-`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop`. It has the layout of the Electron
-app's feed but must list this app's own packages, or an update would install the Electron app. Without both variables
+`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop-gpui`. It has the layout of the
+Electron app's feed but lists this app's own packages, or an update would install the Electron app. The release
+workflow writes only its `nightly` track. Without both variables
 the app never looks for updates, so a build from source is not offered the Electron app's releases.
 
 The app checks at the start and every 12 hours, downloads when asked to, and compares the SHA-512 sum. The AppImage
 replaces its own file, and on Windows the app runs the new installer. On macOS it unpacks the ZIP next to itself,
-checks the signature for damage and swaps the two apps, which needs write access to the folder it is in. The
-AppImage needs `latest-linux.yml` and `nightly-linux.yml` in the feed, which `scripts/publish-update-feed.mjs` does
-not write yet.
+checks the signature for damage and swaps the two apps, which needs write access to the folder it is in.
 
 ## How video works
 

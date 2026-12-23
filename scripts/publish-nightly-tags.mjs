@@ -34,6 +34,7 @@ const inputs = {
   web: ["apps/web", "packages/core", "packages/updates", "Dockerfile", "docker"],
   desktop: [
     "apps/desktop",
+    "apps/desktop-gpui",
     "apps/web",
     "packages/core",
     "packages/updates",

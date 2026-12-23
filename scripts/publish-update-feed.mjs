@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
@@ -52,8 +53,34 @@ export function desktopMetadata(release, directory) {
   return { windows: metadata(false), mac: metadata(true) }
 }
 
-/** A release changes only its component feeds. Stable also advances Nightly when newer. */
-export function writeFeeds(release, component, directory, artifactDirectory) {
+/** The GPUI app's packages, which no build tool describes. It shares the desktop release. */
+export function gpuiMetadata(release, directory) {
+  const metadata = (...endings) => {
+    const files = endings.map((ending) => {
+      const name = `conduit-gpui-${release.version}-${ending}`
+      const url = release.assets.find((asset) => asset.name === name)?.browser_download_url
+      const file = path.join(directory, name)
+      if (!url || !fs.existsSync(file)) throw new Error(`Missing GPUI package: ${name}`)
+      const content = fs.readFileSync(file)
+      const sha512 = crypto.createHash("sha512").update(content).digest("base64")
+      return { url, sha512, size: content.length }
+    })
+    return { version: release.version, files, releaseDate: release.published_at }
+  }
+  return {
+    windows: metadata("windows-x64.exe"),
+    mac: metadata("macos-arm64.zip", "macos-x64.zip"),
+    linux: metadata("linux-x86_64.AppImage"),
+  }
+}
+
+/**
+ * A release changes only its component feeds. Stable also advances Nightly when newer.
+ * `feed` is the folder to write to. Only the GPUI app has one apart from its component.
+ */
+export function writeFeeds(release, component, directory, artifactDirectory, feed = component) {
+  if (feed !== component && (feed !== "desktop-gpui" || component !== "desktop"))
+    throw new Error(`Unknown feed: ${feed}`)
   const parsed = parseReleaseTag(release.tag_name, component)
   if (release.draft || parsed.prerelease !== release.prerelease)
     throw new Error("Release must be public with the correct prerelease flag")
@@ -61,10 +88,11 @@ export function writeFeeds(release, component, directory, artifactDirectory) {
     throw new Error("Only nightly prereleases enter the Nightly feed")
   if (!/^[a-f0-9]{40}$/.test(release.commit)) throw new Error("Invalid release revision")
   release = { ...release, version: parsed.version }
-  const metadata = component === "desktop" ? desktopMetadata(release, artifactDirectory) : undefined
+  const describe = { desktop: desktopMetadata, "desktop-gpui": gpuiMetadata }[feed]
+  const metadata = describe?.(release, artifactDirectory)
   const tracks = parsed.prerelease ? ["nightly"] : ["stable", "nightly"]
   for (const track of tracks) {
-    const target = path.join(directory, component, track)
+    const target = path.join(directory, feed, track)
     const summaryPath = path.join(target, "updates.json")
     const prior = fs.existsSync(summaryPath)
       ? JSON.parse(fs.readFileSync(summaryPath, "utf8"))
@@ -87,6 +115,8 @@ export function writeFeeds(release, component, directory, artifactDirectory) {
       const channel = track === "stable" ? "latest" : "nightly"
       fs.writeFileSync(path.join(target, `${channel}.yml`), stringify(metadata.windows))
       fs.writeFileSync(path.join(target, `${channel}-mac.yml`), stringify(metadata.mac))
+      if (metadata.linux)
+        fs.writeFileSync(path.join(target, `${channel}-linux.yml`), stringify(metadata.linux))
     }
   }
 }
@@ -123,7 +153,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         git("fetch", "--depth=1", "origin", "update-feeds")
         git("checkout", "--detach", "FETCH_HEAD")
       }
-      writeFeeds(release, component, temporary, process.env.ARTIFACT_DIRECTORY ?? "artifacts")
+      const artifacts = process.env.ARTIFACT_DIRECTORY ?? "artifacts"
+      writeFeeds(release, component, temporary, artifacts, process.env.FEED || undefined)
       git("add", "--all")
       if (git("diff", "--cached", "--name-only")) {
         git(

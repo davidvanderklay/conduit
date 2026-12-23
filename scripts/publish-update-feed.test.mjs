@@ -93,3 +93,39 @@ test("desktop publication requires Windows and both Mac ZIPs and retains archite
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test("the GPUI app gets its own feed, with its own packages for every system", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "conduit-gpui-feed-test-"))
+  try {
+    const version = "1.0.0-nightly.20261222.1"
+    const candidate = release("desktop", version)
+    const add = (ending) => {
+      const name = `conduit-gpui-${version}-${ending}`
+      candidate.assets.push({ name, browser_download_url: `https://example.com/${name}` })
+      fs.writeFileSync(path.join(directory, name), "abc")
+    }
+    for (const ending of ["windows-x64.exe", "macos-arm64.zip", "macos-x64.zip"]) add(ending)
+    const write = () => writeFeeds(candidate, "desktop", directory, directory, "desktop-gpui")
+    assert.throws(write, /Missing GPUI package: .*linux-x86_64.AppImage/)
+    add("linux-x86_64.AppImage")
+    write()
+    const read = (name) =>
+      fs.readFileSync(path.join(directory, "desktop-gpui/nightly", name), "utf8")
+    // The app checks both.
+    assert.equal(JSON.parse(read("updates.json")).component, "desktop")
+    const [file] = parse(read("nightly-linux.yml")).files
+    assert.equal(file.url, `https://example.com/conduit-gpui-${version}-linux-x86_64.AppImage`)
+    assert.equal(file.size, 3)
+    // SHA-512 of "abc", from FIPS 180-2.
+    assert.equal(
+      Buffer.from(file.sha512, "base64").toString("hex").slice(0, 32),
+      "ddaf35a193617abacc417349ae204131",
+    )
+    assert.equal(parse(read("nightly-mac.yml")).files.length, 2)
+    assert.equal(parse(read("nightly.yml")).files.length, 1)
+    assert.equal(fs.existsSync(path.join(directory, "desktop")), false)
+    assert.throws(() => writeFeeds(candidate, "desktop", directory, directory, "other"), /Unknown/)
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})

@@ -1,0 +1,176 @@
+# Built by build.sh. libmpv and what it needs are the same as in
+# flatpak/media.conduit.desktop.yml, which is for the Electron app.
+app-id: media.conduit.gpui
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+appstream-compose: false
+command: conduit-gpui
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  # Keeps the screen on under X11.
+  - --talk-name=org.freedesktop.ScreenSaver
+  # Media keys.
+  - --own-name=org.mpris.MediaPlayer2.conduit.*
+
+cleanup:
+  - /include
+  - /lib/*.la
+  - /lib/pkgconfig
+  - /lib64/pkgconfig
+  - /rust
+  - /share/pkgconfig
+
+build-options:
+  no-debuginfo: true
+  # The Rust compiler does not survive it. Cargo strips the programs.
+  strip: false
+  append-path: /app/rust/bin
+  env:
+    LIBRARY_PATH: /app/lib:/app/lib64
+    PKG_CONFIG_PATH: /app/lib64/pkgconfig:/app/lib/pkgconfig:/app/share/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig
+
+modules:
+  # GPUI needs a newer one than the SDK extension has.
+  - name: rust-toolchain
+    buildsystem: simple
+    build-commands:
+      - ./install.sh --prefix=/app/rust --disable-ldconfig --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu
+    sources:
+      - type: archive
+        url: https://static.rust-lang.org/dist/2026-11-12/rust-1.100.0-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+    sources:
+      - type: git
+        url: https://github.com/haasn/libplacebo.git
+        tag: v7.360.1
+        commit: cee9b076f2c63104ccfd497fa79c39a867293ec4
+        disable-submodules: true
+      - type: git
+        url: https://github.com/Dav1dde/glad.git
+        commit: 73db193f853e2ee079bf3ca8a64aa2eaf6459043
+        dest: 3rdparty/glad
+      - type: git
+        url: https://github.com/pallets/jinja.git
+        commit: 15206881c006c79667fe5154fe80c01c65410679
+        dest: 3rdparty/jinja
+      - type: git
+        url: https://github.com/pallets/markupsafe.git
+        commit: 297fc8e356e6836a62087949245d09a28e9f1b13
+        dest: 3rdparty/markupsafe
+      - type: git
+        url: https://github.com/KhronosGroup/Vulkan-Headers.git
+        commit: 450bd2232225d6c7728a4108055ac2e37cef6475
+        dest: 3rdparty/Vulkan-Headers
+      - type: git
+        url: https://github.com/fastfloat/fast_float.git
+        commit: 97b54ca9e75f5303507699d27c6b4f4efe4641a1
+        dest: 3rdparty/fast_float
+
+  - name: libass
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+
+  - name: hwdata
+    buildsystem: autotools
+    config-opts:
+      - --disable-blacklist
+    sources:
+      - type: git
+        url: https://github.com/vcrhonek/hwdata.git
+        tag: v0.410
+        commit: 8bb6c48dc2e683777e625d1c9ef02c1b25b741cd
+
+  - name: libdisplay-info
+    buildsystem: meson
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/emersion/libdisplay-info.git
+        tag: 0.4.0
+        commit: c67a3e9bedb05ab61c7443704a1a107e76254595
+
+  - name: libXpresent
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app
+      - make -j${FLATPAK_BUILDER_N_JOBS}
+      - make install
+    sources:
+      - type: archive
+        url: https://mirror.csclub.uwaterloo.ca/x.org/individual/lib/libXpresent-1.0.1.tar.xz
+        sha256: b964df9e5a066daa5e08d2dc82692c57ca27d00b8cc257e8e960c9f1cf26231b
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dcplayer=false
+      - -Dlibmpv=true
+      - -Dbuild-date=false
+      - -Ddrm=enabled
+      - -Dwayland=enabled
+      - -Degl-wayland=enabled
+      - -Dx11=enabled
+      - -Degl-x11=enabled
+      - -Dvaapi=enabled
+      - -Dvaapi-drm=enabled
+      - -Dvaapi-wayland=enabled
+      - -Dvaapi-x11=enabled
+      - -Dalsa=disabled
+      - -Djavascript=disabled
+      - -Dlibarchive=disabled
+      - -Dlua=disabled
+      - -Dmanpage-build=disabled
+      - -Drubberband=disabled
+      - -Duchardet=disabled
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz
+        sha256: ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209
+
+  - name: conduit
+    buildsystem: simple
+    build-options:
+      # Cargo checks every download against the lockfiles.
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/conduit/cargo
+        CARGO_TARGET_DIR: /run/build/conduit/target
+    build-commands:
+      # build.sh writes this file.
+      - . ./release.env && cargo build --locked --profile dist --manifest-path apps/desktop-gpui/Cargo.toml
+      # aws-lc-sys needs -O0 for one file, which the SDK's own -O2 overrides.
+      - CFLAGS="$(printf '%s\n' "$CFLAGS" | sed -E 's/(^|[[:space:]])-O[^[:space:]]*//g')" cargo build --locked --release -p conduit-p2p --bin conduit-p2p
+      - install -Dm755 -t /app/bin target/dist/conduit-gpui target/release/conduit-p2p
+      - install -Dm644 -t /app/share/applications apps/desktop-gpui/packaging/linux/media.conduit.gpui.desktop
+      - install -Dm644 -t /app/share/metainfo apps/desktop-gpui/packaging/flatpak/media.conduit.gpui.metainfo.xml
+      - install -Dm644 apps/desktop/icons/icon.png /app/share/icons/hicolor/512x512/apps/media.conduit.gpui.png
+    sources:
+      - type: dir
+        path: ../../../..
+        skip:
+          - .flatpak-builder
+          - .git
+          - dist
+          - flatpak-build
+          - flatpak-repo
+          - node_modules
+          - target
+          - apps/desktop-gpui/target
+      - type: file
+        path: release.env

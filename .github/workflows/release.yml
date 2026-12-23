@@ -594,3 +594,45 @@ jobs:
       component: desktop
       release_tag: ${{ needs.prepare.outputs.tag }}
       revision: ${{ needs.prepare.outputs.revision }}
+
+  # The experimental GPUI app ships next to the Electron app, in nightly releases
+  # only. Nothing above waits for these jobs, so they cannot hold back a release.
+  gpui:
+    if: contains(needs.prepare.outputs.version, '-nightly.') && (github.event_name == 'push' || inputs.target == 'all')
+    needs: [prepare, production-config]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-gpui.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.revision }}
+
+  gpui-publish:
+    name: Add the GPUI app to the release
+    if: github.event_name == 'push'
+    needs: [prepare, publish, gpui]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.revision }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gpui-*
+          path: artifacts
+          merge-multiple: true
+      - name: Upload the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: bash scripts/upload-release-assets.sh "$RELEASE_TAG" artifacts/*
+
+  gpui-update-feed:
+    if: github.event_name == 'push'
+    needs: [prepare, gpui-publish]
+    uses: ./.github/workflows/publish-update-feed.yml
+    with:
+      component: desktop
+      feed: desktop-gpui
+      release_tag: ${{ needs.prepare.outputs.tag }}
+      revision: ${{ needs.prepare.outputs.revision }}
