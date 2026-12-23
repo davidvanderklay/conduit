@@ -1,9 +1,10 @@
 //! A track with a filled part and a thumb. Dragging continues outside it.
 
 use crate::theme::{self, alpha};
+use crate::zoom::px;
 use gpui::{
     App, Bounds, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Rgba, canvas, div, prelude::*, px, relative,
+    MouseUpEvent, Pixels, Rgba, canvas, div, prelude::*, relative,
 };
 use std::{cell::Cell, rc::Rc};
 

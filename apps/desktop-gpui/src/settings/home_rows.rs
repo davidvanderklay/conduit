@@ -7,11 +7,12 @@ use crate::{
     input::{Kind, Submitted, TextField},
     page::{card, section},
     theme::{self, icon},
+    zoom::px,
 };
 use conduit_core::home::HomeRowSetting;
 use gpui::{
     ClickEvent, Context, Div, Entity, Focusable as _, IntoElement, Render, SharedString,
-    Subscription, WeakEntity, Window, div, prelude::*, px,
+    Subscription, WeakEntity, Window, div, prelude::*,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;

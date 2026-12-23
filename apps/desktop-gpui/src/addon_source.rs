@@ -8,11 +8,12 @@ use crate::{
     menu::Dismiss,
     profiles::avatar,
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Global, IntoElement, MouseButton, Render, SharedString,
-    Stateful, Window, div, prelude::*, px,
+    Stateful, Window, div, prelude::*,
 };
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, rc::Rc, sync::Arc};

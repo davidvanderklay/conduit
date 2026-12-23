@@ -2,11 +2,12 @@
 //! Tailwind ones `apps/web` uses.
 
 use crate::preferences;
+use crate::zoom::px;
 use anyhow::Result;
 use gpui::{
     AnyView, App, AssetSource, Context, Div, ElementId, Font, FontFeatures, FontWeight, Image,
     ImageFormat, IntoElement, LineCap, PathBuilder, PathStyle, Pixels, Render, Rgba, SharedString,
-    Stateful, StrokeOptions, Svg, Window, canvas, div, font, img, point, prelude::*, px, rgb, svg,
+    Stateful, StrokeOptions, Svg, Window, canvas, div, font, img, point, prelude::*, rgb, svg,
 };
 use std::{
     borrow::Cow,
@@ -383,7 +384,7 @@ pub fn spinner(size: f32, color: Rgba) -> impl IntoElement {
                         };
                         let mut arc =
                             PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
-                                line_width: size / 12.,
+                                line_width: px(size / 12.).into(),
                                 line_cap: LineCap::Round,
                                 ..Default::default()
                             }));

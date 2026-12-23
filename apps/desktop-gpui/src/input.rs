@@ -1,12 +1,13 @@
 //! A one-line text field. GPUI has none; this follows its `input` example.
 
 use crate::theme::{self, alpha, icon};
+use crate::zoom::px;
 use gpui::{
     App, Bounds, BoxShadow, ClipboardItem, Context, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding,
     KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Point, Render, ShapedLine, SharedString, Stateful, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*, px, relative, size,
+    UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation as _;

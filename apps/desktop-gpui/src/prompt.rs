@@ -5,10 +5,11 @@ use crate::{
     focus::{self, Press as _},
     menu::Dismiss,
     theme::{self, alpha},
+    zoom::px,
 };
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, PromptLevel,
-    PromptResponse, Render, SharedString, Task, Window, div, prelude::*, px,
+    PromptResponse, Render, SharedString, Task, Window, div, prelude::*,
 };
 
 struct Prompt {

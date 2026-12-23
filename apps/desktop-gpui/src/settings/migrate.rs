@@ -12,11 +12,12 @@ use crate::{
     input::{Kind, Submitted, TextField},
     select::select,
     theme::{self, icon},
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     Context, Div, Entity, IntoElement, Render, SharedString, Stateful, WeakEntity, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;

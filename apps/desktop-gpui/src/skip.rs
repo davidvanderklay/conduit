@@ -3,7 +3,8 @@
 
 use crate::focus::Press as _;
 use crate::theme::{self, alpha};
-use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*, px};
+use crate::zoom::px;
+use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*};
 use serde_json::Value;
 use std::time::Duration;
 

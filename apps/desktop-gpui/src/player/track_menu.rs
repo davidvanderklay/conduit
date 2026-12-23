@@ -11,6 +11,7 @@ use crate::{
     subtitle_sync::{self, STEP, format_delay},
     theme::{self, alpha, icon},
     video::{Track, TrackKind},
+    zoom::{px, units},
 };
 use conduit_core::{
     language,
@@ -18,7 +19,7 @@ use conduit_core::{
 };
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, MouseButton, ScrollHandle, SharedString,
-    Stateful, Task, Window, div, prelude::*, px,
+    Stateful, Task, Window, div, prelude::*,
 };
 use std::time::{Duration, Instant};
 
@@ -309,7 +310,7 @@ impl PlayerView {
         let viewport = window.viewport_size();
         let zoom = zoom(window);
         let bottom = BOTTOM * zoom;
-        let height = f32::from(viewport.height);
+        let height = units(viewport.height);
         let max_height = (height * 0.7).min(height - bottom - 24.);
         let (title, width, buttons_after) = match menu {
             Menu::Subtitles => ("Subtitles", WIDTH, 1.),
@@ -317,7 +318,7 @@ impl PlayerView {
             Menu::Speed => ("Playback speed", 200., 3.),
             Menu::Sources => return self.source_menu(window),
         };
-        let width = width.min(f32::from(viewport.width) - 32.);
+        let width = width.min(units(viewport.width) - 32.);
         // Each menu ends where its button does.
         let right = (SIDE + buttons_after * (BUTTON + BUTTON_GAP)) * zoom;
         let content = match menu {
@@ -346,7 +347,7 @@ impl PlayerView {
                 })),
             );
         let panel = panel("track-menu")
-            .right(px(right.min(f32::from(viewport.width) - width - 12.)))
+            .right(px(right.min(units(viewport.width) - width - 12.)))
             .bottom(px(bottom))
             .w(px(width))
             .max_h(px(max_height))
@@ -367,11 +368,11 @@ impl PlayerView {
         let left = SIDE + (BUTTON + 12.) * zoom;
         let top = 16. + (28. + SOURCE_BUTTON + 6.) * zoom;
         // The seek bar's time on the left stays readable.
-        let height = f32::from(viewport.height) - top - (BOTTOM + 24.) * zoom;
+        let height = units(viewport.height) - top - (BOTTOM + 24.) * zoom;
         let panel = panel("source-menu")
             .left(px(left))
             .top(px(top))
-            .w(px(SOURCES_WIDTH.min(f32::from(viewport.width) - left - 12.)))
+            .w(px(SOURCES_WIDTH.min(units(viewport.width) - left - 12.)))
             .max_h(px(height))
             .flex()
             .flex_col()

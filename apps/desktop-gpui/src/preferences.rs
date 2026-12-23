@@ -16,6 +16,7 @@ pub const SUBTITLE_SIZE: RangeInclusive<u32> = 75..=200;
 pub const SUBTITLE_POSITION: RangeInclusive<u32> = 10..=100;
 pub const READ_AHEAD: RangeInclusive<u32> = 10..=120;
 pub const VOLUME: RangeInclusive<u32> = 0..=100;
+pub const ZOOM: RangeInclusive<u32> = 50..=200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,6 +55,8 @@ pub struct Preferences {
     pub read_ahead_seconds: u32,
     pub remember_last_profile: bool,
     pub amoled_black: bool,
+    /// The size of everything, in percent. Not in the web app: browsers have it.
+    pub zoom: u32,
     /// Whose sources a title's page lists. `None` lists everyone's.
     pub last_stream_addon_id: Option<String>,
 }
@@ -81,6 +84,7 @@ impl Default for Preferences {
             read_ahead_seconds: 120,
             remember_last_profile: true,
             amoled_black: false,
+            zoom: 100,
             last_stream_addon_id: None,
         }
     }
@@ -113,6 +117,7 @@ impl Preferences {
         clamp(&mut self.subtitle_position, SUBTITLE_POSITION);
         clamp(&mut self.read_ahead_seconds, READ_AHEAD);
         clamp(&mut self.volume, VOLUME);
+        clamp(&mut self.zoom, ZOOM);
         self
     }
 

@@ -8,10 +8,11 @@ use crate::{
     scrollbar::scrollbar,
     sign_in, store,
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, Render,
-    ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*,
 };
 
 const CHOICE: &str = "server.json";

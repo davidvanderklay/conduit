@@ -4,10 +4,9 @@ use crate::{
     focus::Press as _,
     menu,
     theme::{self, icon},
+    zoom::px,
 };
-use gpui::{
-    App, Bounds, Pixels, SharedString, Stateful, Window, canvas, div, point, prelude::*, px,
-};
+use gpui::{App, Bounds, Pixels, SharedString, Stateful, Window, canvas, div, point, prelude::*};
 use std::{cell::Cell, rc::Rc};
 
 pub const HEIGHT: f32 = 40.;

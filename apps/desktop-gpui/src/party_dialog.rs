@@ -10,12 +10,12 @@ use crate::{
     party::{self, Connection, Joined, Media, Member, Party, Role, Status, Summary},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     App, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     MouseButton, Render, Rgba, ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*,
-    px,
 };
 use std::{future::Future, time::Duration};
 

@@ -21,13 +21,14 @@ use crate::{
     select::select,
     slider::{Look, slider},
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use account::AccountSettings;
 use conduit_core::{home::HomeRowSetting, language::playback_languages};
 use data::DataSettings;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, IntoElement, Render, ScrollHandle, SharedString,
-    Stateful, Task, Window, div, prelude::*, px,
+    Stateful, Task, Window, div, prelude::*,
 };
 use home_rows::HomeRows;
 use integrations::Integrations;
@@ -950,7 +951,7 @@ impl Render for SettingsPage {
         // The web app's `2xl` and `lg`.
         let viewport = window.viewport_size();
         let wide = viewport.width >= px(1536.);
-        let navigation = match f32::from(viewport.width) {
+        let navigation = match units(viewport.width) {
             1536.0.. => 320.,
             1024.0.. => 288.,
             _ => 256.,

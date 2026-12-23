@@ -2,17 +2,17 @@
 //! button, Enter and Space press it, and a ring shows where the keyboard is.
 //! The ring is only there after a key press, and the mouse never moves it.
 
-use crate::{scrollbar::Scroll, theme};
+use crate::{scrollbar::Scroll, theme, zoom::px};
 use gpui::{
     AbsoluteLength, AnyElement, App, BorderStyle, Bounds, ClickEvent, Corners, DispatchPhase, Div,
     FocusHandle, Global, GlobalElementId, IntoElement, MouseDownEvent, Pixels, Refineable as _,
     RenderOnce, ScrollHandle, Stateful, StyleRefinement, Styled as _, WeakFocusHandle, Window,
-    canvas, div, outline, prelude::*, px,
+    canvas, div, outline, prelude::*,
 };
 use std::{cell::Cell, rc::Rc};
 
 /// The space kept around a button that is scrolled into view.
-const MARGIN: Pixels = px(24.);
+const MARGIN: f32 = 24.;
 
 /// Of every poster.
 const PICTURE_CORNERS: f32 = 12.;
@@ -379,11 +379,12 @@ fn reveal(button: Bounds<Pixels>, mask: Bounds<Pixels>, window: &mut Window, cx:
 
 /// How far to scroll so that what is `from` one place `to` another is in view.
 fn distance((start, end): (Pixels, Pixels), (top, bottom): (Pixels, Pixels)) -> Pixels {
-    if start < top + MARGIN {
-        start - top - MARGIN
-    } else if end > bottom - MARGIN {
+    let margin = px(MARGIN);
+    if start < top + margin {
+        start - top - margin
+    } else if end > bottom - margin {
         // The start matters more than the end.
-        (end - bottom + MARGIN).min(start - top - MARGIN)
+        (end - bottom + margin).min(start - top - margin)
     } else {
         px(0.)
     }

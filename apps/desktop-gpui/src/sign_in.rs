@@ -9,12 +9,13 @@ use crate::{
     scrollbar::scrollbar,
     server::{self, ServerEvent, ServerSelector},
     theme::{self, alpha},
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     App, Bounds, BoxShadow, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, HighlightStyle, IntoElement, Render, Rgba, ScrollHandle, SharedString, StyledText,
-    Task, Window, canvas, div, fill, point, prelude::*, px, size,
+    Task, Window, canvas, div, fill, point, prelude::*, size,
 };
 
 enum Mode {

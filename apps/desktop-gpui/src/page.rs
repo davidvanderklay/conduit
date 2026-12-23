@@ -4,10 +4,10 @@ use crate::{
     focus::Press as _,
     scrollbar::gutter,
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use gpui::{
-    App, Div, IntoElement, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px,
-    relative,
+    App, Div, IntoElement, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, relative,
 };
 use std::{ops::Range, rc::Rc};
 
@@ -19,14 +19,14 @@ pub const HEADER: f32 = 38. + 6. + 20. + 28.;
 
 /// The width between a scrolling page's paddings.
 pub fn width(scroll: &ScrollHandle, window: &Window, cx: &App) -> f32 {
-    f32::from(window.viewport_size().width - gutter(scroll, cx)) - theme::SIDEBAR - PADDING * 2.
+    units(window.viewport_size().width - gutter(scroll, cx)) - theme::SIDEBAR - PADDING * 2.
 }
 
 /// The part of a scrolling page on screen, measured from `top`.
 pub fn view(scroll: &ScrollHandle, top: f32, window: &Window) -> Range<f32> {
     // A fast wheel puts the offset past either end until the next layout.
-    let scrolled = f32::from((-scroll.offset().y).clamp(px(0.), scroll.max_offset().y));
-    scrolled - top..scrolled + f32::from(window.viewport_size().height) - top
+    let scrolled = units((-scroll.offset().y).clamp(px(0.), scroll.max_offset().y));
+    scrolled - top..scrolled + units(window.viewport_size().height) - top
 }
 
 /// Turns to the previous or next page.

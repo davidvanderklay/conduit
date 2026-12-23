@@ -62,8 +62,10 @@ mod up_next;
 mod updates;
 mod video;
 mod wheel;
+mod zoom;
 
 use crate::focus::Press as _;
+use crate::zoom::px;
 use addons_page::{AddonsEvent, AddonsPage};
 use anyhow::Result;
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
@@ -77,7 +79,7 @@ use futures::future::join_all;
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, IntoElement,
     MouseButton, PromptLevel, Render, SharedString, Task, TaskExt as _, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowOptions, deferred, div, prelude::*, px, size,
+    WindowBounds, WindowDecorations, WindowOptions, deferred, div, prelude::*, size,
 };
 use home::Home;
 use household::{HouseholdEvent, HouseholdSetup};
@@ -1431,7 +1433,14 @@ impl Conduit {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.close_profile_menu(cx)),
                 )
-                .child(div().absolute().top(px(62.)).right(px(right)).child(menu))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(62.))
+                        .bottom(px(8.))
+                        .right(px(right))
+                        .child(menu),
+                )
         });
         let dialog = self
             .create_profile
@@ -1475,6 +1484,7 @@ impl Conduit {
 
 impl Render for Conduit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        zoom::begin_frame(window);
         focus::begin_frame(cx);
         let page = if let Some(player) = &self.player {
             player.clone().into_any_element()
@@ -1608,6 +1618,7 @@ fn main() {
             theme::load_fonts(cx).expect("bundled fonts");
             motion::follow_system(cx);
             input::bind_keys(cx);
+            zoom::bind_keys(cx);
             #[cfg(target_os = "macos")]
             app_menu::install(cx);
             player::bind_keys(cx);
@@ -1635,7 +1646,7 @@ fn main() {
             })
             .detach();
             let start = Opening::new(file, cx);
-            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            let bounds = Bounds::centered(None, size(gpui::px(1280.), gpui::px(800.)), cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1647,7 +1658,7 @@ fn main() {
                     }),
                     app_owns_titlebar_drag: true,
                     window_decorations: Some(WindowDecorations::Client),
-                    window_min_size: Some(size(px(900.), px(560.))),
+                    window_min_size: Some(size(gpui::px(900.), gpui::px(560.))),
                     app_id: Some(APP_ID.into()),
                     ..Default::default()
                 },

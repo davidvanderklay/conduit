@@ -4,10 +4,11 @@
 use crate::{
     images, player,
     theme::{self, alpha},
+    zoom::{px, units},
 };
 use gpui::{
     Animation, AnimationExt as _, App, ClickEvent, Div, SharedString, Window, div, ease_in_out,
-    prelude::*, px,
+    prelude::*,
 };
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ pub struct Artwork {
 /// Covers its parent. The title stands in when there is no picture.
 pub fn page(artwork: &Artwork, title: &str, window: &Window, cx: &App) -> Div {
     let viewport = window.viewport_size();
-    let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+    let (width, height) = (units(viewport.width), units(viewport.height));
     let first = |urls: [&Option<String>; 3]| {
         let mut urls = urls.into_iter().flatten();
         urls.find(|url| !images::failed(url, cx)).cloned()

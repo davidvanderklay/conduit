@@ -85,6 +85,9 @@ These player shortcuts work on desktop and web:
 Outside the player, Tab and Shift+Tab move between buttons, Enter presses one,
 and Escape goes back.
 
+On desktop, Ctrl and + or - makes everything larger or smaller, and Ctrl+0 goes
+back to the normal size. On macOS it is Cmd. The app remembers the size.
+
 ## Build and contribute
 
 Start with [Contributing](contributing.md) to find work, ask questions, report

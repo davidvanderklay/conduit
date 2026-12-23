@@ -7,11 +7,12 @@ use crate::{
     scrollbar::{scrollbar, scrolls},
     theme::{self, alpha, icon},
     torrent,
+    zoom::px,
 };
 use conduit_core::StreamCandidate;
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, IntoElement, Render, ScrollHandle,
-    Stateful, Task, Window, div, prelude::*, px,
+    Stateful, Task, Window, div, prelude::*,
 };
 
 pub enum SourceEvent {

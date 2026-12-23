@@ -10,11 +10,12 @@ use crate::{
     scrollbar::scrollbar,
     select::{self, select},
     theme,
+    zoom::px,
 };
 use conduit_core::{CatalogDescriptor, CatalogItem};
 use gpui::{
     Context, Entity, IntoElement, Render, ScrollHandle, SharedString, Task, Window, div, point,
-    prelude::*, px,
+    prelude::*,
 };
 use std::{collections::HashSet, sync::Arc};
 

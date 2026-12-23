@@ -8,6 +8,7 @@ use crate::{
     scrollbar::scrollbar,
     select::{self, select},
     theme,
+    zoom::px,
 };
 use conduit_core::{
     CatalogItem,
@@ -15,7 +16,7 @@ use conduit_core::{
 };
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, Render, ScrollHandle, Window, div, point,
-    prelude::*, px,
+    prelude::*,
 };
 use std::collections::HashMap;
 

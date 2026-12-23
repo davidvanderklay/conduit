@@ -20,13 +20,14 @@ use crate::{
     torrent::{self, Torrent},
     up_next::{self, Prompt, PromptEvent, Then},
     video::{Player, Scale, Snapshot, Source, TrackKind},
+    zoom::{px, units},
 };
 use conduit_core::StreamCandidate;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton, PlatformInput, Render, Rgba,
     SharedString, Svg, Task, Window, WindowBackgroundAppearance, actions, canvas, div,
-    linear_color_stop, linear_gradient, prelude::*, px,
+    linear_color_stop, linear_gradient, prelude::*,
 };
 use std::time::{Duration, Instant};
 use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles, subtitle_name};
@@ -1404,7 +1405,7 @@ impl PlayerView {
             let place = place.opacity(self.controls_opacity);
             return Some(place.child(handle).into_any_element());
         }
-        let width = f32::from(window.viewport_size().width);
+        let width = units(window.viewport_size().width);
         let sources = drawer.open == DrawerOpen::Sources;
         let queued = !drawer.queue.read(cx).items().is_empty();
         let queue_shown = drawer.open == DrawerOpen::Queue || series && queued;

@@ -6,11 +6,12 @@ use crate::{
     input::{Kind, Submitted, TextField},
     prompt,
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     ClipboardItem, Context, Div, Entity, IntoElement, Render, SharedString, WeakEntity, Window,
-    div, prelude::*, px,
+    div, prelude::*,
 };
 use std::future::Future;
 
