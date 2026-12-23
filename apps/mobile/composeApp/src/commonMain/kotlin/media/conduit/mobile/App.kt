@@ -1264,6 +1264,20 @@ private fun AppShell(
             selectedMediaReturnsToOrigin = false
             selectedMediaOpenMode = MediaOpenMode.Queue
         }
+        val restorePlayer: () -> Unit = {
+            // Minimizing, or opening another title, closes the details screen that owns source,
+            // episode and next-episode actions. Reopen it under the player so they work.
+            val request = playbackSession.state.request
+            val media = request?.mediaItem
+            if (media != null && !playbackSession.hasLiveOwner) {
+                selectedMedia = media
+                selectedVideoId = request.identity.videoId
+                selectedMediaReturnsToOrigin = false
+                selectedMediaOpenMode = MediaOpenMode.Details
+                selectedMediaBackRestore = null
+            }
+            playbackSession.restore()
+        }
         val openBrowse: (MobileBrowseTarget) -> Unit = { target ->
             when (target) {
                 is MobileBrowseTarget.Discover -> {
@@ -1368,6 +1382,7 @@ private fun AppShell(
                                     onMutation = ::mutateProfile,
                                     onBrowse = openBrowse,
                                     onPlayQueueItem = openQueuedItem,
+                                    onReturnToPlayer = restorePlayer,
                                     onBack = closeSelectedMedia,
                                     playbackSession = playbackSession,
                                 )
@@ -1424,7 +1439,7 @@ private fun AppShell(
                         DestinationContent(
                             state, platform, account, activeProfile, profileSync, api, selectedMedia,
                             selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
-                            openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem,
+                            openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem, restorePlayer,
                             closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
                             { profileFlowActive = it },
                             refreshProfileData,
@@ -1521,20 +1536,7 @@ private fun AppShell(
             onMutation = ::mutateProfile,
             skipSegmentsRepository = remember { SkipSegmentsRepository() },
             titlePlayback = titlePlayback,
-            onRestore = {
-                // Minimizing closes the details screen, which owns source, episode
-                // and next-episode actions. Reopen it under the player so they work.
-                val request = playbackSession.state.request
-                val media = request?.mediaItem
-                if (media != null && !playbackSession.hasLiveOwner) {
-                    selectedMedia = media
-                    selectedVideoId = request.identity.videoId
-                    selectedMediaReturnsToOrigin = false
-                    selectedMediaOpenMode = MediaOpenMode.Details
-                    selectedMediaBackRestore = null
-                }
-                playbackSession.restore()
-            },
+            onRestore = restorePlayer,
         )
         if (tv == null && queueManagerOpen && playbackSession.state.request == null) {
             PlaybackQueueDrawer(
@@ -1681,6 +1683,7 @@ private fun DestinationContent(
     onSelectContinueWatching: (CatalogItem, String?) -> Unit,
     onSelectContinueWatchingDetails: (CatalogItem) -> Unit,
     onSelectQueuedItem: (PlaybackQueueItem) -> Unit,
+    onReturnToPlayer: () -> Unit,
     onCloseMedia: () -> Unit,
     onInteractiveCloseMedia: () -> Unit,
     onCancelInteractiveCloseMedia: () -> Unit,
@@ -1794,6 +1797,7 @@ private fun DestinationContent(
                     onMutation = onProfileMutation,
                     onBrowse = onBrowse,
                     onPlayQueueItem = onSelectQueuedItem,
+                    onReturnToPlayer = onReturnToPlayer,
                     onBack = onCloseMedia,
                     onInteractiveBack = onInteractiveCloseMedia,
                     onBackCancelled = onCancelInteractiveCloseMedia,
@@ -2337,7 +2341,7 @@ private fun BoxScope.PlaybackSessionHost(
                             Modifier.navigationBarsPadding().padding(horizontal = 22.dp, vertical = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Couldn't start this video", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(session.errorTitle, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(message, color = Color.White.copy(.72f), style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(onClick = controller::retry) { Text("Retry") }

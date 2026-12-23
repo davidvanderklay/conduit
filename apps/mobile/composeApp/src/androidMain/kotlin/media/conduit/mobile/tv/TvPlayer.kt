@@ -382,7 +382,7 @@ private fun BoxScope.TvPlayerError(model: TvPlayerModel, message: String) {
             .padding(horizontal = 36.dp, vertical = 24.dp).tvFocusTrap(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Couldn't start this video", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(model.session.errorTitle, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(message, color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TvButton(

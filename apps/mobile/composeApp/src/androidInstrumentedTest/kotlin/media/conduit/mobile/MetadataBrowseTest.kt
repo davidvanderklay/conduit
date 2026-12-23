@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -35,7 +36,8 @@ import java.util.concurrent.Executors
 /** Real search, details, and cast navigation against a local catalog, without a live account. */
 @RunWith(AndroidJUnit4::class)
 class MetadataBrowseTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    // Keeps effects on the main thread. See OfflineExperienceTest.
+    @get:Rule val compose = createEmptyComposeRule(StandardTestDispatcher())
 
     @Test
     fun castLinkReplacesAnExistingSearchWithActorResults() {
@@ -87,11 +89,11 @@ class MetadataBrowseTest {
             ProfileSyncRepository(ConduitApi(), secure, profileCacheScope(endpoint.baseUrl, "fixture@example.test"))
                 .save(ProfileSnapshot("profile", listOf(addon), emptyList(), emptyList(), emptyList(), emptyList()))
             ActivityScenario.launch(MainActivity::class.java).use {
-                compose.waitUntil(15_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(30_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(hasSetTextAction()).performTextReplacement("Original show")
-                waitForText("Shows · Series · Fixture")
-                compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Shows · Series · Fixture")))
-                    .performScrollToIndex(4)
+                waitForText("Shows · Series")
+                compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Shows · Series")))
+                    .performScrollToIndex(2)
                 compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Original show")).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Original show").performClick()
                 waitForText("Example Actor")

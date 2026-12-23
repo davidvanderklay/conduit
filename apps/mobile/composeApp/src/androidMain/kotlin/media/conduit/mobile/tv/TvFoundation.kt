@@ -324,8 +324,11 @@ internal fun TvSectionLabel(text: String, modifier: Modifier = Modifier, color: 
 internal fun Modifier.tvFocusTrap(enabled: Boolean = true): Modifier = focusTrap(enabled)
 
 /** Stops D-pad focus from wandering into content that an overlay currently covers. */
-internal fun Modifier.tvFocusBlocked(blocked: Boolean): Modifier =
-    focusProperties { onEnter = { if (blocked) cancelFocusChange() } }.focusGroup()
+internal fun Modifier.tvFocusBlocked(blocked: Boolean): Modifier = tvFocusBlocked { blocked }
+
+/** Reads [blocked] on every focus change, so a new value counts before the next recomposition. */
+internal fun Modifier.tvFocusBlocked(blocked: () -> Boolean): Modifier =
+    focusProperties { onEnter = { if (blocked()) cancelFocusChange() } }.focusGroup()
 
 /** True while the fullscreen player covers the app, so screens beneath know to yield focus. */
 internal val LocalTvPlayerOpen = androidx.compose.runtime.compositionLocalOf { false }

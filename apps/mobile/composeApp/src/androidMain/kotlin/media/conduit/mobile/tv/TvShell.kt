@@ -99,8 +99,23 @@ internal fun TvShell(model: TvShellModel) {
     var queueOpen by remember { mutableStateOf(false) }
     val covered = model.detailsOpen || playerOpen || profilesOpen || queueOpen || model.overlayOpen
 
+    // The page stays closed to focus until this effect hands focus back. Otherwise Android picks
+    // a target itself when the layer above closes: the rail, or another card that scrolls the page.
+    var awaitingFocus by remember { mutableStateOf(false) }
+    var returnToRail by remember { mutableStateOf(false) }
     LaunchedEffect(covered, destination) {
-        if (!covered && !railFocused && !memory.restore()) contentFocus.requestFocusWhenReady()
+        if (covered) {
+            if (!awaitingFocus) returnToRail = railFocused
+            awaitingFocus = true
+            return@LaunchedEffect
+        }
+        val toRail = if (awaitingFocus) returnToRail else railFocused
+        awaitingFocus = false
+        if (toRail) {
+            if (!railFocused) railFocus.requestFocusWhenReady()
+        } else if (!memory.restore()) {
+            contentFocus.requestFocusWhenReady()
+        }
     }
     PlatformBackHandler(
         enabled = !covered && (!railFocused || destination != AppDestination.Home),
@@ -116,7 +131,7 @@ internal fun TvShell(model: TvShellModel) {
         LocalContentColor provides Color.White,
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Box(Modifier.fillMaxSize().tvFocusBlocked(covered)) {
+            Box(Modifier.fillMaxSize().tvFocusBlocked { covered || awaitingFocus }) {
                 Box(Modifier.fillMaxSize().focusRequester(contentFocus).focusGroup()) {
                     when (destination) {
                         AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered)
@@ -159,6 +174,8 @@ internal fun TvShell(model: TvShellModel) {
                     profiles = model.profiles,
                     active = model.activeProfile,
                     onSelect = { profile ->
+                        // Choosing a profile leads to its page, not back to the rail.
+                        returnToRail = false
                         profilesOpen = false
                         model.dispatch(AppAction.SelectProfile(profile.id))
                     },

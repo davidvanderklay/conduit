@@ -120,6 +120,8 @@ data class PlaybackSessionState(
     /** Whether the panel is about the video that was playing, not one that failed to load. */
     val failedMidPlay: Boolean get() = started && transition == null
 
+    val errorTitle: String get() = if (failedMidPlay) "Playback stopped" else "Couldn't start this video"
+
     internal fun withPlayback(next: PlaybackState): PlaybackSessionState {
         val ready = next.readyToPresent
         return copy(
@@ -147,6 +149,9 @@ data class PlaybackTransition(
     val resolutionStarted: Boolean = false,
     /** True while the viewer is being asked something, which must not count against the load limit. */
     val awaitingViewer: Boolean = false,
+    /** How the outgoing video was playing, for [PlaybackSessionController.returnToOutgoing]. */
+    val outgoingPlaying: Boolean = false,
+    val outgoingMini: Boolean = false,
 )
 
 class PlaybackSessionCallbacks(
@@ -464,6 +469,11 @@ class PlaybackSessionController(
             return state.transition?.attemptId
         }
         persist()
+        // One change of video can begin in steps, and only the first still sees it playing.
+        val outgoing = state.transition
+        val outgoingPlaying = outgoing?.outgoingPlaying
+            ?: (!state.playback.ended && (state.playback.playing || state.playback.buffering))
+        val outgoingMini = outgoing?.outgoingMini ?: (state.presentation == PlaybackPresentation.Mini)
         activeAttemptId = ++attemptSequence
         cancelStreamLookup()
         DiagnosticLogStore.info(
@@ -473,7 +483,11 @@ class PlaybackSessionController(
         send(PlaybackCommand.Pause)
         state = state.copy(
             presentation = PlaybackPresentation.FullScreen,
-            transition = PlaybackTransition(title, mediaName, artwork, logo, attemptSequence, identity),
+            transition = PlaybackTransition(
+                title, mediaName, artwork, logo, attemptSequence, identity,
+                outgoingPlaying = outgoingPlaying,
+                outgoingMini = outgoingMini,
+            ),
             recoveryError = null,
             episodePickerOpen = false,
             streamPicker = null,
@@ -508,6 +522,26 @@ class PlaybackSessionController(
 
     fun cancelTransition() {
         if (state.transition != null) state = state.copy(transition = null, recoveryError = null)
+    }
+
+    /**
+     * Gives up on the replacement and goes back to the video it was replacing, as the viewer left it.
+     * Returns that video, or null when there is none to go back to.
+     */
+    fun returnToOutgoing(): PlaybackRequest? {
+        val transition = state.transition ?: return null
+        if (!state.started) {
+            close()
+            return null
+        }
+        // The replacement's screen must not drive the outgoing video. Its own screen attaches again.
+        owner = null
+        state = state.copy(
+            presentation = if (transition.outgoingMini) PlaybackPresentation.Mini else PlaybackPresentation.FullScreen,
+        )
+        cancelTransition()
+        send(if (transition.outgoingPlaying) PlaybackCommand.Play else PlaybackCommand.Pause)
+        return state.request
     }
 
     fun openEpisodes() {

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.json.Json
 import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.foundation.ConduitTheme
@@ -23,7 +24,8 @@ import java.net.URL
  * then decodes real video with both native Android players. */
 @RunWith(AndroidJUnit4::class)
 class P2pPlaybackTest {
-    @get:Rule val compose = createComposeRule()
+    // Keeps effects on the main thread. See OfflineExperienceTest.
+    @get:Rule val compose = createComposeRule(StandardTestDispatcher())
     @Volatile private var state = PlaybackState()
     private var command by mutableStateOf<SequencedPlaybackCommand?>(null)
 
