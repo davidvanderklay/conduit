@@ -42,7 +42,7 @@ internal const val ScreenFadeMillis = 350
 internal fun <T> fadeSpec(millis: Int = FadeMillis): FiniteAnimationSpec<T> =
     if (LocalReducedMotion.current) snap() else tween(millis)
 
-/** Bars that float over the screens, and the controls over a video, which take [FadeMillis]. */
+/** Bars that float over the screens. */
 @Composable
 internal fun FadingChrome(
     visible: Boolean,
