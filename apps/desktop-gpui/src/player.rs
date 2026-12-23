@@ -23,9 +23,9 @@ use crate::{
 use conduit_core::StreamCandidate;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyBinding, MouseButton, Render, Rgba, SharedString, Svg, Task, Window,
-    WindowBackgroundAppearance, actions, canvas, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton, PlatformInput, Render, Rgba,
+    SharedString, Svg, Task, Window, WindowBackgroundAppearance, actions, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::time::{Duration, Instant};
 use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles};
@@ -210,6 +210,8 @@ pub struct PlayerView {
     reached: f64,
     controls: bool,
     hide_controls: Option<Task<()>>,
+    /// Whether the last frame had the controls.
+    controls_drawn: bool,
     menus: TrackMenus,
     dragging: Option<Slider>,
     /// Where the seek bar is held during a drag.
@@ -327,6 +329,7 @@ impl PlayerView {
             reached: source.start,
             controls: true,
             hide_controls: None,
+            controls_drawn: true,
             menus: TrackMenus::new(delay),
             dragging: None,
             seek_target: None,
@@ -1640,6 +1643,21 @@ impl PlayerView {
     }
 }
 
+/// Hides the mouse cursor until it moves. GPUI only does this for typing, so
+/// this types nothing.
+fn hide_cursor(window: &mut Window, cx: &mut App) {
+    let keystroke = Keystroke {
+        key_char: Some(String::new()),
+        ..Default::default()
+    };
+    let event = KeyDownEvent {
+        keystroke,
+        is_held: false,
+        prefer_character_input: false,
+    };
+    window.dispatch_event(PlatformInput::KeyDown(event), cx);
+}
+
 impl Focusable for PlayerView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -1650,6 +1668,11 @@ impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let zoom = zoom(window);
+        let controls = self.controls_shown();
+        if self.controls_drawn && !controls && window.is_window_hovered() {
+            window.defer(cx, hide_cursor);
+        }
+        self.controls_drawn = controls;
         // The icons have no backing of their own. GPUI gradients have two stops,
         // so several of them make one soft edge.
         let scrim = |angle, layers: &[(f32, f32)]| {
@@ -1744,7 +1767,7 @@ impl Render for PlayerView {
                 .inset_0(),
             )
             .children(self.message(window, cx))
-            .when(self.controls_shown(), |page| {
+            .when(controls, |page| {
                 page.children(scrim(180., &[(150., 0.65), (90., 0.4)]))
                     .children(scrim(0., &[(260., 0.5), (170., 0.5), (90., 0.4)]))
                     .child(self.top_bar(window, cx))
