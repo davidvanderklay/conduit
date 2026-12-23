@@ -15,12 +15,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,8 +87,7 @@ internal fun HomeScreen(
         listState,
         rowKeys = listOf(sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
     )
-    val continueRowState = rememberLazyListState()
-    KeepHomeAtTop(continueRowState, rowKeys = continueWatching.orEmpty().map { progressTitleUiKey(it.progress) })
+    val continueRowState = rememberHomeRowState(continueWatching.orEmpty().map { progressTitleUiKey(it.progress) })
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
@@ -155,7 +157,8 @@ internal fun HomeScreen(
                         )
                     },
                 ) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val itemKeys = remember(catalog) { catalog.items.map { "${catalog.key}:${it.type}:${it.id}" } }
+                    LazyRow(state = rememberHomeRowState(itemKeys), contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
                             RichPosterCard(
                                 item, item.releaseInfo ?: item.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
@@ -205,13 +208,71 @@ internal fun HomeScreen(
 /**
  * Home rows arrive in any order. Once scrolled, a list holds its place by row key. At the very top this
  * keeps it at the top when [rowKeys] change, so a first row that arrives late is not hidden above the screen.
- * The Continue Watching row uses it the same way, so the title you just watched is not hidden before its start.
+ * The TV Continue Watching row uses it the same way, so the title you just watched is not hidden before its start.
  */
 @Composable
 internal fun KeepHomeAtTop(listState: LazyListState, rowKeys: List<Any?>) {
     DisposableEffect(rowKeys) {
         if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
         onDispose { }
+    }
+}
+
+/**
+ * State for a Home row that stays where the viewer left it. A wider screen cannot scroll a row as far, so the
+ * landscape player would otherwise move a row back from its end. When [itemKeys] change, the row follows its first
+ * visible title, except when that title moved to the front. A row at its start stays there and shows what is new.
+ */
+@Composable
+internal fun rememberHomeRowState(itemKeys: List<String>): LazyListState {
+    val state = rememberLazyListState()
+    val width = LocalWindowInfo.current.containerSize.width
+    // Saved, because a catalog row can leave the screen between two turns.
+    val place = rememberSaveable(saver = HomeRowPlace.Saver) { HomeRowPlace(width) }
+    // Runs before the row is measured, so the first frame after a change is already in place.
+    DisposableEffect(width, itemKeys) {
+        place.restore(state, width, itemKeys)
+        onDispose { }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.collect { scrolling -> if (scrolling) place.heldWidth = null }
+    }
+    return state
+}
+
+/** Where a row was before the screen turned. It counts until the screen is [heldWidth] again or the viewer scrolls. */
+private class HomeRowPlace(
+    var width: Int,
+    var heldWidth: Int? = null,
+    var index: Int = 0,
+    var offset: Int = 0,
+) {
+    private var keys = emptyList<String>()
+
+    fun restore(state: LazyListState, newWidth: Int, itemKeys: List<String>) {
+        val turned = newWidth != width
+        if (heldWidth == null) {
+            index = state.firstVisibleItemIndex
+            offset = state.firstVisibleItemScrollOffset
+            if (turned) heldWidth = width
+        }
+        val atStart = index == 0 && offset == 0
+        val followed = itemKeys.indexOf(keys.getOrNull(index))
+        // First now, but the old first title is still here: it moved, the titles before it were not removed.
+        val movedToFront = followed == 0 && keys.first() in itemKeys
+        if (!atStart && followed >= 0 && !movedToFront) index = followed
+        // Asking for a position stops a scroll. A moving row already follows its first visible title.
+        if (turned || atStart || !state.isScrollInProgress) state.requestScrollToItem(index, offset)
+        if (newWidth == heldWidth) heldWidth = null
+        width = newWidth
+        keys = itemKeys
+    }
+
+    companion object {
+        val Saver = listSaver<HomeRowPlace, Int?>(
+            save = { listOf(it.width, it.heldWidth, it.index, it.offset) },
+            restore = { HomeRowPlace(it[0]!!, it[1], it[2]!!, it[3]!!) },
+        )
     }
 }
 
