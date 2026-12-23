@@ -87,6 +87,8 @@ const START_TORRENT_WITHIN: Duration = Duration::from_secs(120);
 /// The same for a switch to another source, as in `PlaybackEngine.kt`. mpv keeps
 /// trying a server that accepts connections but never answers.
 const SWITCH_WITHIN: Duration = Duration::from_secs(30);
+/// Time for one or two frames before a video opens.
+const BACKDROP_FIRST: Duration = Duration::from_millis(30);
 /// Holding the mouse this long plays faster until it is let go.
 const HOLD_AFTER: Duration = Duration::from_millis(450);
 const HOLD_RATE: f64 = 2.;
@@ -307,8 +309,6 @@ impl PlayerView {
         .detach();
         let languages = languages::for_title(preferences.languages(), title_key.as_deref());
         let delay = title_key.as_deref().map_or(0, languages::subtitle_delay);
-        // Lets the video below the window through.
-        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Whatever had the keyboard may close, such as the queue in the drawer.
@@ -388,7 +388,15 @@ impl PlayerView {
         if torrent {
             self.open_torrent(source, window, cx);
         } else {
-            self.open(&source, window, cx);
+            // Nothing is drawn while a video opens, most of all while the
+            // window turns transparent. The backdrop is there by then.
+            self.updates = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(BACKDROP_FIRST).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.open(&source, window, cx);
+                    cx.notify();
+                });
+            }));
         }
     }
 
@@ -406,6 +414,8 @@ impl PlayerView {
 
     fn open(&mut self, source: &Source, window: &mut Window, cx: &mut Context<Self>) {
         self.url = source.url.clone();
+        // Lets the video below the window through.
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         match Player::open(source, window, cx) {
             Ok(player) => {
                 let changes = player.changes();
@@ -1416,7 +1426,7 @@ impl PlayerView {
         let zoom = zoom(window);
         let size = |length: f32| px(length * zoom);
         let up_next = self.prompt.read(cx).up_next().map(UpNext::label);
-        let position = self.seek_target.unwrap_or(self.snapshot.position);
+        let position = self.seek_target.unwrap_or_else(|| self.reached());
         let part = |seconds: f64| {
             if duration > 0. {
                 (seconds / duration) as f32
