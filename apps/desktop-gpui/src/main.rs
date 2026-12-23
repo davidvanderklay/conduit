@@ -60,6 +60,7 @@ mod torrent;
 mod up_next;
 mod updates;
 mod video;
+mod wheel;
 
 use crate::focus::Press as _;
 use addons_page::{AddonsEvent, AddonsPage};
@@ -1499,7 +1500,8 @@ impl Render for Conduit {
                     .map(|(dialog, _)| div().absolute().inset_0().child(dialog)),
             )
             .children(addon_source::layer(cx))
-            .children(menu::layer(window, cx));
+            .children(menu::layer(window, cx))
+            .child(wheel::layer());
         chrome::frame(page, window)
     }
 }
