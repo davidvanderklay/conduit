@@ -53,7 +53,8 @@ jobs:
         run: |
           if [ "$CACHE_HIT" = true ]; then
             # Not dpkg: only apt removes the preinstalled pkgconf, which conflicts.
-            sudo apt-get install -y "$HOME"/apt-packages/*.deb
+            # Without the archives option apt downloads them again, and fails once Ubuntu has replaced a version.
+            sudo apt-get install -y -o Dir::Cache::archives="$HOME/apt-packages" "$HOME"/apt-packages/*.deb
           else
             mkdir -p "$HOME/apt-packages/partial"
             sudo apt-get update
