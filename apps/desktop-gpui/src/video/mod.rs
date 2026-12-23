@@ -18,7 +18,7 @@ use serde::Deserialize;
 use std::{
     ffi::{CStr, CString},
     path::Path,
-    sync::Arc,
+    sync::{Arc, mpsc},
     thread::JoinHandle,
 };
 
@@ -32,6 +32,10 @@ mod platform;
 #[path = "macos.rs"]
 mod platform;
 use platform::Surface;
+
+/// Tells whether the renderer could start. A `Surface` that is ready right away
+/// drops it unused.
+type Ready = mpsc::Sender<Result<()>>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Source {
@@ -154,7 +158,8 @@ pub struct Player {
 impl Player {
     pub fn open(source: &Source, window: &Window, cx: &mut App) -> Result<Self> {
         let mpv = Arc::new(create_mpv(source)?);
-        let surface = Surface::new(mpv.clone(), window, cx)?;
+        let (ready, started) = mpsc::channel();
+        let surface = Surface::new(mpv.clone(), ready, window, cx)?;
 
         let snapshot = Arc::new(Mutex::new(Snapshot {
             volume: source.volume.unwrap_or(100.0),
@@ -165,11 +170,18 @@ impl Player {
             mpv.create_client(Some("conduit_events"))
                 .map_err(mpv_error)?,
         );
+        // The renderer can take a while to start. The stream opens meanwhile.
+        let hooked = unsafe {
+            libmpv2_sys::mpv_hook_add(client.ctx.as_ptr(), 0, c"on_preloaded".as_ptr(), 0)
+        };
+        if hooked < 0 {
+            bail!("mpv: {}", error_text(hooked));
+        }
         let events = std::thread::Builder::new()
             .name("mpv-events".into())
             .spawn({
                 let (client, snapshot) = (client.clone(), snapshot.clone());
-                move || watch(&client, &snapshot, &sender)
+                move || watch(&client, &snapshot, &sender, started)
             })?;
 
         mpv.command("loadfile", &[&source.url]).map_err(mpv_error)?;
@@ -410,7 +422,15 @@ fn use_c_numeric_locale() {
 
 /// Runs until mpv shuts down. Wakes on the listed properties at once and polls
 /// the position four times a second, as the Electron player does.
-fn watch(client: &Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Sender<()>) {
+///
+/// `started` gets one message when the renderer is ready, or closes without one
+/// where mpv has nothing to wait for.
+fn watch(
+    client: &Mpv,
+    snapshot: &Mutex<Snapshot>,
+    changed: &async_channel::Sender<()>,
+    started: mpsc::Receiver<Result<()>>,
+) {
     use libmpv2_sys as sys;
     let handle = client.ctx.as_ptr();
     for name in [
@@ -427,6 +447,7 @@ fn watch(client: &Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Send
     }
     let mut error = None;
     let mut failed_subtitle = None;
+    let mut started = Some(started);
     loop {
         let mut timeout = 0.25;
         loop {
@@ -438,8 +459,18 @@ fn watch(client: &Mpv, snapshot: &Mutex<Snapshot>, changed: &async_channel::Send
                 sys::mpv_event_id_MPV_EVENT_END_FILE => {
                     let end = unsafe { &*event.data.cast::<sys::mpv_event_end_file>() };
                     if end.reason == sys::mpv_end_file_reason_MPV_END_FILE_REASON_ERROR {
-                        error = Some(error_text(end.error));
+                        error.get_or_insert_with(|| error_text(end.error));
                     }
+                }
+                // The stream is open. mpv cannot go on without a renderer.
+                sys::mpv_event_id_MPV_EVENT_HOOK => {
+                    let started = started.take().map(|started| started.recv());
+                    if let Some(Ok(Err(failure))) = started {
+                        error = Some(format!("{failure:#}"));
+                        send(client, 0, "stop", &[]);
+                    }
+                    let hook = unsafe { &*event.data.cast::<sys::mpv_event_hook>() };
+                    unsafe { sys::mpv_hook_continue(handle, hook.id) };
                 }
                 sys::mpv_event_id_MPV_EVENT_COMMAND_REPLY if event.error < 0 => {
                     if event.reply_userdata == 0 {

@@ -6,6 +6,7 @@
 //! subsurface but works everywhere.
 
 use super::{
+    Ready,
     awake::Awake,
     render::{HIDDEN_AFTER, RenderContext, Signal},
 };
@@ -37,7 +38,7 @@ struct Shared {
 }
 
 impl Surface {
-    pub fn new(mpv: Arc<Mpv>, window: &Window, cx: &mut App) -> Result<Self> {
+    pub fn new(mpv: Arc<Mpv>, ready: Ready, window: &Window, cx: &mut App) -> Result<Self> {
         let (frame_drawn, frames) = async_channel::bounded(1);
         let shared = Arc::new(Shared {
             signal: Arc::new(Signal::new()?),
@@ -45,15 +46,12 @@ impl Surface {
             frame: Mutex::new(None),
             frame_drawn,
         });
-        // mpv cannot load a video until its render context exists.
-        let (ready, started) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("mpv-render".into())
             .spawn({
                 let shared = shared.clone();
                 move || run(&mpv, &shared, &ready)
             })?;
-        started.recv().context("the video renderer stopped")??;
 
         let shown = Rc::new(RefCell::new(None));
         window
@@ -121,7 +119,7 @@ impl Drop for Surface {
     }
 }
 
-fn run(mpv: &Mpv, shared: &Shared, ready: &std::sync::mpsc::Sender<Result<()>>) {
+fn run(mpv: &Mpv, shared: &Shared, ready: &Ready) {
     let started = Gl::new().and_then(|gl| {
         let render = RenderContext::new(mpv, None, shared.signal.clone())?;
         Ok((gl, render))

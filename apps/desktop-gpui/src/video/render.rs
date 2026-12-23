@@ -1,6 +1,7 @@
 //! mpv's OpenGL render API, for the thread that draws the video.
 
 use anyhow::{Result, bail};
+use glow::HasContext as _;
 use khronos_egl as egl;
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
@@ -71,6 +72,19 @@ pub struct RenderContext {
 impl RenderContext {
     /// With a `wayland` display, VA-API shares decoded frames on Intel and AMD.
     pub fn new(mpv: &Mpv, wayland: Option<*mut c_void>, signal: Arc<Signal>) -> Result<Self> {
+        // mpv tries every way to share decoded frames. On NVIDIA's driver only
+        // CUDA works, and loading VA-API to find that out takes a third of a second.
+        let gl = unsafe {
+            glow::Context::from_loader_function(|name| {
+                egl::API
+                    .get_proc_address(name)
+                    .map_or(std::ptr::null(), |function| function as *const c_void)
+            })
+        };
+        if unsafe { gl.get_parameter_string(glow::VENDOR) }.contains("NVIDIA") {
+            mpv.set_property("gpu-hwdec-interop", "cuda")
+                .map_err(super::super::mpv_error)?;
+        }
         let mut init = sys::mpv_opengl_init_params {
             get_proc_address: Some(get_proc_address),
             get_proc_address_ctx: std::ptr::null_mut(),

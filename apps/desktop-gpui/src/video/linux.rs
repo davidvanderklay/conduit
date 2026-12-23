@@ -5,6 +5,7 @@ mod render;
 mod wayland;
 mod x11;
 
+use super::Ready;
 use anyhow::Result;
 use gpui::{App, Bounds, Pixels, Window};
 use libmpv2::Mpv;
@@ -21,10 +22,12 @@ pub enum Surface {
 }
 
 impl Surface {
-    pub fn new(mpv: Arc<Mpv>, window: &Window, cx: &mut App) -> Result<Self> {
+    pub fn new(mpv: Arc<Mpv>, ready: Ready, window: &Window, cx: &mut App) -> Result<Self> {
         Ok(match window.display_handle()?.as_raw() {
-            RawDisplayHandle::Wayland(_) => Self::Wayland(wayland::Surface::new(mpv, window)?),
-            _ => Self::X11(x11::Surface::new(mpv, window, cx)?),
+            RawDisplayHandle::Wayland(_) => {
+                Self::Wayland(wayland::Surface::new(mpv, ready, window)?)
+            }
+            _ => Self::X11(x11::Surface::new(mpv, ready, window, cx)?),
         })
     }
 

@@ -9,7 +9,10 @@
 //!   the same commit as the window, so the desktop never shows through while
 //!   the video catches up.
 
-use super::render::{HIDDEN_AFTER, RenderContext, Signal};
+use super::{
+    Ready,
+    render::{HIDDEN_AFTER, RenderContext, Signal},
+};
 use anyhow::{Context as _, Result, bail};
 use gpui::{Bounds, Pixels, Window};
 use khronos_egl as egl;
@@ -114,7 +117,7 @@ struct Stats {
 }
 
 impl Surface {
-    pub fn new(mpv: Arc<Mpv>, window: &Window) -> Result<Self> {
+    pub fn new(mpv: Arc<Mpv>, ready: Ready, window: &Window) -> Result<Self> {
         let RawDisplayHandle::Wayland(display) = window.display_handle()?.as_raw() else {
             bail!("video needs a Wayland session");
         };
@@ -185,12 +188,9 @@ impl Surface {
             viewport: video.viewport.clone(),
             presentation,
         };
-        // mpv cannot load a video until its render context exists.
-        let (ready, started) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("mpv-render".into())
             .spawn(move || renderer.run(queue, &ready))?;
-        started.recv().context("the video renderer stopped")??;
 
         Ok(Self {
             shared,
@@ -317,7 +317,7 @@ struct Target {
 }
 
 impl Renderer {
-    fn run(self, mut queue: EventQueue<State>, ready: &std::sync::mpsc::Sender<Result<()>>) {
+    fn run(self, mut queue: EventQueue<State>, ready: &Ready) {
         let started = self.start_gl().and_then(|gl| {
             let render =
                 RenderContext::new(&self.mpv, Some(self.display), self.shared.signal.clone())?;

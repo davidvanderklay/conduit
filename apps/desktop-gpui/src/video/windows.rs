@@ -4,6 +4,7 @@
 //! there with Direct3D 11. GPUI's content is composed above child windows, so
 //! the controls stay on top. That needs the patched renderer in `vendor`.
 
+use super::Ready;
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, Bounds, Pixels, Window};
 use libmpv2::Mpv;
@@ -66,7 +67,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn new(mpv: Arc<Mpv>, window: &Window, _: &mut App) -> Result<Self> {
+    pub fn new(mpv: Arc<Mpv>, _: Ready, window: &Window, _: &mut App) -> Result<Self> {
         let RawWindowHandle::Win32(parent) = HasWindowHandle::window_handle(window)?.as_raw()
         else {
             bail!("video needs a Win32 window");

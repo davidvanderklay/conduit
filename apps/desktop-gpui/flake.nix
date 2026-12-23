@@ -29,8 +29,9 @@
         in {
           default = pkgs.mkShell {
             packages = [ pkgs.rust-bin.stable."1.100.0".default pkgs.pkg-config ] ++ libs;
-            # GPUI and wgpu load these at run time.
-            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libs;
+            # GPUI and wgpu load these at run time. NixOS keeps the graphics
+            # driver's own libraries, such as libcuda, in the last folder.
+            LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath libs}:/run/opengl-driver/lib";
           };
         });
     };

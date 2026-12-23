@@ -12,6 +12,7 @@
 // render API reaches the screen on macOS.
 #![allow(deprecated)]
 
+use super::Ready;
 use anyhow::{Context as _, Result, anyhow, bail};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use gpui::{App, Bounds, Pixels, Window};
@@ -74,7 +75,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn new(mpv: Arc<Mpv>, window: &Window, _: &mut App) -> Result<Self> {
+    pub fn new(mpv: Arc<Mpv>, _: Ready, window: &Window, _: &mut App) -> Result<Self> {
         let main = MainThreadMarker::new().context("video needs the main thread")?;
         let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window)?.as_raw()
         else {
