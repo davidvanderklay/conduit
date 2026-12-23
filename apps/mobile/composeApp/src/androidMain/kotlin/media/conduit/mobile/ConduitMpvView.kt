@@ -89,6 +89,10 @@ internal class ConduitMpvView(
     @Volatile private var subtitlesResolved = false
     @Volatile private var currentPlaybackSpeed = 1f
     @Volatile private var currentStartPositionMs = 0L
+    val sourceMonitor = MpvSourceMonitor()
+    /** The load the snapshot belongs to. */
+    @Volatile var snapshotLoadId: String? = null
+        private set
     @Volatile private var currentPlayWhenReady = true
     @Volatile private var currentSelectedSubtitleId: String? = null
     @Volatile private var currentSelectedSubtitleLanguage: String? = null
@@ -229,9 +233,12 @@ internal class ConduitMpvView(
                             "ConduitMpv",
                             "event ${if (eventId == MPV.mpvEvent.MPV_EVENT_VIDEO_RECONFIG) "video-reconfig" else "playback-restart"}",
                         )
-                        if (fileLoadStarted) loaded = true
-                        errorMessage = null
-                        if (fileLoadStarted) trackCacheRefreshRequested = true
+                        // mpv also redraws its empty window after a failed load, which must keep its error.
+                        if (fileLoadStarted) {
+                            loaded = true
+                            errorMessage = null
+                            trackCacheRefreshRequested = true
+                        }
                     }
                     MPV.mpvEvent.MPV_EVENT_END_FILE -> {
                         val reason = data.nodeString("reason")
@@ -251,6 +258,7 @@ internal class ConduitMpvView(
     }
 
     fun loadSource(
+        loadId: String,
         url: String,
         requestHeaders: Map<String, String>,
         subtitles: List<SubtitleItem>,
@@ -269,6 +277,7 @@ internal class ConduitMpvView(
     ) {
         if (!mpv.isInitialized) {
             errorMessage = "libmpv could not be initialized on this device."
+            snapshotLoadId = loadId
             return
         }
         currentUrl = url
@@ -289,6 +298,7 @@ internal class ConduitMpvView(
         currentSubtitlesEnabled = subtitlesEnabled
         preferredSubtitleApplied = false
         val loadSignature = listOf(
+            loadId,
             url,
             requestHeaders,
             subtitles,
@@ -307,25 +317,30 @@ internal class ConduitMpvView(
             return
         }
         lastLoadSignature = loadSignature
-        loaded = false
-        fileLoadStarted = false
-        initialVideoOutputReady = false
-        ended = false
-        errorMessage = null
-        cachedTracks = emptyMap()
-        cachedSnapshot = cachedSnapshot.copy(
-            loading = true,
-            buffering = false,
-            playing = false,
-            positionMs = 0L,
-            durationMs = 0L,
-            videoWidth = 0,
-            videoHeight = 0,
-            ended = false,
-            firstFrameRendered = false,
-            error = null,
-            playbackSpeed = currentPlaybackSpeed,
-        )
+        // Under the lock, so a refresh in progress cannot put the previous video's state back.
+        synchronized(nativeLock) {
+            sourceMonitor.reset(currentStartPositionMs)
+            loaded = false
+            fileLoadStarted = false
+            initialVideoOutputReady = false
+            ended = false
+            errorMessage = null
+            cachedTracks = emptyMap()
+            cachedSnapshot = cachedSnapshot.copy(
+                loading = true,
+                buffering = false,
+                playing = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                videoWidth = 0,
+                videoHeight = 0,
+                ended = false,
+                firstFrameRendered = false,
+                error = null,
+                playbackSpeed = currentPlaybackSpeed,
+            )
+            snapshotLoadId = loadId
+        }
         trackCacheRefreshRequested = true
         Log.d(
             "ConduitMpv",
@@ -368,6 +383,7 @@ internal class ConduitMpvView(
     }
 
     fun retry(
+        loadId: String,
         selectedSubtitleId: String? = currentSelectedSubtitleId,
         selectedSubtitleLanguage: String? = currentSelectedSubtitleLanguage,
         selectedSubtitleLabel: String? = currentSelectedSubtitleLabel,
@@ -380,6 +396,7 @@ internal class ConduitMpvView(
         lastLoadSignature = null
         currentUrl?.let {
             loadSource(
+                loadId = loadId,
                 url = it,
                 requestHeaders = currentHeaders,
                 subtitles = currentSubtitles,
@@ -417,12 +434,14 @@ internal class ConduitMpvView(
     }
 
     fun seekTo(positionMs: Long) {
+        sourceMonitor.seekTo(positionMs)
         enqueueNative {
             mpv.command("seek", (positionMs.coerceAtLeast(0) / 1000.0).toString(), "absolute")
         }
     }
 
     fun seekBy(offsetMs: Long) {
+        sourceMonitor.seekBy(offsetMs)
         enqueueNative { mpv.command("seek", (offsetMs / 1000.0).toString(), "relative") }
     }
 
@@ -733,18 +752,19 @@ internal class ConduitMpvView(
             val positionMs = mpv.getPropertyDouble("time-pos").toMillis()
             val speed = mpv.getPropertyDouble("speed")?.toFloat()?.takeIf { it.isFinite() } ?: currentPlaybackSpeed
             currentPlaybackSpeed = speed
+            // Without a surface the video track is off, so keep the last known size.
             val width = mpv.getPropertyInt("video-out-params/dw")
                 ?: mpv.getPropertyInt("video-params/dw")
-                ?: 0
+                ?: cachedSnapshot.videoWidth
             val height = mpv.getPropertyInt("video-out-params/dh")
                 ?: mpv.getPropertyInt("video-params/dh")
-                ?: 0
+                ?: cachedSnapshot.videoHeight
             // Dimensions can be available while the decoder is still preparing
             // its first frame. Match the iOS bridge's stronger output check so
             // audio cannot resume against a still-black video surface.
             val hasInitialVideoOutput = !mpv.getPropertyString("video-frame-info/picture-type").isNullOrBlank() ||
                 !mpv.getPropertyString("video-out-params/pixelformat").isNullOrBlank()
-            val rendered = loaded && width > 0 && height > 0 && hasInitialVideoOutput
+            val rendered = loaded && (initialVideoOutputReady || (width > 0 && height > 0 && hasInitialVideoOutput))
             if (rendered && !initialVideoOutputReady) {
                 initialVideoOutputReady = true
                 if (currentPlayWhenReady) {
@@ -838,11 +858,10 @@ internal class ConduitMpvView(
         }
     }
 
+    /** Called on the main thread, so it must not wait for [nativeLock]: libmpv calls can block for a long time. */
     fun destroySafely() {
-        synchronized(nativeLock) {
-            if (destroyed) return
-            destroyed = true
-        }
+        if (destroyed) return
+        destroyed = true
         subtitleScope.cancel()
         nativeScope.launch {
             synchronized(nativeLock) {
@@ -859,6 +878,7 @@ internal class ConduitMpvView(
                     surfaceReady = false
                     runCatching {
                         super.surfaceCreated(holder)
+                        mpv.setPropertyString("vid", "auto")
                         Log.d("ConduitMpv", "libmpv surface attached")
                     }.onFailure {
                         surfaceReady = false
@@ -892,9 +912,14 @@ internal class ConduitMpvView(
     override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
         nativeScope.launch {
             synchronized(nativeLock) {
-                if (!destroyed) {
+                // Runs while closing too, so the surface is released before destroy().
+                if (mpv.isInitialized) {
                     surfaceReady = false
                     runCatching {
+                        // The super call changes `vo`. With a video track selected, mpv then opens a new
+                        // MediaCodec decoder mid-stream. FFmpeg polls it in a loop that never ends if the
+                        // decoder stalls, which hangs mpv's core and every later call, including destroy().
+                        mpv.setPropertyString("vid", "no")
                         super.surfaceDestroyed(holder)
                         Log.d("ConduitMpv", "libmpv surface detached")
                     }.onFailure {
@@ -924,6 +949,8 @@ internal class ConduitMpvView(
             runCatching {
                 Utils.copyAssets(context)
                 initialize(context.filesDir.path, context.cacheDir.path)
+                // The library sets idle=once, which shuts mpv down when a source fails to open.
+                mpv.setPropertyString("idle", "yes")
             }.onFailure { Log.e("ConduitMpv", "Failed to initialize libmpv", it) }
         }
     }

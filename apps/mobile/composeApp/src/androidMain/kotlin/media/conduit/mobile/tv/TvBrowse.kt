@@ -424,6 +424,8 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
                     val openActions = { actionTarget = MediaActionTarget(item, MediaActionContext.History, progress) }
                     RichProgressCard(
                         progress = progress,
+                        metadataCache = metadataCache,
+                        offline = model.sync.offline,
                         onClick = { model.onOpenMedia(item, progress.videoId) },
                         onActions = openActions,
                         modifier = Modifier.tvTile(memory, "history:${progressEpisodeUiKey(progress)}", onMenu = openActions),

@@ -54,7 +54,10 @@ import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
@@ -86,6 +89,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -1300,6 +1304,32 @@ private fun AppShell(
             }
         }
         val tv = LocalTvPresentation.current
+        val initialLoading = activeProfile != null && selectedMedia == null &&
+            playbackSession.state.presentation == PlaybackPresentation.Closed &&
+            (if (profileSync.snapshot == null) {
+                profileSync.refreshing && profileSync.error == null
+            } else {
+                // The TV composes only the active page, so home catalogs load only while Home is showing.
+                !profileSync.offline && (tv == null || state.destination == AppDestination.Home) &&
+                    homeCache.result.value == null && homeCache.catalogError.value == null
+            })
+        val playbackAllowsAppChrome = playbackSession.state.presentation in setOf(
+            PlaybackPresentation.Closed,
+            PlaybackPresentation.Mini,
+        )
+        val topChromeVisible = !initialLoading && playbackAllowsAppChrome && selectedMedia == null && state.destination in setOf(
+            AppDestination.Home,
+            AppDestination.Search,
+            AppDestination.Library,
+        )
+        val bottomChromeVisible = !initialLoading && playbackAllowsAppChrome && selectedMedia == null && state.destination in setOf(
+            AppDestination.Home,
+            AppDestination.Search,
+            AppDestination.Library,
+            AppDestination.Profile,
+            AppDestination.ContinueWatching,
+        )
+        val glassBackdrop = rememberGlassBackdrop()
         if (tv != null) {
             tv.Shell(
                 TvShellModel(
@@ -1387,72 +1417,34 @@ private fun AppShell(
                         }
                     }
                 }
-                Box(Modifier.weight(1f)) {
-                    DestinationContent(
-                        state, platform, account, activeProfile, profileSync, api, selectedMedia,
-                        selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
-                        openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem,
-                        closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
-                        { profileFlowActive = it },
-                        refreshProfileData,
-                        progressOutbox,
-                        onPlaybackProgressChanged,
-                        ::mutateProfile,
-                        browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
-                        { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
-                        preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
-                        homeCache,
-                        profileLaunchRequest,
-                        playbackSession,
-                        Modifier.fillMaxSize(),
-                    )
+                Box(Modifier.weight(1f).then(if (topChromeVisible) Modifier.glassBackdrop(glassBackdrop) else Modifier)) {
+                    CompositionLocalProvider(
+                        LocalPlatformBackEnabled provides (playbackSession.state.presentation != PlaybackPresentation.FullScreen),
+                    ) {
+                        DestinationContent(
+                            state, platform, account, activeProfile, profileSync, api, selectedMedia,
+                            selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
+                            openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem,
+                            closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
+                            { profileFlowActive = it },
+                            refreshProfileData,
+                            progressOutbox,
+                            onPlaybackProgressChanged,
+                            ::mutateProfile,
+                            browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
+                            { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
+                            preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
+                            homeCache,
+                            profileLaunchRequest,
+                            playbackSession,
+                            Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (topChromeVisible) StatusBarDim(Modifier.align(Alignment.TopCenter))
                 }
             }
         }
-        val initialLoading = activeProfile != null && selectedMedia == null &&
-            playbackSession.state.presentation == PlaybackPresentation.Closed &&
-            (if (profileSync.snapshot == null) {
-                profileSync.refreshing && profileSync.error == null
-            } else {
-                // The TV composes only the active page, so home catalogs load only while Home is showing.
-                !profileSync.offline && (tv == null || state.destination == AppDestination.Home) &&
-                    homeCache.result.value == null && homeCache.catalogError.value == null
-            })
-        val playbackAllowsAppChrome = playbackSession.state.presentation in setOf(
-            PlaybackPresentation.Closed,
-            PlaybackPresentation.Mini,
-        )
-        val topChromeVisible = !initialLoading && playbackAllowsAppChrome && selectedMedia == null && state.destination in setOf(
-            AppDestination.Home,
-            AppDestination.Search,
-            AppDestination.Library,
-        )
-        val bottomChromeVisible = !initialLoading && playbackAllowsAppChrome && selectedMedia == null && state.destination in setOf(
-            AppDestination.Home,
-            AppDestination.Search,
-            AppDestination.Library,
-            AppDestination.Profile,
-            AppDestination.ContinueWatching,
-        )
         if (tv == null && topChromeVisible) {
-            // Solid behind the controls; once the current tab has scrolled, a static fade below them lets
-            // content recede instead of being cut. At rest the fade stays off so headings and filters stay crisp.
-            val background = MaterialTheme.colorScheme.background
-            val topScrolled by remember(state.destination, browseQuery) {
-                derivedStateOf {
-                    when (state.destination) {
-                        AppDestination.Home -> homeListState.firstVisibleItemIndex > 0 || homeListState.firstVisibleItemScrollOffset > 0
-                        // Discover and Library leave it off: their glass filters float over the grid instead.
-                        AppDestination.Search -> browseQuery.isNotBlank() &&
-                            (searchListState.firstVisibleItemIndex > 0 || searchListState.firstVisibleItemScrollOffset > 0)
-                        else -> false
-                    }
-                }
-            }
-            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().background(background).statusBarsPadding().height(64.dp))
-                if (topScrolled) Box(Modifier.fillMaxWidth().height(40.dp).background(Brush.verticalGradient(0f to background, .45f to background.copy(alpha = .75f), 1f to Color.Transparent)))
-            }
             MainTopBar(
                 profiles = profiles,
                 activeProfile = activeProfile,
@@ -1473,6 +1465,7 @@ private fun AppShell(
                 queueSize = profileSync.snapshot?.queue?.size ?: 0,
                 onOpenQueue = { queueManagerOpen = true },
                 onSignOut = onSignOut,
+                backdrop = glassBackdrop,
                 modifier = Modifier.align(Alignment.TopCenter)
                     .then(if (expanded) Modifier.padding(start = 80.dp) else Modifier),
             )
@@ -1872,7 +1865,7 @@ private fun BoxScope.PlaybackSessionHost(
     var miniDockedLeft by remember(request.identity, request.url) { mutableStateOf(false) }
     var miniDockedTop by remember(request.identity, request.url) { mutableStateOf(false) }
     var miniGestureActive by remember(request.identity, request.url) { mutableStateOf(false) }
-    var playbackHasStarted by remember(request.identity, request.url) { mutableStateOf(false) }
+    var playbackHasStarted by remember(session.sessionId, request.identity, request.url) { mutableStateOf(false) }
     var consumedQueueItemKey by remember(session.sessionId) { mutableStateOf<String?>(null) }
     var startupRecoveryRequested by remember(session.sessionId) { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2039,10 +2032,12 @@ private fun BoxScope.PlaybackSessionHost(
         interactiveBackRestore = null
     }
     PlatformBackHandler(
-        // Restoring the mini player does not reopen its details screen, so this
-        // host must also handle Android Back when no media screen owns playback.
-        enabled = fullScreen && (platformBackIncludesFullscreenPlayer || interactiveBackAvailable),
-        onBack = ::performNativeBack,
+        // Screens under the player ignore Back, so this is the only handler for it. iOS
+        // has no Back over a playing video, but a swipe can still leave the loading cover.
+        enabled = fullScreen &&
+            (platformBackIncludesFullscreenPlayer || interactiveBackAvailable || session.transition != null),
+        // A lambda, because equal function references would keep the first one and its old values.
+        onBack = { performNativeBack() },
         onBackCancelled = ::cancelNativeBack,
         interactiveBack = interactiveBackAvailable,
     )
@@ -2347,13 +2342,10 @@ private fun BoxScope.PlaybackSessionHost(
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(onClick = controller::retry) { Text("Retry") }
                                 OutlinedButton(onClick = controller::openSources) { Text("Choose source") }
-                                val failedQueued = snapshot?.queue?.firstOrNull { queued ->
-                                    queued.mediaId == session.targetIdentity?.mediaId && queued.videoId == session.targetIdentity?.videoId
-                                }
-                                if (failedQueued != null) {
+                                val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
+                                if (remaining != null) {
                                     OutlinedButton(onClick = {
                                         scope.launch {
-                                            val remaining = snapshot.queue.removeFromQueue(failedQueued.key)
                                             if (onMutation(ProfileMutation.SetQueue(remaining)).isSuccess) {
                                                 remaining.firstOrNull()?.let(controller::playQueueItem) ?: controller.close()
                                             }
@@ -2851,6 +2843,32 @@ private fun PipHandoffIndicator(modifier: Modifier = Modifier) {
     }
 }
 
+/** Keeps the clock and battery readable while posters scroll under them. It fades out behind the header. */
+@Composable
+private fun StatusBarDim(modifier: Modifier = Modifier) {
+    Box(
+        modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(0f to Color.Black.copy(.72f), .55f to Color.Black.copy(.45f), 1f to Color.Transparent))
+            .statusBarsPadding().height(37.dp),
+    )
+}
+
+/** The header's glass: the logo and profile circles at the ends, and the search pill filling the space between. */
+private fun Density.headerGlassPieces(size: Size): List<RoundRect> {
+    val button = HeaderButtonSize.toPx()
+    val gap = HeaderGap.toPx()
+    val radius = CornerRadius(button / 2)
+    val buttonTop = (size.height - button) / 2
+    return listOf(
+        RoundRect(Rect(Offset(0f, buttonTop), Size(button, button)), radius),
+        RoundRect(Rect(button + gap, 0f, size.width - button - gap, size.height), radius),
+        RoundRect(Rect(Offset(size.width - button, buttonTop), Size(button, button)), radius),
+    )
+}
+
+private val HeaderButtonSize = 48.dp
+private val HeaderGap = 8.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainTopBar(
@@ -2868,6 +2886,7 @@ private fun MainTopBar(
     queueSize: Int,
     onOpenQueue: () -> Unit,
     onSignOut: () -> Unit,
+    backdrop: GlassBackdrop,
     modifier: Modifier = Modifier,
 ) {
     val watchParty = LocalWatchParty.current
@@ -2885,23 +2904,18 @@ private fun MainTopBar(
             onSearchFocusConsumed()
         }
     }
-    // AppShell draws a static fade behind this row, so the controls stay flat.
     Row(
-        // The mark's glyph and the avatar both land on the 16dp page gutter, with matching gaps around the search pill.
-        modifier.statusBarsPadding().fillMaxWidth().padding(start = 4.dp, end = 9.dp, top = 6.dp, bottom = 6.dp),
+        modifier.statusBarsPadding().fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = HeaderTopPadding)
+            .frostedGlass(backdrop, Density::headerGlassPieces),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(HeaderGap),
     ) {
             Surface(
                 onClick = onOpenHome,
                 color = Color.Transparent,
                 contentColor = Color.White,
-                shape = RoundedCornerShape(12.dp),
-                // The glyph is inset in its square, so 6dp of its right side is trimmed from layout.
-                modifier = Modifier.layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
-                    layout(placeable.width - 6.dp.roundToPx(), placeable.height) { placeable.place(0, 0) }
-                }.size(48.dp),
+                shape = CircleShape,
+                modifier = Modifier.size(HeaderButtonSize),
             ) {
                 Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
                     ConduitMark(Modifier.fillMaxSize(), tile = false)
@@ -2911,12 +2925,15 @@ private fun MainTopBar(
                 value = query,
                 onValueChange = onQueryChange,
                 placeholder = "Search movies and shows",
+                shortPlaceholder = "Search",
+                containerColor = Color.Transparent,
+                quietColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).height(mainTopBarHeight(LocalDensity.current.fontScale)).focusRequester(searchFocus),
             )
             Box {
                 Surface(
                     onClick = { profileMenuOpen = true },
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(HeaderButtonSize),
                     shape = androidx.compose.foundation.shape.CircleShape,
                     color = Color.Transparent,
                     contentColor = Color.Black,
@@ -2940,7 +2957,7 @@ private fun MainTopBar(
                 DropdownMenu(
                     expanded = profileMenuOpen,
                     onDismissRequest = { profileMenuOpen = false },
-                    offset = androidx.compose.ui.unit.DpOffset(x = (-7).dp, y = 4.dp),
+                    offset = androidx.compose.ui.unit.DpOffset(x = 0.dp, y = 4.dp),
                     modifier = Modifier
                         .width(300.dp)
                         .heightIn(max = 480.dp),

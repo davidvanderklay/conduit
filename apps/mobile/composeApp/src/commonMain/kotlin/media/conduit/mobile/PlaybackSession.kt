@@ -94,6 +94,8 @@ data class PlaybackSessionState(
     val recoveryError: String? = null,
     /** Whether this session has ever been ready to show video. */
     val started: Boolean = false,
+    /** The last state with a real position, because a player that loses its stream reports 0:00. */
+    val lastPlayback: PlaybackState? = null,
     val transition: PlaybackTransition? = null,
     val notice: String? = null,
 ) {
@@ -109,16 +111,22 @@ data class PlaybackSessionState(
         get() = when {
             request == null -> null
             resolvingReplacement -> recoveryError
-            recoveryError != null || (!request.autoRecoveryAttempt && !request.manualSourceSwitch) ->
+            // Automatic recovery only covers a source that has not started.
+            recoveryError != null || started || (!request.autoRecoveryAttempt && !request.manualSourceSwitch) ->
                 playback.error ?: recoveryError
             else -> null
         }
+
+    /** Whether the panel is about the video that was playing, not one that failed to load. */
+    val failedMidPlay: Boolean get() = started && transition == null
 
     internal fun withPlayback(next: PlaybackState): PlaybackSessionState {
         val ready = next.readyToPresent
         return copy(
             playback = next,
             started = started || ready,
+            lastPlayback = next.takeIf { !it.loading && it.durationMs > 0 && (it.error == null || it.positionMs > 0) }
+                ?.copy(error = null) ?: lastPlayback,
             transition = transition?.takeUnless { ready && !resolvingReplacement },
             recoveryError = recoveryError?.takeUnless { ready && !resolvingReplacement },
         )
@@ -372,7 +380,8 @@ class PlaybackSessionController(
 
     fun persist() {
         val request = state.request ?: return
-        val playback = state.playback
+        // A source that never reported a position has nothing to save over the last one that did.
+        val playback = state.lastPlayback ?: return
         val callbacks = callbacks ?: return
         val identity = PlaybackCheckpointIdentity(state.sessionId, ++checkpointSequence)
         pendingPersistence[request.persistenceKey()] = PendingPersistence(request, playback, identity, callbacks.persistCheckpoint)
@@ -609,7 +618,7 @@ class PlaybackSessionController(
     }
 
     fun autoRecoveryFailed(sessionId: String, message: String) {
-        if (state.sessionId == sessionId && state.request?.autoRecoveryAttempt == true) {
+        if (state.sessionId == sessionId && state.request?.autoRecoveryAttempt == true && !state.started) {
             // Loading the next source would close the picker while the viewer is choosing one.
             if (state.streamPicker != null) failLoad(message)
             else callbacks?.autoRecoveryFailed?.invoke(message)
@@ -644,14 +653,26 @@ class PlaybackSessionController(
 
     /** Retry from the error panel. A load that never started has no player state worth keeping. */
     fun retry() {
-        if (state.request == null) return
+        val request = state.request ?: return
         val neverStarted = state.transition != null || !state.started
+        val last = state.lastPlayback
+        if (!neverStarted && last != null) {
+            // Load the source again where it stopped, because the player may have lost that position.
+            state = state.copy(
+                request = request.copy(startPositionMs = last.positionMs),
+                sessionId = "playback-${++sessionSequence}",
+                playback = PlaybackState(),
+                recoveryError = null,
+            )
+            checkpointSequence = 0L
+            return
+        }
         state = state.copy(playback = state.playback.copy(error = null), recoveryError = null)
         if (neverStarted) callbacks?.retryLoad?.invoke() else send(PlaybackCommand.RetryVideoOutput)
     }
 
     fun manualSourceSwitchFailed(sessionId: String) {
-        if (state.sessionId == sessionId && state.request?.manualSourceSwitch == true) {
+        if (state.sessionId == sessionId && state.request?.manualSourceSwitch == true && !state.started) {
             callbacks?.manualSourceSwitchFailed?.invoke()
         }
     }
@@ -722,10 +743,13 @@ internal fun sourceSwitchStartPosition(
     session: PlaybackSessionState,
     target: PlaybackIdentity?,
     savedPositionMs: Long,
-): Long = if (target != null && session.request?.identity == target && session.playback.durationMs > 0) {
-    session.playback.positionMs
-} else {
-    savedPositionMs
+): Long {
+    val playback = session.lastPlayback ?: session.playback
+    return if (target != null && session.request?.identity == target && playback.durationMs > 0) {
+        playback.positionMs
+    } else {
+        savedPositionMs
+    }
 }
 
 internal fun savedStreamStartupStalled(

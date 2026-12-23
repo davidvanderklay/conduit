@@ -69,8 +69,12 @@ import media.conduit.mobile.account.DiagnosticLogEntry
 import media.conduit.mobile.account.DiagnosticLogStore
 import media.conduit.mobile.account.HomeRow
 import media.conduit.mobile.account.InstalledAddonSummary
+import media.conduit.mobile.account.AddonChoice
+import media.conduit.mobile.account.addonProfiles
+import media.conduit.mobile.account.addonSource
 import media.conduit.mobile.account.arrangeHomeRows
 import media.conduit.mobile.account.homeRowSettings
+import media.conduit.mobile.account.newProfileAddonFields
 import media.conduit.mobile.account.ProfileSummary
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.ResumeBehavior
@@ -203,7 +207,7 @@ private fun TvProfileData(model: TvShellModel, onBack: () -> Unit, modifier: Mod
 }
 
 @Composable
-private fun TvSettingRow(
+internal fun TvSettingRow(
     title: String,
     detail: String?,
     onClick: () -> Unit,
@@ -302,7 +306,7 @@ private fun LazyListScope.profileList(model: TvShellModel, onEdit: (TvProfileDra
                         Text(
                             listOfNotNull(
                                 if (profile.isKids) "Kids" else null,
-                                if (profile.usesPrimaryAddons) "Primary add-ons" else null,
+                                addonSource(profile, model.account.bootstrap.addonProfiles(profile))?.let { "Uses ${it.name}'s add-ons" },
                             ).joinToString(" · ").ifBlank { "Profile" },
                             color = TvColors.Muted,
                             style = MaterialTheme.typography.bodySmall,
@@ -328,11 +332,10 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
         var saving by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         val account = model.account
-        val primary = account.bootstrap.households
-            .firstOrNull { household -> household.profiles.any { it.id == (profile?.id ?: model.activeProfile?.id) } }
-            ?.profiles?.firstOrNull()
-        val canUsePrimary = profile == null || profile.id != primary?.id
-        var usesPrimaryAddons by remember { mutableStateOf(profile?.usesPrimaryAddons ?: false) }
+        val profiles = account.bootstrap.addonProfiles(profile)
+        // The draft holds the profile as it was opened; a link or copy changes the one on the server.
+        val target = profile?.let { opened -> profiles.firstOrNull { it.id == opened.id } ?: opened }
+        var newAddons by remember { mutableStateOf<AddonChoice?>(null) }
         val first = remember { FocusRequester() }
         val saveFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { first.requestFocusWhenReady() }
@@ -341,9 +344,7 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
             TvSectionLabel(if (profile == null) "Add profile" else "Edit profile", Modifier.padding(top = 12.dp))
             TvTextField(name, { name = it }, "Profile name", Modifier.width(360.dp).focusRequester(first))
             TvSettingToggle("Kids profile", "Use a child-friendly profile", kids) { kids = it }
-            if (canUsePrimary) {
-                TvSettingToggle("Use primary add-ons", "Share ${primary?.name ?: "the primary profile"}'s live add-on setup", usesPrimaryAddons) { usesPrimaryAddons = it }
-            }
+            TvAddonSourceRow(model, target, newAddons) { newAddons = it }
             TvSectionLabel("Avatar color", Modifier.padding(top = 6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Keeps a custom color chosen on another device selectable here.
@@ -383,12 +384,12 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
                                 if (profile == null) {
                                     model.api.createProfile(
                                         endpoint.baseUrl, account.session.token, account.bootstrap.households.first().id,
-                                        name, kids, usesPrimaryAddons, cleanColor, cleanUrl,
+                                        name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl,
                                     )
                                 } else {
                                     model.api.updateProfile(
                                         endpoint.baseUrl, account.session.token, profile.id,
-                                        name, kids, usesPrimaryAddons, cleanColor, cleanUrl,
+                                        name, kids, cleanColor, cleanUrl,
                                     )
                                 }
                             }.onSuccess { saved ->
@@ -417,7 +418,7 @@ private fun TvAddonManager(model: TvShellModel) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var removeTarget by remember { mutableStateOf<InstalledAddonSummary?>(null) }
-    val linked = profile?.usesPrimaryAddons == true
+    val linked = profile?.let { addonSource(it, model.account.bootstrap.addonProfiles(it)) } != null
 
     fun runMutation(onSuccess: () -> Unit = {}, block: suspend (base: String, token: String, profileId: String) -> Unit) {
         val endpoint = model.state.endpoint ?: return
@@ -442,9 +443,8 @@ private fun TvAddonManager(model: TvShellModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (linked) {
-            Text("This profile uses the primary profile's add-ons. Manage them from that profile.", color = TvColors.AmberSoft, modifier = Modifier.padding(14.dp))
-        } else {
+        profile?.let { TvAddonSourceRow(model, it) }
+        if (!linked) {
             TvSectionLabel("Install", Modifier.padding(start = 14.dp, top = 12.dp))
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvTextField(

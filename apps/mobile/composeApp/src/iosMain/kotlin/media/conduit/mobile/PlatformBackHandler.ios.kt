@@ -37,6 +37,7 @@ actual fun PlatformBackHandler(
     onBackCancelled: (() -> Unit)?,
     interactiveBack: Boolean,
 ) {
+    val active = enabled && LocalPlatformBackEnabled.current
     val registration = remember {
         BackHandlerRegistration(ConduitBackGestureHandler(onBack, null, false)).also {
             registrations[++nextRegistrationId] = it
@@ -46,7 +47,7 @@ actual fun PlatformBackHandler(
         registration.handler.action = onBack
         registration.handler.cancellationAction = onBackCancelled
         registration.handler.interactive = interactiveBack
-        registration.enabled = enabled
+        registration.enabled = active
         updateNativeBackHandler()
     }
     DisposableEffect(registration) {

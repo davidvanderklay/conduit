@@ -7,6 +7,8 @@ export interface Profile {
   id: string
   name: string
   isKids: boolean
+  /** The profile whose add-ons this one uses. Missing on servers that can only link to the primary. */
+  addonSourceProfileId?: string | null
   usesPrimaryAddons?: boolean
   avatarColor?: string | null
   avatarUrl?: string | null

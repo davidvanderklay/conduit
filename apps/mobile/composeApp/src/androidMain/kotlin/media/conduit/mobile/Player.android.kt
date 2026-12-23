@@ -429,6 +429,8 @@ actual fun NativePlayer(
                     initialLoadComplete = true
                     val duration = player.duration.coerceAtLeast(0)
                     if (media3StartPositionMs > 0 && media3StartPositionMs < duration - 5_000) player.seekTo(media3StartPositionMs)
+                    // From here the player knows the position, even after seeking back past the start.
+                    media3StartPositionMs = 0L
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -519,6 +521,7 @@ actual fun NativePlayer(
         if (activeEngine != NativePlaybackEngine.Libmpv || url.isNullOrBlank()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             view.loadSource(
+                loadId = loadId,
                 url = url,
                 requestHeaders = requestHeaders,
                 subtitles = subtitles,
@@ -615,6 +618,11 @@ actual fun NativePlayer(
     LaunchedEffect(loadId, player, mpvView, landscape, activeEngine, nowPlayingController) {
         val callback = onState
         while (true) {
+            // A reused view still holds the previous video's state until this load begins.
+            if (activeEngine == NativePlaybackEngine.Libmpv && mpvView?.let { it.snapshotLoadId != loadId } == true) {
+                delay(50)
+                continue
+            }
             val mpvSnapshot = if (activeEngine == NativePlaybackEngine.Libmpv) {
                 mpvView?.let { view -> withContext(Dispatchers.IO) { view.refreshSnapshot() } }
             } else {
@@ -648,7 +656,7 @@ actual fun NativePlayer(
                         mpvSnapshot.error == null,
                     engine = NativePlaybackEngine.Libmpv,
                     fallbackReason = fallbackReason,
-                )
+                ).let { mpvView?.sourceMonitor?.check(it) ?: it }
             } else {
                 val isBuffering = initialLoadComplete && player.playbackState == Player.STATE_BUFFERING
                 val playerPipReady = landscape &&
@@ -772,6 +780,7 @@ actual fun NativePlayer(
                         mpvView?.let { view ->
                             withContext(Dispatchers.IO) {
                                 view.retry(
+                                    loadId = loadId,
                                     selectedSubtitleId = selectedSubtitleId,
                                     selectedSubtitleLanguage = selectedSubtitleLanguage,
                                     selectedSubtitleLabel = selectedSubtitleLabel,

@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify"
 import { asc, eq, inArray } from "drizzle-orm"
 import { householdMembers, households, profiles } from "../db/schema.js"
 import type { RouteContext } from "./context.js"
-import { requireUser } from "./helpers.js"
+import { requireUser, toProfileSummary } from "./helpers.js"
 
 export function registerBootstrapRoutes(app: FastifyInstance, context: RouteContext) {
   const { auth, db } = context
@@ -39,15 +39,7 @@ export function registerBootstrapRoutes(app: FastifyInstance, context: RouteCont
         role: membership.role,
         profiles: profileRows
           .filter((profile) => profile.householdId === membership.householdId)
-          .map((profile) => ({
-            id: profile.id,
-            name: profile.name,
-            isKids: profile.isKids,
-            usesPrimaryAddons: profile.usesPrimaryAddons,
-            avatarColor: profile.avatarColor,
-            avatarUrl: profile.avatarUrl,
-            homeRows: profile.homeRows,
-          })),
+          .map(toProfileSummary),
       })),
     }
   })

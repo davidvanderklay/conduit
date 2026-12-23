@@ -329,6 +329,67 @@ The Windows renderer gives mpv the Electron window's native HWND. mpv creates a
 D3D11 child window and Electron renders Conduit's transparent controls above
 it.
 
+### Linux playback test matrix
+
+Test a source build with `pnpm dev:desktop` or an installed
+[Flatpak or AppImage](installation.md#linux-flatpak). Record the commit or
+release, package source, distribution, GPU, driver version, desktop session,
+X11/Ozone mode, stream/container, and result.
+
+Embedded playback uses X11/Ozone by default, even on a Wayland desktop, where
+it runs through XWayland. Record both, for example "GNOME on Wayland, X11/Ozone".
+Start Conduit from a terminal to confirm the mode. It prints
+`using X11/Ozone for native libmpv embedding`, followed by any GPU override.
+
+Use a source you have permission to access, and keep its URL and any tokens out
+of your report.
+
+- Play/pause, exact and relative seek, volume and mute
+- Embedded audio/subtitle track switching and add-on subtitle attachment
+- Repeated window resize, maximize/restore, and fullscreen enter/exit
+- Close during playback and reopen, several times, then exit the application
+- Sleep/resume while paused and while playing
+
+Run the matrix without troubleshooting variables first. If Chromium's GPU
+process crashes, use the flags in
+[Start web and server development](#start-web-and-server-development) and record
+them with the result:
+
+- `CONDUIT_ELECTRON_IN_PROCESS_GPU=1` keeps Chromium accelerated, so results
+  still count as ordinary testing. The Flatpak sets it on NVIDIA systems.
+- `CONDUIT_ELECTRON_DISABLE_GPU=1` forces Chromium to render in software. Use it
+  only to diagnose a driver problem, and do not report it as an ordinary pass.
+  The in-process flag overrides it, so in the Flatpak on NVIDIA also set
+  `CONDUIT_ELECTRON_IN_PROCESS_GPU=0`.
+
+For Flatpak, pass a variable with
+`flatpak run --env=NAME=value media.conduit.desktop`. For decoder selection and
+mpv logs, see [Media compatibility](media-compatibility.md#packaged-desktop-app).
+
+Copy this template and change a result to `pass` or `fail` only after running
+that case on the system you list:
+
+```text
+Commit or release:
+Package source: source build / Flatpak / AppImage
+Distribution:
+GPU and driver version:
+Desktop session: (desktop, Wayland or X11)
+X11/Ozone mode: default / (variables set)
+Stream/container:
+
+Play/pause, seek, volume: not tested
+Audio/subtitle switching: not tested
+Resize, maximize, fullscreen: not tested
+Repeated open/close, exit: not tested
+Sleep/resume: not tested
+
+Notes: (steps and errors for each failure)
+```
+
+Report failures as bugs and post other results in Discussions, both linked from
+[Contribute](contributing.md).
+
 ## Local recovery CLI
 
 During development:

@@ -10,7 +10,7 @@ actual fun PlatformBackHandler(
     onBackCancelled: (() -> Unit)?,
     interactiveBack: Boolean,
 ) {
-    BackHandler(enabled = enabled, onBack = onBack)
+    BackHandler(enabled = enabled && LocalPlatformBackEnabled.current, onBack = onBack)
 }
 
 actual val platformBackIncludesFullscreenPlayer: Boolean = true

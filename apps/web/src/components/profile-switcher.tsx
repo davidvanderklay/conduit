@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Baby, Check, ChevronDown, LogOut, Palette, Plus, Puzzle, Settings, X } from "lucide-react"
 import type { AppSection } from "./app-sidebar"
+import type { AddonChoice } from "../lib/addon-sharing"
 import type { Profile } from "../lib/api"
 import { cn } from "../lib/utils"
+import { AddonSourceRow } from "./addon-source"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import { SwitchIndicator } from "./ui/switch"
 
 export function ProfileSwitcher({
   profiles,
+  householdProfiles = profiles,
   activeProfile,
   onSelect,
   onCreate,
@@ -17,6 +20,8 @@ export function ProfileSwitcher({
   onSignOut = () => undefined,
 }: {
   profiles: Profile[]
+  /** The profiles a new one can share add-ons with. */
+  householdProfiles?: Profile[]
   activeProfile: Profile
   onSelect: (profileId: string) => void
   onCreate?: (values: CreateProfileValues) => Promise<void>
@@ -176,6 +181,7 @@ export function ProfileSwitcher({
       )}
       {creating && onCreate && (
         <CreateProfileDialog
+          profiles={householdProfiles}
           sourceProfile={activeProfile}
           onClose={() => {
             setCreating(false)
@@ -189,18 +195,19 @@ export function ProfileSwitcher({
 }
 
 function CreateProfileDialog({
+  profiles,
   sourceProfile,
   onClose,
   onCreate,
 }: {
+  profiles: Profile[]
   sourceProfile: Profile
   onClose: () => void
   onCreate: (values: CreateProfileValues) => Promise<void>
 }) {
   const [name, setName] = useState("")
   const [isKids, setIsKids] = useState(false)
-  const [copyAddons, setCopyAddons] = useState(true)
-  const [usesPrimaryAddons, setUsesPrimaryAddons] = useState(false)
+  const [addons, setAddons] = useState<AddonChoice>({ action: "merge", sourceId: sourceProfile.id })
   const [avatarColor, setAvatarColor] = useState(PROFILE_COLORS[0]!)
   const [avatarUrl, setAvatarUrl] = useState("")
   const [avatarMode, setAvatarMode] = useState<"color" | "image">("color")
@@ -223,8 +230,7 @@ function CreateProfileDialog({
       await onCreate({
         name: name.trim(),
         isKids,
-        copyAddons: copyAddons && !usesPrimaryAddons,
-        usesPrimaryAddons,
+        addons,
         avatarColor: avatarMode === "color" ? avatarColor : null,
         avatarUrl: avatarMode === "image" ? avatarUrl.trim() || null : null,
       })
@@ -242,7 +248,6 @@ function CreateProfileDialog({
     isKids,
     avatarColor: avatarMode === "color" ? avatarColor : null,
     avatarUrl: avatarMode === "image" ? avatarUrl.trim() || null : null,
-    usesPrimaryAddons,
   }
 
   return (
@@ -300,20 +305,12 @@ function CreateProfileDialog({
               checked={isKids}
               onChange={setIsKids}
             />
-            <ProfileOption
-              title={`Copy add-ons from ${sourceProfile.name}`}
-              description="Start with the same installed sources. They can be changed independently later."
-              checked={copyAddons}
-              onChange={setCopyAddons}
-            />
-            <ProfileOption
-              title="Use primary add-ons"
-              description="Share the primary profile's live add-on setup."
-              checked={usesPrimaryAddons}
-              onChange={(value) => {
-                setUsesPrimaryAddons(value)
-                if (value) setCopyAddons(false)
-              }}
+            <AddonSourceRow
+              className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
+              target={null}
+              profiles={profiles}
+              choice={addons}
+              onChoose={setAddons}
             />
           </div>
 
@@ -474,8 +471,7 @@ export function ProfileColorPicker({
 export interface CreateProfileValues {
   name: string
   isKids: boolean
-  copyAddons: boolean
-  usesPrimaryAddons: boolean
+  addons: AddonChoice
   avatarColor: string | null
   avatarUrl: string | null
 }

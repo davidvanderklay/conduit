@@ -170,29 +170,17 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext) 
     const requestId = encodeURIComponent(query.request)
     const callbackURL = `${config.authUrl.replace(/\/$/, "")}/v1/auth/desktop/complete?request=${requestId}`
     const errorCallbackURL = `${config.authUrl.replace(/\/$/, "")}/v1/auth/desktop/error?request=${requestId}`
-    const authPath =
-      authSettings.oidc.provider === "google"
-        ? "/api/auth/sign-in/social"
-        : "/api/auth/sign-in/oauth2"
-    const body =
-      authSettings.oidc.provider === "google"
-        ? {
-            provider: "google",
-            callbackURL,
-            errorCallbackURL,
-            newUserCallbackURL: callbackURL,
-          }
-        : {
-            providerId: "conduit-oidc",
-            callbackURL,
-            errorCallbackURL,
-            newUserCallbackURL: callbackURL,
-          }
+    const body = {
+      provider: authSettings.oidc.provider === "google" ? "google" : "conduit-oidc",
+      callbackURL,
+      errorCallbackURL,
+      newUserCallbackURL: callbackURL,
+    }
     const headers = fromNodeHeaders(request.headers)
     headers.set("content-type", "application/json")
     headers.set("origin", new URL(config.authUrl).origin)
     const response = await auth.handler(
-      new Request(new URL(authPath, config.authUrl), {
+      new Request(new URL("/api/auth/sign-in/social", config.authUrl), {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -247,17 +235,17 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext) 
     const requestId = encodeURIComponent(query.request)
     const callbackURL = `${config.authUrl.replace(/\/$/, "")}/v1/auth/mobile/complete?request=${requestId}`
     const errorCallbackURL = `${config.authUrl.replace(/\/$/, "")}/v1/auth/mobile/error?request=${requestId}`
-    const authPath = authSettings.oidc.provider === "google"
-      ? "/api/auth/sign-in/social"
-      : "/api/auth/sign-in/oauth2"
-    const body = authSettings.oidc.provider === "google"
-      ? { provider: "google", callbackURL, errorCallbackURL, newUserCallbackURL: callbackURL }
-      : { providerId: "conduit-oidc", callbackURL, errorCallbackURL, newUserCallbackURL: callbackURL }
+    const body = {
+      provider: authSettings.oidc.provider === "google" ? "google" : "conduit-oidc",
+      callbackURL,
+      errorCallbackURL,
+      newUserCallbackURL: callbackURL,
+    }
     const headers = fromNodeHeaders(request.headers)
     headers.set("content-type", "application/json")
     headers.set("origin", new URL(config.authUrl).origin)
     const response = await auth.handler(
-      new Request(new URL(authPath, config.authUrl), {
+      new Request(new URL("/api/auth/sign-in/social", config.authUrl), {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -746,7 +734,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext) 
       oidcAutoRegister: row?.oidcAutoRegister ?? false,
       hasClientSecret: Boolean(row?.oidcClientSecretEncrypted),
       googleCallbackUrl: `${config.authUrl.replace(/\/$/, "")}/api/auth/callback/google`,
-      oidcCallbackUrl: `${config.authUrl.replace(/\/$/, "")}/api/auth/oauth2/callback/conduit-oidc`,
+      oidcCallbackUrl: `${config.authUrl.replace(/\/$/, "")}/api/auth/callback/conduit-oidc`,
     }
   })
 

@@ -32,6 +32,7 @@ import { MediaDetails, type MetadataBrowseTarget } from "./components/media-deta
 import { SearchView } from "./components/search-view"
 import { AppSidebar, type AppSection } from "./components/app-sidebar"
 import { AddonsView } from "./components/addons-view"
+import { newProfileAddonFields } from "./lib/addon-sharing"
 import { SettingsView, type SettingsPage } from "./components/settings-view"
 import { LibraryView } from "./components/library-view"
 import { CalendarView } from "./components/calendar-view"
@@ -961,6 +962,7 @@ function AuthenticatedApp({
             />
             <ProfileSwitcher
               profiles={profiles}
+              householdProfiles={activeHousehold.profiles}
               activeProfile={activeProfile}
               onSelect={setActiveProfileId}
               onCreate={async (values) => {
@@ -971,10 +973,9 @@ function AuthenticatedApp({
                     body: JSON.stringify({
                       name: values.name,
                       isKids: values.isKids,
-                      usesPrimaryAddons: values.usesPrimaryAddons,
+                      ...newProfileAddonFields(values.addons, activeHousehold.profiles),
                       ...(values.avatarColor ? { avatarColor: values.avatarColor } : {}),
                       ...(values.avatarUrl ? { avatarUrl: values.avatarUrl } : {}),
-                      ...(values.copyAddons ? { copyAddonsFromProfileId: activeProfile.id } : {}),
                     }),
                   },
                 )
@@ -1344,6 +1345,7 @@ function ProfileApp({
       {!searchInput && section === "addons" && (
         <AddonsView
           profile={profile}
+          profiles={profiles}
           addons={addons.data?.addons ?? []}
           onRefresh={() => addons.refetch()}
         />

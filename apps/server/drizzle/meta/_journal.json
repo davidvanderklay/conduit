@@ -169,6 +169,13 @@
       "when": 1793042618346,
       "tag": "0023_profile_home_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797969113152,
+      "tag": "0024_profile_addon_source",
+      "breakpoints": true
     }
   ]
 }

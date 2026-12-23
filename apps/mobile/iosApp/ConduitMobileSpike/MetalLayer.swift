@@ -322,10 +322,20 @@ final class ConduitMetalLayer: CAMetalLayer {
         updatePresentation { super.setNeedsDisplay(rect) }
     }
 
+    /// CAMetalLayer gained this property in iOS 16. `@available` only limits Swift
+    /// callers: the override still exists on iOS 15, so mpv's `respondsToSelector:`
+    /// check passes there and calling `super` would crash.
+    private static let supportsExtendedDynamicRange = CAMetalLayer.instancesRespond(
+        to: NSSelectorFromString("setWantsExtendedDynamicRangeContent:")
+    )
+
     @available(iOS 16.0, *)
     override var wantsExtendedDynamicRangeContent: Bool {
-        get { super.wantsExtendedDynamicRangeContent }
-        set { updatePresentation { super.wantsExtendedDynamicRangeContent = newValue } }
+        get { Self.supportsExtendedDynamicRange && super.wantsExtendedDynamicRangeContent }
+        set {
+            guard Self.supportsExtendedDynamicRange else { return }
+            updatePresentation { super.wantsExtendedDynamicRangeContent = newValue }
+        }
     }
 
     private func updatePresentation(_ update: @escaping () -> Void) {

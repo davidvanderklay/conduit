@@ -436,6 +436,21 @@ class WatchStatusTest {
         )
     }
 
+    @Test
+    fun watchedEpisodeMatchesTheRowsOwnEpisodeByIdThenByNumber() {
+        val first = VideoItem("tt1:1:1", season = 1, episode = 1)
+        val second = VideoItem("tt1:1:2", season = 1, episode = 2)
+        val special = VideoItem("special")
+        val videos = listOf(first, second, special)
+
+        // A finished row keeps its own episode instead of moving on to the next one.
+        assertSame(first, watchedEpisode(progress("tt1:1:1", watched = true, episode = 1), videos))
+        assertSame(second, watchedEpisode(progress("tt1:1:2", episode = 1), videos))
+        assertSame(second, watchedEpisode(progress("kitsu:9:2", episode = 2), videos))
+        assertSame(special, watchedEpisode(progress("special", episode = null), videos))
+        assertEquals(null, watchedEpisode(progress("kitsu:9:3", episode = 3), videos))
+    }
+
     private fun progress(
         videoId: String,
         mediaId: String = "show",
