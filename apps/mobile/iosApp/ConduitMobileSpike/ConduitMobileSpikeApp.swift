@@ -155,13 +155,19 @@ final class ConduitOrientationCoordinator {
                 print("[Conduit] Could not update player orientation: \(error)")
             }
         } else {
-            UIDevice.current.setValue(
-                mask == .portrait
-                    ? UIInterfaceOrientation.portrait.rawValue
-                    : UIInterfaceOrientation.landscapeRight.rawValue,
-                forKey: "orientation"
-            )
-            UIViewController.attemptRotationToDeviceOrientation()
+            // iOS 15 rotates and lays out before this call returns. Compose asks for the
+            // rotation while drawing a frame, and drawing again inside that frame crashes,
+            // so wait until the frame is done.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                UIDevice.current.setValue(
+                    self.supportedOrientations == .portrait
+                        ? UIInterfaceOrientation.portrait.rawValue
+                        : UIInterfaceOrientation.landscapeRight.rawValue,
+                    forKey: "orientation"
+                )
+                UIViewController.attemptRotationToDeviceOrientation()
+            }
         }
     }
 
