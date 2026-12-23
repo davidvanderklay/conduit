@@ -18,8 +18,8 @@ use conduit_core::{
 };
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, Stateful, Window, div,
+    prelude::*, px,
 };
 use std::sync::Arc;
 
@@ -416,32 +416,4 @@ pub fn rail(
         .child(header)
         .child(scrollbar((id, 0_usize), scroll, body, window, cx).flex_1())
         .into_any_element()
-}
-
-pub fn pill(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(32.))
-        .px(px(14.))
-        .flex()
-        .items_center()
-        .rounded_full()
-        .cursor_pointer()
-        .text_size(px(12.))
-        .font_weight(theme::MEDIUM)
-        .bg(if selected {
-            theme::amber_400()
-        } else {
-            theme::zinc_800()
-        })
-        .text_color(if selected {
-            theme::zinc_950()
-        } else {
-            theme::zinc_100()
-        })
-        .child(label.into())
 }

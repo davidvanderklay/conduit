@@ -3,8 +3,9 @@
 
 use crate::{
     api::{Addon, WatchProgress, Watching, load_meta},
-    episodes::{EpisodeList, Picked, pill, rail},
+    episodes::{EpisodeList, Picked, rail},
     external_player,
+    home::progress_line,
     images::artwork,
     library::{self, Library},
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
@@ -20,7 +21,7 @@ use crate::{
 };
 use conduit_core::{
     CatalogItem, PlaybackSource, Stream, StreamCandidate,
-    media::continue_watching,
+    media::{continue_watching, episode_progress},
     playback::{
         is_playable_stream_url, playback_source, rank_streams_with_p2p,
         select_saved_stream_with_p2p, select_single_stream_with_p2p,
@@ -82,7 +83,11 @@ enum Resume {
     #[default]
     Off,
     /// Add-ons are asked. `failed` is a source that did not start meanwhile.
-    Finding { failed: Option<Stream> },
+    /// After a click on the main button, any source will do.
+    Finding {
+        failed: Option<Stream>,
+        clicked: bool,
+    },
     /// The player has this one.
     Trying { stream: Stream, saved: bool },
     /// The player has a source picked there. `former` played before it.
@@ -142,7 +147,10 @@ impl Details {
     ) -> Self {
         let focus = cx.focus_handle();
         let resume = if open.start == Start::Saved && preferences::get().auto_select_saved_streams {
-            Resume::Finding { failed: None }
+            Resume::Finding {
+                failed: None,
+                clicked: false,
+            }
         } else {
             Resume::Off
         };
@@ -392,6 +400,7 @@ impl Details {
         }
         self.resume = Resume::Finding {
             failed: Some(stream),
+            clicked: false,
         };
         if self.streams.is_some() {
             self.resume_playback(cx);
@@ -400,24 +409,26 @@ impl Details {
 
     /// Goes on once every add-on has answered.
     fn resume_playback(&mut self, cx: &mut Context<Self>) {
-        let Resume::Finding { failed } = &mut self.resume else {
+        let Resume::Finding { failed, clicked } = &mut self.resume else {
             return;
         };
-        let failed = failed.take();
+        let (failed, clicked) = (failed.take(), *clicked);
         self.resume = Resume::Off;
         let streams = self.streams.as_deref().unwrap_or_default();
-        let picked = pick(
-            streams,
-            self.saved_source(),
-            failed.as_ref(),
-            torrent::available(),
-        );
+        let (saved, p2p) = (self.saved_source(), torrent::available());
+        let picked = if clicked {
+            suggest(streams, saved, p2p)
+        } else {
+            pick(streams, saved, failed.as_ref(), p2p)
+        };
         if let Some((index, saved)) = picked {
             let source = streams[index].clone();
             return self.try_source(&source, saved, cx);
         }
         let message = if failed.is_some() {
             NOT_STARTED
+        } else if clicked {
+            "No playable sources found."
         } else if streams.is_empty() {
             "No sources were returned. Choose another source below."
         } else {
@@ -434,7 +445,9 @@ impl Details {
         streams: &[StreamCandidate],
         cx: &mut Context<Self>,
     ) {
-        if self.video_id() != video_id || !matches!(self.resume, Resume::Finding { failed: None }) {
+        if self.video_id() != video_id
+            || !matches!(self.resume, Resume::Finding { failed: None, .. })
+        {
             return;
         }
         let Some(source) = self.saved_source() else {
@@ -464,7 +477,7 @@ impl Details {
         };
         self.starting
             || self.loading && self.open.start == Start::Automatic
-            || matches!(self.resume, Resume::Finding { .. }) && saved()
+            || matches!(self.resume, Resume::Finding { clicked, .. } if clicked || saved())
     }
 
     /// Playback ended or was closed.
@@ -727,6 +740,34 @@ impl Details {
             .map_or(&self.open.item.name, |meta| &meta.name)
     }
 
+    /// Whether the page lists episodes, and not yet the sources of one.
+    fn lists_episodes(&self) -> bool {
+        self.is_series() && self.episode.is_none() && self.open.video_id.is_none()
+    }
+
+    /// The source the main button starts, and whether it is the saved one.
+    /// `None` while add-ons are asked, or when nothing can be played.
+    fn suggested(&self) -> Option<(&StreamCandidate, bool)> {
+        // Back at the episodes, the last one's sources are still here.
+        let streams = self.streams.as_deref().filter(|_| !self.lists_episodes())?;
+        let (index, saved) = suggest(streams, self.saved_source(), torrent::available())?;
+        Some((&streams[index], saved))
+    }
+
+    /// The main button was clicked.
+    fn start(&mut self, cx: &mut Context<Self>) {
+        if let Some((source, saved)) = self.suggested() {
+            let source = source.clone();
+            self.try_source(&source, saved, cx);
+        } else {
+            self.resume = Resume::Finding {
+                failed: None,
+                clicked: true,
+            };
+        }
+        cx.notify();
+    }
+
     /// Goes from sources back to episodes, or closes the page.
     fn back(&mut self, cx: &mut Context<Self>) {
         if self.is_series() && self.episode.is_some() {
@@ -756,6 +797,61 @@ impl Details {
                         .update(cx, |queue, cx| queue.apply(action, item, cx));
                 })),
         )
+    }
+
+    /// The buttons, and below them what the main one starts.
+    fn actions(&self, cx: &mut Context<Self>) -> Div {
+        let suggested = self.suggested();
+        let finding = !self.loading && !self.lists_episodes() && self.streams.is_none();
+        let resume = self.resume_seconds();
+        let play = (finding || suggested.is_some()).then(|| {
+            let label = if resume >= 1. {
+                format!("Resume from {}", format_time(resume))
+            } else {
+                "Play".to_owned()
+            };
+            theme::button("play", icon("play", px(16.)).text_color(theme::zinc_950()))
+                .child(label)
+                .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+        });
+        let watched = self
+            .progress_for(self.video_id())
+            .filter(|_| play.is_some() && resume >= 1.)
+            .map(|row| episode_progress(Some(&row.core)) as f32);
+        let source = match suggested {
+            Some((source, _)) => Some(sources::name(source)),
+            None => finding.then(|| "Finding sources…".to_owned()),
+        };
+        div()
+            .mt(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .children(play)
+                    .children(self.watched_button(cx))
+                    .children(self.library_button(cx))
+                    .children(self.queue_button(cx)),
+            )
+            .children(source.map(|source| {
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .text_color(theme::zinc_400())
+                    .children(watched.map(|part| {
+                        progress_line(part, 3.)
+                            .w(px(96.))
+                            .flex_none()
+                            .rounded_full()
+                            .overflow_hidden()
+                    }))
+                    .child(div().min_w_0().truncate().child(source))
+            }))
     }
 
     fn library_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -803,7 +899,9 @@ impl Details {
         )
     }
 
-    fn summary(&self) -> Div {
+    /// The title and what is known about it, with `actions` high up, where a
+    /// long text cannot push them off the page.
+    fn summary(&self, actions: Div) -> Div {
         let (meta, video) = (self.meta.as_ref(), self.video());
         let title = |text: String| {
             div()
@@ -826,7 +924,8 @@ impl Details {
         };
         let paragraph = |text: String| {
             div()
-                .mt(px(16.))
+                .mt(px(24.))
+                .mb(px(16.))
                 .max_w(px(768.))
                 .line_clamp(4)
                 .text_size(px(16.))
@@ -847,6 +946,7 @@ impl Details {
                 )
                 .child(title(video.title.clone()))
                 .child(facts(vec![released, video.runtime.clone()]))
+                .child(actions)
                 .children(video.overview.clone().map(paragraph));
         }
         let rating = meta.and_then(|meta| meta.rating.clone()).map(|rating| {
@@ -888,16 +988,18 @@ impl Details {
         div()
             .child(title(self.name().to_owned()))
             .children(meta.map(|meta| {
-                facts(vec![meta.release_info.clone(), meta.runtime.clone()]).children(rating)
+                let genres = meta.genres.iter().take(6).cloned().collect::<Vec<_>>();
+                facts(vec![meta.release_info.clone(), meta.runtime.clone()])
+                    .children(rating)
+                    .children((!genres.is_empty()).then(|| div().child(genres.join(", "))))
             }))
+            .child(actions)
             .children(description.map(paragraph))
-            .children(meta.and_then(|meta| people("Genres", &meta.genres)))
             .children(meta.and_then(|meta| people("Cast", &meta.cast)))
             .children(meta.and_then(|meta| people("Director", &meta.director)))
     }
 
     fn sources(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let resume = self.resume_seconds();
         let title = self.video_title().to_owned();
         let header = div()
             .p(px(16.))
@@ -955,26 +1057,22 @@ impl Details {
                     .line_height(px(20.))
                     .text_color(theme::amber_300())
                     .child(text)
-            }))
-            .when(resume >= 1., |body| {
-                let from = format!("Resume from {}", format_time(resume));
-                body.child(div().flex().child(pill("resume", from, false)))
-            });
+            }));
+        let last_used = self.suggested().filter(|(_, saved)| *saved);
+        let last_used = last_used.map(|(source, _)| source);
         let body = match &self.streams {
             None => body.child(message("Finding sources…")),
             Some(streams) if streams.is_empty() => body.child(message("No sources found.")),
             Some(streams) => body.children(streams.iter().enumerate().map(|(index, candidate)| {
-                self.source_row(index, candidate, cx).when(
-                    torrent::playback_url(&candidate.stream).is_some(),
-                    |row| {
+                self.source_row(index, candidate, last_used == Some(candidate), cx)
+                    .when(torrent::playback_url(&candidate.stream).is_some(), |row| {
                         let candidate = candidate.clone();
                         row.hover(|row| row.bg(alpha(theme::white(), 0.065)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.play(&candidate, StartedBy::Click, cx);
                             }))
-                    },
-                )
+                    })
             })),
         };
         // The scrolling element must not shrink its rows to fit.
@@ -986,6 +1084,7 @@ impl Details {
         &self,
         index: usize,
         candidate: &StreamCandidate,
+        last_used: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let stream = &candidate.stream;
@@ -1011,12 +1110,14 @@ impl Details {
                     this.open_externally(&url, cx);
                 }))
         });
-        sources::row(index, candidate)
+        let buttons = div()
+            .flex_none()
+            .flex()
+            .gap(px(8.))
             .children(external)
             .child(if playable {
                 div()
                     .size(px(36.))
-                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1028,7 +1129,9 @@ impl Details {
                     .text_size(px(11.))
                     .text_color(theme::zinc_500())
                     .child("Not supported yet")
-            })
+            });
+        let badge = last_used.then_some("Last used");
+        sources::row(index, candidate, badge, Some(buttons)).when(last_used, sources::highlight)
     }
 }
 
@@ -1071,7 +1174,7 @@ impl Render for Details {
         };
         let rail = if self.loading {
             div().into_any_element()
-        } else if self.is_series() && self.episode.is_none() && self.open.video_id.is_none() {
+        } else if self.lists_episodes() {
             self.episodes.clone().into_any_element()
         } else {
             self.sources(window, cx)
@@ -1098,21 +1201,9 @@ impl Render for Details {
                             .flex_1()
                             .min_w_0()
                             .px(px(20.))
-                            .pb(px(40.))
-                            .flex()
-                            .flex_col()
-                            .justify_end()
-                            .child(self.summary())
-                            .child(
-                                div()
-                                    .mt(px(20.))
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(8.))
-                                    .children(self.watched_button(cx))
-                                    .children(self.library_button(cx))
-                                    .children(self.queue_button(cx)),
-                            ),
+                            // Below the back button.
+                            .pt(px(64.))
+                            .child(self.summary(self.actions(cx))),
                     )
                     .child(
                         div()
@@ -1152,6 +1243,19 @@ fn pick(
     }
     let index = select_single_stream_with_p2p(streams, failed, p2p)?;
     Some((index, false))
+}
+
+/// What the main button starts, and whether it is the saved source. The button
+/// names it, so unlike `pick` this may choose for the user.
+fn suggest(
+    streams: &[StreamCandidate],
+    saved: Option<&PlaybackSource>,
+    p2p: bool,
+) -> Option<(usize, bool)> {
+    pick(streams, saved, None, p2p).or_else(|| {
+        let ranked = rank_streams_with_p2p(streams, None, saved, p2p);
+        Some((*ranked.first()?, false))
+    })
 }
 
 /// Every source the add-ons have for a video. `arrived` sees what there is
@@ -1254,6 +1358,17 @@ mod tests {
         assert_eq!(pick(&[b.clone(), c.clone()], None), None);
         assert_eq!(pick(&[a.clone(), b, c], Some(&a.stream)), None);
         assert_eq!(pick(std::slice::from_ref(&a), Some(&a.stream)), None);
+    }
+
+    #[test]
+    fn the_main_button_prefers_the_saved_source_and_always_has_one() {
+        let streams = [source("first"), source("second")];
+        let saved = playback_source("addon".into(), &streams[1].stream);
+        assert_eq!(suggest(&streams, Some(&saved), false), Some((1, true)));
+        assert_eq!(suggest(&streams, None, false), Some((0, false)));
+        let gone = playback_source("addon".into(), &source("gone").stream);
+        assert_eq!(suggest(&streams, Some(&gone), false), Some((0, false)));
+        assert_eq!(suggest(&[], Some(&saved), false), None);
     }
 
     #[test]
