@@ -142,6 +142,7 @@ pub enum MenuEvent {
     Create,
     AddOns,
     Settings,
+    Updates,
     SignOut,
     Close,
 }
@@ -409,6 +410,7 @@ impl Render for ProfileMenu {
                     )
                     .child(action("puzzle", "Add-ons", || MenuEvent::AddOns))
                     .child(action("settings", "Settings", || MenuEvent::Settings))
+                    .child(action("download", "Updates", || MenuEvent::Updates))
                     .child(action("log-out", "Log out", || MenuEvent::SignOut)),
             )
     }

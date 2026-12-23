@@ -77,7 +77,7 @@ use gpui::{
 use home::Home;
 use household::{HouseholdEvent, HouseholdSetup};
 use library::Library;
-use library_page::{Browse, LibraryPage};
+use library_page::{LibraryEvent, LibraryPage};
 use party::{Media, Party, PartyEvent};
 use party_dialog::PartyDialog;
 use player::{Extras, PlayerEvent, PlayerView, Progress};
@@ -86,7 +86,7 @@ use profiles::{CreateEvent, CreateProfile, MenuEvent, ProfileMenu};
 use queue::{Queue, QueueItem};
 use queue_panel::{QueueEvent, QueuePanel};
 use search::Search;
-use settings::{SettingsEvent, SettingsPage};
+use settings::{Page as SettingsSection, SettingsEvent, SettingsPage};
 use sign_in::SignIn;
 use sources::SourceList;
 use std::{
@@ -107,6 +107,8 @@ struct Conduit {
     app_update: Entity<AppUpdate>,
     page: Page,
     section: Section,
+    /// Where Settings opens.
+    settings_section: SettingsSection,
     /// Covers the page while open.
     details: Option<Entity<Details>>,
     /// Covers everything while open.
@@ -213,6 +215,7 @@ impl Conduit {
             app_update: cx.new(AppUpdate::new),
             page: Page::Loading,
             section: Section::Home,
+            settings_section: SettingsSection::Profile,
             details: None,
             player: None,
             checkpoints: None,
@@ -369,6 +372,10 @@ impl Conduit {
             MenuEvent::Settings => {
                 this.close_profile_menu(cx);
                 this.navigate(SETTINGS, window, cx);
+            }
+            MenuEvent::Updates => {
+                this.close_profile_menu(cx);
+                this.navigate(UPDATES, window, cx);
             }
             MenuEvent::SignOut => this.sign_out(window, cx),
             MenuEvent::Close => this.close_profile_menu(cx),
@@ -589,6 +596,8 @@ impl Conduit {
                 }
             }
             SettingsEvent::AddOns => self.navigate(ADDONS, window, cx),
+            SettingsEvent::Updates => self.navigate(UPDATES, window, cx),
+            SettingsEvent::Turned(section) => self.settings_section = *section,
             SettingsEvent::Synced | SettingsEvent::Imported => {
                 if let Page::Home(_, account) = &self.page {
                     account
@@ -634,8 +643,12 @@ impl Conduit {
                     library, posters, ..
                 } = account;
                 let page = cx.new(|cx| LibraryPage::new(library, posters, cx));
-                cx.subscribe_in(&page, window, |this, _, _: &Browse, window, cx| {
-                    this.navigate(DISCOVER, window, cx);
+                cx.subscribe_in(&page, window, |this, _, event, window, cx| match event {
+                    LibraryEvent::Browse => this.navigate(DISCOVER, window, cx),
+                    LibraryEvent::Import => {
+                        this.settings_section = SettingsSection::Data;
+                        this.navigate(SETTINGS, window, cx);
+                    }
                 })
                 .detach();
                 Section::Library(page)
@@ -679,7 +692,9 @@ impl Conduit {
                     ..
                 } = account;
                 let id = profile.id.clone();
-                let page = cx.new(|cx| SettingsPage::new(api, accounts, profile, addons, cx));
+                let first = self.settings_section;
+                let page = cx
+                    .new(|cx| SettingsPage::new(api, accounts, profile, addons, first, window, cx));
                 cx.subscribe_in(&page, window, move |this, _, event, window, cx| {
                     // A late answer may be for the previous profile.
                     if this.is_open(&id) {
@@ -860,9 +875,11 @@ impl Conduit {
         cx: &mut Context<Self>,
     ) {
         // The next video replaces this one in place.
+        let mut was_fullscreen = window.is_fullscreen();
         if let Some(previous) = self.player.take() {
             previous.read(cx).hand_over(&mut source, cx);
             previous.update(cx, |player, _| player.stop());
+            was_fullscreen = previous.read(cx).was_fullscreen;
         }
         self.queue_panel = None;
         let player = cx.new(|cx| PlayerView::new(&source, title, window, cx));
@@ -896,7 +913,10 @@ impl Conduit {
             PlayerEvent::Closed => this.close_player(window, cx),
         })
         .detach();
-        player.update(cx, |player, cx| player.start(source, window, cx));
+        player.update(cx, |player, cx| {
+            player.was_fullscreen = was_fullscreen;
+            player.start(source, window, cx);
+        });
         self.player = Some(player);
         cx.notify();
     }
@@ -1154,9 +1174,33 @@ impl Conduit {
         self.show_sign_in(None, window, cx);
     }
 
-    fn shell(&self, home: &Entity<Home>, account: &Account, cx: &mut Context<Self>) -> Div {
+    fn shell(
+        &self,
+        home: &Entity<Home>,
+        account: &Account,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let fullscreen = if window.is_fullscreen() {
+            ("minimize", "Exit fullscreen")
+        } else {
+            ("maximize", "Enter fullscreen")
+        };
+        let header_button = |id: &'static str, glyph: &'static str| {
+            div()
+                .id(id)
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(12.))
+                .cursor_pointer()
+                .hover(|button| button.bg(theme::zinc_900()))
+                .child(icon(glyph, px(18.)).text_color(theme::zinc_400()))
+        };
         let queued = account.queue.read(cx).items().len();
         let searching = account.search.read(cx).is_open(cx);
+        let is_owner = account.updates.read(cx).is_owner();
         let header = div()
             .h(px(64.))
             .flex_none()
@@ -1189,6 +1233,14 @@ impl Conduit {
                     .flex()
                     .items_center()
                     .gap(px(16.))
+                    // macOS has its own, in the title bar.
+                    .when(!cfg!(target_os = "macos"), |buttons| {
+                        buttons.child(
+                            header_button("fullscreen", fullscreen.0)
+                                .tooltip(theme::tip(fullscreen.1))
+                                .on_click(|_, window, _| window.toggle_fullscreen()),
+                        )
+                    })
                     .children((queued > 0).then(|| {
                         div()
                             .id("open-queue")
@@ -1214,7 +1266,13 @@ impl Conduit {
                         profiles::trigger(&account.profile, self.profile_menu.is_some()).on_click(
                             cx.listener(|this, _, window, cx| this.open_profile_menu(window, cx)),
                         ),
-                    ),
+                    )
+                    .children(is_owner.then(|| {
+                        let address = format!("{}/admin", account.api.server());
+                        header_button("administration", "shield")
+                            .tooltip(theme::tip("Instance administration"))
+                            .on_click(move |_, _, cx| cx.open_url(&address))
+                    })),
             );
         let outdated = account.updates.read(cx).server_is_outdated().then(|| {
             let details = div()
@@ -1354,6 +1412,8 @@ impl Conduit {
                         .child(panel),
                 )
         });
+        // Below its button, which has the administration beside it.
+        let right = if is_owner { 78. } else { 22. };
         let profile_menu = self.profile_menu.clone().map(|menu| {
             div()
                 .absolute()
@@ -1363,7 +1423,7 @@ impl Conduit {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.close_profile_menu(cx)),
                 )
-                .child(div().absolute().top(px(62.)).right(px(22.)).child(menu))
+                .child(div().absolute().top(px(62.)).right(px(right)).child(menu))
         });
         let dialog = self
             .create_profile
@@ -1416,7 +1476,9 @@ impl Render for Conduit {
                 Page::Loading => div().size_full().bg(theme::background()).into_any_element(),
                 Page::SignIn(form) => form.clone().into_any_element(),
                 Page::Household(page, _) => page.clone().into_any_element(),
-                Page::Home(home, account) => self.shell(home, account, cx).into_any_element(),
+                Page::Home(home, account) => {
+                    self.shell(home, account, window, cx).into_any_element()
+                }
             }
         };
         let page = div()
