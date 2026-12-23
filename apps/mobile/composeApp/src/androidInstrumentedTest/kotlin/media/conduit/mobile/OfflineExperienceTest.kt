@@ -13,13 +13,13 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import media.conduit.mobile.account.*
 import media.conduit.mobile.foundation.AndroidSecureStore
 import media.conduit.mobile.foundation.ServerEndpoint
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +33,9 @@ import java.util.concurrent.TimeUnit
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class OfflineExperienceTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    // The default dispatcher resumes effects on whichever thread finished their work, which races the UI thread.
+    // With this one, startup work only runs while a test waits, so each test's first wait is longer.
+    @get:Rule val compose = createEmptyComposeRule(StandardTestDispatcher())
 
     @Test
     fun cachedLaunchShowsLoadingBeforeCatalogsFinish() {
@@ -64,7 +66,7 @@ class OfflineExperienceTest {
                 position = 0, enabled = true)
             seedAccount(endpoint, listOf(addon))
             ActivityScenario.launch(MainActivity::class.java).use {
-                assertTrue("Home catalog request started", catalogRequested.await(15, TimeUnit.SECONDS))
+                compose.waitUntil("Home catalog request started", 30_000) { catalogRequested.count == 0L }
                 compose.onNodeWithText("LOADING YOUR HOME").assertIsDisplayed()
                 release.countDown()
                 compose.waitUntil(15_000) {
@@ -83,7 +85,7 @@ class OfflineExperienceTest {
     fun coldLaunchStartsOnHomeAndKeepsCachedLibraryAndHistoryAccessible() {
         seedAccount()
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Home").assertIsSelected()
             compose.onNodeWithText("Library").performClick()
             compose.onNodeWithText("Offline").assertIsDisplayed()

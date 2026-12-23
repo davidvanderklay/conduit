@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.filters.SdkSuppress
+import kotlinx.coroutines.test.StandardTestDispatcher
 import media.conduit.mobile.account.ConduitApi
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -32,7 +33,8 @@ import java.io.File
 // Enable a display-cutout emulator overlay before running; ordinary devices skip this check.
 @SdkSuppress(minSdkVersion = 30)
 class WatchPartySafeAreaTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    // Keeps effects on the main thread. See OfflineExperienceTest.
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(StandardTestDispatcher())
 
     @After
     fun restoreRotation() {

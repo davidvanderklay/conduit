@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.test.StandardTestDispatcher
 import media.conduit.mobile.account.ConduitApi
 import media.conduit.mobile.account.ProfileSnapshot
 import media.conduit.mobile.account.ProfileSyncState
@@ -40,8 +41,9 @@ import org.junit.runner.RunWith
 /** Where Continue Watching stands when you come back to Home from the landscape player. */
 @RunWith(AndroidJUnit4::class)
 class ContinueWatchingRowTest {
+    // Keeps effects on the main thread. See OfflineExperienceTest.
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createComposeRule(StandardTestDispatcher())
 
     private var windowWidth by mutableStateOf(Portrait)
     private var titles by mutableStateOf(listOf("One", "Two", "Three", "Four", "Five", "Six"))
@@ -165,7 +167,9 @@ class ContinueWatchingRowTest {
     private fun show(newTitles: List<String>) {
         titles = newTitles
         // Home builds the row off the UI thread and has no signal for when it is done.
-        Thread.sleep(500)
+        // Its effects only run while the test waits, so this can't be a plain sleep.
+        val end = System.nanoTime() + 500_000_000
+        compose.waitUntil(5_000) { System.nanoTime() > end }
         compose.waitForIdle()
     }
 

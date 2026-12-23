@@ -26,12 +26,14 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.test.StandardTestDispatcher
 import media.conduit.mobile.account.*
 import media.conduit.mobile.foundation.AppDestination
 import media.conduit.mobile.foundation.AppState
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.PlatformInfo
 import media.conduit.mobile.tv.TvShell
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,11 +41,16 @@ import org.junit.runner.RunWith
 /** D-pad focus after a layer above the TV pages closes. */
 @RunWith(AndroidJUnit4::class)
 class TvFocusReturnTest {
+    // Keeps effects on the main thread. See OfflineExperienceTest.
     @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    val compose = createAndroidComposeRule<ComponentActivity>(StandardTestDispatcher())
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private var detailsOpen by mutableStateOf(false)
+
+    // The mode outlives this test on the device, and phone tests need touch.
+    @After
+    fun restoreTouchMode() = instrumentation.setInTouchMode(true)
 
     @Test
     fun closingDetailsReturnsToTheCardItWasOpenedFrom() {
