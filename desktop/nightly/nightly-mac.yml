@@ -1,17 +1,9 @@
-version: 0.1.7-nightly.20261222.87
+version: 0.1.7
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7-nightly.20261222.87/conduit-0.1.7-nightly.20261222.87-macos-arm64.zip
-    sha512: iMVaKieHhOezaL7cXTtOsL1HT9e0rO4RyR//GYi0PTEiQh789aPZgHrqzXu4ebmH+2Wk1pAMtuS0yXr2jMkDMw==
-    size: 150157097
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7-nightly.20261222.87/conduit-0.1.7-nightly.20261222.87-macos-arm64.dmg
-    sha512: 8G9JhjyPHSLZ0JfZGT5ixFcTa1T8g6KAcJZL9IEnr2SDyh+EKdnC77XCGywN+lpdyoAoq0ZBUkHCtD6k13ddbQ==
-    size: 154763117
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7-nightly.20261222.87/conduit-0.1.7-nightly.20261222.87-macos-x64.zip
-    sha512: RMJW6iHMceQwYYrJ/TjPIcrIOXAPboHHvzrdI5+mJ5Hoqq37PpaiHjHYSUtvzRFpfMQAU81dHxwaGrczTmWAVQ==
-    size: 159324124
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7-nightly.20261222.87/conduit-0.1.7-nightly.20261222.87-macos-x64.dmg
-    sha512: et/VPMzEfdcGx0TFaFkV8u1Or7a+7zF5CGI89jEb55CabXuoON8G1sQCTxP4DUAL2oSyzKzXfeH+/t0i8SSCHg==
-    size: 164105116
-path: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7-nightly.20261222.87/conduit-0.1.7-nightly.20261222.87-macos-arm64.zip
-sha512: iMVaKieHhOezaL7cXTtOsL1HT9e0rO4RyR//GYi0PTEiQh789aPZgHrqzXu4ebmH+2Wk1pAMtuS0yXr2jMkDMw==
-releaseDate: 2026-12-22T10:47:25Z
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7/conduit-0.1.7-macos-arm64.zip
+    sha512: x7Gm2KBylk0BUinagT+n3w5b+CfF3laTXDyYanLms3oKfCx+51GfIH1++pSQrAKbKcRb5u+SN1SIz+qkJSRGVg==
+    size: 41028137
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.7/conduit-0.1.7-macos-x64.zip
+    sha512: /YQraIqsLBwUm1cj/9I4Vt+Nmb8wqUzblcDYNn0AhwocIqnb9Zbxcubwel9dTyZQeD7WGR5ysdTGHb1CJVTUFQ==
+    size: 45255629
+releaseDate: 2026-12-23T07:00:52Z
