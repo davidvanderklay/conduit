@@ -96,7 +96,7 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let width = px(248.);
+    let width = px(300.);
     show(at, anchor, width, items, ScrollHandle::new(), window, cx);
 }
 

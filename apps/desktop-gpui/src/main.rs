@@ -14,6 +14,7 @@ mod app_update;
 mod browser_sign_in;
 mod calendar;
 mod chrome;
+mod continuing;
 mod details;
 mod discover;
 mod episodes;
@@ -64,8 +65,9 @@ use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Wat
 use app_update::AppUpdate;
 use calendar::Calendar;
 use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
+use continuing::ContinuePage;
 use details::{Details, DetailsEvent, Playback};
-use discover::Discover;
+use discover::{BrowseTarget, Discover};
 use futures::future::join_all;
 use gpui::{
     App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -138,6 +140,8 @@ enum Page {
 #[derive(Clone)]
 enum Section {
     Home,
+    /// All of Continue Watching, which Home leads to.
+    Continue(Entity<ContinuePage>),
     Discover,
     Library(Entity<LibraryPage>),
     Calendar(Entity<Calendar>),
@@ -166,7 +170,7 @@ impl Section {
     /// Its place in `SECTIONS`.
     fn index(&self) -> usize {
         match self {
-            Self::Home => 0,
+            Self::Home | Self::Continue(_) => 0,
             Self::Discover => DISCOVER,
             Self::Library(_) => 2,
             Self::Calendar(_) => 3,
@@ -460,6 +464,8 @@ impl Conduit {
         let search = cx.new(|cx| Search::new(addons, posters.clone(), cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let home = cx.new(|cx| Home::new(&profile, library.clone(), posters.clone(), cx));
+        cx.subscribe(&home, |this, _, target, cx| this.browse(target, cx))
+            .detach();
         let discover = cx.new(|cx| Discover::new(&library, posters.clone(), cx));
         let party = cx.new(|cx| Party::new(api.clone(), profile.id.clone(), cx));
         cx.observe(&party, |_, _, cx| cx.notify()).detach();
@@ -607,6 +613,8 @@ impl Conduit {
         };
         let (library, posters) = (&account.library, &account.posters);
         *home = cx.new(|cx| Home::new(&account.profile, library.clone(), posters.clone(), cx));
+        cx.subscribe(home, |this, _, target, cx| this.browse(target, cx))
+            .detach();
         account.discover = cx.new(|cx| Discover::new(library, posters.clone(), cx));
         cx.notify();
     }
@@ -686,6 +694,46 @@ impl Conduit {
         cx.notify();
     }
 
+    /// Follows a link on Home or on a title's page.
+    fn browse(&mut self, target: &BrowseTarget, cx: &mut Context<Self>) {
+        self.rebuild(cx);
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        self.details = None;
+        let query = match target {
+            BrowseTarget::Search(query) => query.as_str(),
+            _ => "",
+        };
+        let field = account.search.read(cx).field.clone();
+        field.update(cx, |field, cx| field.set_text(query, cx));
+        match target {
+            BrowseTarget::Search(_) => {}
+            BrowseTarget::ContinueWatching => {
+                let (library, posters) = (account.library.clone(), account.posters.clone());
+                self.section =
+                    Section::Continue(cx.new(|cx| ContinuePage::new(library, posters, cx)));
+            }
+            BrowseTarget::Catalog {
+                addon,
+                media_type,
+                id,
+            } => {
+                account.discover.update(cx, |discover, cx| {
+                    discover.show_catalog(*addon, media_type, id, cx);
+                });
+                self.section = Section::Discover;
+            }
+            BrowseTarget::Genre { media_type, genre } => {
+                account.discover.update(cx, |discover, cx| {
+                    discover.show_genre(media_type, genre.clone(), cx);
+                });
+                self.section = Section::Discover;
+            }
+        }
+        cx.notify();
+    }
+
     fn show_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
         let Page::Home(_, account) = &self.page else {
             return;
@@ -701,6 +749,7 @@ impl Conduit {
                 this.details = None;
                 cx.notify();
             }
+            DetailsEvent::Browse(target) => this.browse(target, cx),
             DetailsEvent::PickSource => {
                 if let Some(player) = this.player.clone() {
                     player.update(cx, |player, cx| player.close(window, cx));
@@ -1258,6 +1307,7 @@ impl Conduit {
                     }
                     match &self.section {
                         Section::Home => page.child(home.clone()),
+                        Section::Continue(titles) => page.child(titles.clone()),
                         Section::Discover => page.child(account.discover.clone()),
                         Section::Library(library) => page.child(library.clone()),
                         Section::Calendar(calendar) => page.child(calendar.clone()),
