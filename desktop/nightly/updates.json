@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "component": "desktop",
   "track": "nightly",
-  "version": "0.1.8-nightly.20261223.93",
-  "commit": "14edc6c2079c6fa21572c150372fd72b86dcd435",
-  "publishedAt": "2026-12-23T14:18:48Z",
-  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/desktop%2Fv0.1.8-nightly.20261223.93",
+  "version": "0.1.8-nightly.20261223.95",
+  "commit": "31180c3641c8fff1ed226b78664827425f0e1714",
+  "publishedAt": "2026-12-23T15:08:17Z",
+  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/desktop%2Fv0.1.8-nightly.20261223.95",
   "apiLevel": 1,
   "minimumApiLevel": 1
 }
