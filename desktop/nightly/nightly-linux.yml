@@ -1,6 +1,6 @@
-version: 0.1.8-nightly.20261223.95
+version: 0.1.8
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.8-nightly.20261223.95/conduit-0.1.8-nightly.20261223.95-linux-x86_64.AppImage
-    sha512: iVgt2ixsmd9JA1wErdCf5+XHtsJ7ZzYK8jAY4NxfqksW5kln+iqTEOFrs7udScOQbDtcdmdmvs3Hjuz4MidqdA==
-    size: 38574584
-releaseDate: 2026-12-23T15:08:17Z
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.8/conduit-0.1.8-linux-x86_64.AppImage
+    sha512: ObdhqMvyuSR/Li1qN9RzLZ2UT1AYF60DaTyQ7WdoSGKVIIIoXrqrJpLvq2qaJWMr8cvdGfmc/V4BNRaAkoQ8jw==
+    size: 38578680
+releaseDate: 2026-12-23T18:17:51Z
