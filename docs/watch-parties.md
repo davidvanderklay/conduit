@@ -8,13 +8,13 @@ The connection belongs to the selected profile, so closing the sheet or player d
 
 ## Deployment
 
-Apply migration `0021_unusual_dagger.sql` with the normal migration command. The API exposes `/v1/watch-parties/capabilities` and the authenticated party endpoints. `/v1/watch-parties/socket` requires a short-lived, single-use ticket obtained through the authenticated API. The bundled nginx configuration forwards WebSocket upgrades.
+Watch parties need server `0.1.5` or newer. The API exposes `/v1/watch-parties/capabilities` and the authenticated party endpoints. `/v1/watch-parties/socket` requires a short-lived, single-use ticket obtained through the authenticated API. The bundled nginx configuration forwards WebSocket upgrades.
 
 Run a single API replica for watch parties. Playback state and sockets are held in that process; database records retain membership and invitations, but restarting the API resets the live timeline. Multiple replicas need shared state and fan-out before they can synchronize a party reliably.
 
 ## Platform validation
 
-Browser, the former Linux Electron app, and Android playback have been exercised against an isolated server and local media fixture. Shared Kotlin tests cover timeline projection, invite endpoint validation, and guest transport restrictions. iOS uses the shared session and native player bridge, but its build and runtime require verification on macOS and an iOS device.
+Browser and Android playback have been exercised against an isolated server and local media fixture. The desktop app has unit tests for its party logic, but playback in sync with other clients still needs that check. Shared Kotlin tests cover timeline projection, invite endpoint validation, and guest transport restrictions. iOS uses the shared session and native player bridge, but its build and runtime require verification on macOS and an iOS device.
 
 ## Joining from a TV
 

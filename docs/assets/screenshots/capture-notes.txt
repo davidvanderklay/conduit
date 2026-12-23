@@ -1,19 +1,25 @@
-Captured October 5, 2026 for the contribution-readiness README proposals.
+web-home.png, December 23, 2026: web development server from this checkout,
+connected to an isolated local API. Headless Chromium at a 1440x900 viewport and
+2x device scale (2880x1800 pixels).
 
-web-home.png: recaptured October 6, 2026 because the first capture was blurry.
-Web development server from this checkout, connected to an isolated local API
-on port 3309. Captured with headless Chromium at a 1440x900 viewport and 2x
-device scale (2880x1800 pixels), with Inter installed.
+desktop-home.jpg and desktop-player.jpg, December 23, 2026: release build of
+apps/desktop-gpui at e634e00bd on Linux with an NVIDIA GPU, connected to the same
+API. Captured in a headless Sway session at 1440x900 and scale 2.
 
-android-home.png: installed media.conduit.mobile development build,
-0.1.0-spike, on Pixel_10, Android 17. Captured through agent-device.
+These three show a made-up account with a profile named Alex. A local add-on
+served the catalog. Posters and stills come from Blender Studio films
+(https://studio.blender.org/films), CC BY, (c) Blender Foundation. The player
+shows Big Buck Bunny.
 
-android-tv-home.png: installed media.conduit.mobile development build,
-0.1.0-spike, on Television_1080p, Android 16. Captured through agent-device.
+android-home.png, October 5, 2026: installed media.conduit.mobile development
+build, 0.1.0-spike, on Pixel_10, Android 17. Captured through agent-device.
 
-The Android clients use adb reverse forwarding to the same isolated local API.
-The screenshots show a disposable profile named Alex, not a personal account.
-Catalog metadata and poster artwork come from the default Cinemeta add-on.
-The captures show browsing and do not establish playback/device compatibility.
-No iOS or native desktop screenshot is included. Desktop Rust/Electron builds
-were verified on this machine; no existing daily-driver session was modified.
+android-tv-home.png, October 5, 2026: the same build on Television_1080p,
+Android 16. Captured through agent-device.
+
+The Android captures predate the current look and need retaking. They show a
+disposable profile named Alex, with metadata and posters from the default
+Cinemeta add-on.
+
+There is no iOS screenshot, because taking one needs a Mac. The captures show
+the interface and do not establish playback or device compatibility.

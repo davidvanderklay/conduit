@@ -186,7 +186,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Search across add-ons | `search.ts` | not compared | full |
 | Queue | `queue.ts`, `use-queue.ts` | `PlaybackQueue.kt` | full |
 | Up-next prompt and autoplay | `player-series.tsx`, `still-watching.ts` | not compared | reduced |
-| Library, watched state and marking | `library.ts`, `watch-actions.ts` | not compared | full, no import from Stremio or Nuvio |
+| Library, watched state and marking | `library.ts`, `watch-actions.ts` | not compared | full |
 | Discover | `discover-view.tsx` in `components` | not compared | full |
 | Calendar | `calendar.ts` | not compared | full |
 | Switching and adding profiles | `profile-preference.ts` | not compared | full, a color of your own is typed instead of picked |

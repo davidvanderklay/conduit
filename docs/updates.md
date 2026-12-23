@@ -1,16 +1,16 @@
 # Updates
 
-Conduit keeps desktop, server, and web versions independent. Each has a Stable
-track and a Nightly track. Android phones and TV share the Android release
-stream; Android and iOS are not part of the scheduled Nightly workflow. Mobile
-updates use sideloading; store distribution is not available yet.
+Conduit keeps desktop, server, web, Android, and iOS versions independent. Each
+has a Stable track and a Nightly track. Android phones and TV share the Android
+releases. The mobile apps do not check for updates: sideload the new version over
+the old one. Store distribution is not available yet.
 
 See [Installation](installation.md) to choose an initial installer, and
 [Docker release tracks](deployment.md#stable-and-nightly) for image selection.
 
 ## Using the app
 
-Open **Updates** from the desktop navigation, account menu, or Settings. The page
+Open **Updates** in the sidebar of the desktop or web app. The page
 shows this device's client and its connected server separately. Routine releases
 add a navigation count. Dismissing the notice clears that count for the current
 account, server and release combination; version details remain available.
@@ -23,10 +23,7 @@ Returning to Stable waits for a newer stable release and never downgrades silent
 
 Windows, Mac and the AppImage download only after the user requests it. Restart
 applies the verified installer. Automatic installation on quit is disabled.
-Close playback and leave the watch party before restarting. Starting native
-playback cancels an active update download; restart the download later. Pending
-playback checkpoints are flushed before restart and retain their persisted
-outbox if the server is unavailable.
+Leave the watch party before restarting.
 
 An unavailable server or a server without version reporting cannot establish
 compatibility for a new native installer. Reconnect or update the legacy server
@@ -94,8 +91,9 @@ Nightlies use tags such as `desktop/v0.1.5-nightly.20261004.123`.
 After a component release succeeds, a reusable workflow commits only that
 component's metadata to the `update-feeds` branch. Clients read public HTTPS feeds
 at `raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/COMPONENT/TRACK`.
-No access token ships in the app. Each component serializes its releases. Bounded retries preserve concurrent
-feed changes from other components, reject older candidates, and keep payloads in immutable GitHub releases.
+No access token ships in the app. Each component serializes its releases. Bounded
+retries preserve concurrent feed changes from other components, reject older
+candidates, and keep payloads in immutable GitHub releases.
 
 Stable metadata never contains prereleases. The Nightly feed accepts Nightly
 builds and a stable release that supersedes its current candidate by SemVer. When
@@ -120,7 +118,7 @@ feed revision. Failed or unpublished tags do not count as a successful build.
 Each component's next planned version is in `releases/nightly-versions.json`.
 Advance its base after promoting that version to Stable. Skip unchanged components.
 Mobile releases record their revision only after their APK or IPA and checksum
-finish uploading. Mobile updater UI remains outside this first version.
+finish uploading.
 
 ### Repository secrets
 

@@ -21,8 +21,6 @@ command works before disabling the owner's password.
 Web, desktop, mobile, and TV sessions last 90 days without use. Using a session
 extends it back to 90 days, at most once a day, so an account in regular use
 stays signed in. Signing out or revoking a session ends it on the next request.
-The desktop app does not yet pick up that extension and asks for sign-in again
-90 days after the last one.
 
 The mobile app saves the expiry the server reports after each successful online
 launch and every hour while it stays open. If that saved expiry passes, the
@@ -158,11 +156,13 @@ local password.
 
 ## Machine-local administrator recovery
 
-An operator with database configuration and shell access can run:
+An operator with shell access to a Docker deployment can run:
 
 ```sh
-pnpm admin:recover
+docker compose exec server node dist/cli.js admin recover
 ```
+
+From a source checkout with the database configuration, use `pnpm admin:recover`.
 
 The command prompts:
 
@@ -186,9 +186,8 @@ For a built server package:
 node apps/server/dist/cli.js admin recover
 ```
 
-If packaging Conduit as a container, expose the same CLI as the container
-entrypoint and run it with the platform's equivalent of `exec`. Do not place a
-recovery password or permanent recovery token in environment variables.
+Do not place a recovery password or permanent recovery token in environment
+variables.
 
 After recovering an owner, sign in with the new password, repair OAuth settings,
 reconnect OAuth if necessary, regenerate recovery codes, and optionally disable

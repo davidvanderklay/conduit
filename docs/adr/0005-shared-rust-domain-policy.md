@@ -3,6 +3,9 @@
 - Status: accepted
 - Date: 2026-08-29
 
+Since December 2026 the desktop app also uses this policy. It links
+`conduit-core` directly as a Rust crate.
+
 ## Context
 
 The web and mobile clients had separate implementations of add-on capability

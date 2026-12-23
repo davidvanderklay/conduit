@@ -24,10 +24,8 @@ git push origin android/v0.2.0
 ```
 
 This builds Android only. Versions must be SemVer without build metadata.
-Prerelease tags such as `android/v0.2.0-alpha.1` create prereleases. Choose each
-stream's initial version above the last version shipped in its artifacts, not
-its checked-in manifest. The last combined release before this split was
-`v0.1.5-alpha.1`.
+Prerelease tags such as `android/v0.2.0-alpha.1` create prereleases.
+The last combined release before the components were split was `v0.1.5-alpha.1`.
 
 Tags are the release version source. Desktop CI stamps the Flatpak metadata;
 the desktop and mobile builds receive their version directly.
@@ -57,16 +55,14 @@ same universal APK serves phones, tablets, Android TV, and Google TV. Use
 There is no separate TV build target or `android-tv/v*` release stream. A
 TV-only source change still requires a new Android APK because it is one app.
 
-Android release verification checks the packaged app ID, version, both native
+Android release verification checks the packaged app ID, version, all three native
 ABIs, and phone launcher. With TV enabled in the source manifest, it also
 requires the packaged Leanback launcher, banner, and optional touchscreen and
 Leanback features. These packaging checks do not validate physical TV playback.
 
-For the first TV-capable release, publish the server changes for television
-phone pairing and party handoff before publishing Android, and state the minimum
-server version in the release notes. Those endpoints are absent from the old
-`0.1.4` baseline. The existing server/web container smoke test does not validate
-TV pairing, so run the TV endpoint tests from that change as well.
+When an Android release needs new server endpoints, publish the server first and
+state the minimum server version in the release notes. The server/web container
+smoke test does not cover TV pairing, so run the TV endpoint tests as well.
 
 ### Manual builds and rebuilds
 
@@ -89,9 +85,9 @@ build cannot block a desktop release.
 ### Containers and tested deployment pairs
 
 `releases/container-pair.json` records exact counterpart versions for release
-smoke tests. It starts at the existing stable `0.1.4` server/web pair. Update it
-in a reviewed change after publishing and validating a newer pair. Do not put
-`latest` in this file.
+smoke tests. Release templates pin the same counterparts, so new self-hosters
+start with whatever is in this file. Update it in a reviewed change after
+publishing and validating a newer pair. Do not put `latest` in this file.
 
 A server release builds only the server image and pulls the pinned web image.
 A web release builds only web and pulls the pinned server image. The workflow
@@ -100,8 +96,9 @@ Compose. These checks do not prove every API feature is compatible; run the
 relevant client/API tests for contract changes.
 
 The release's attached `.env.docker.example` pins the new image and its tested
-counterpart. Stable releases update aliases for their image only; prereleases
-do not move `latest`. Version-zero releases do not publish a broad `0` alias.
+counterpart. GitHub renames it to `default.env.docker.example`, because asset
+names cannot start with a dot. Stable releases update aliases for their image
+only; prereleases do not move `latest`. Version-zero releases do not publish a broad `0` alias.
 Nightly container releases also move their image's `nightly` alias after the
 smoke test passes. Stable and other prerelease versions do not move this alias.
 To follow nightly builds without editing version numbers, use the current

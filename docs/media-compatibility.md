@@ -17,12 +17,18 @@ the source. It also reports the detected video/audio codecs and whether libmpv
 selected a hardware decoder. The device hardware-acceleration preference is
 passed to libmpv; disabling it forces software decoding. On Linux, Intel and
 AMD GPUs decode with zero-copy VA-API and fall back to copy-back VA-API, and
-NVIDIA GPUs use copy-back NVDEC. If libmpv cannot open or decode a source, the
+NVIDIA GPUs use NVDEC. On macOS, HDR video uses the extra brightness of screens
+that support it. If libmpv cannot open or decode a source, the
 player shows mpv's reason, and automatic recovery tries another source.
 
-libmpv is built into the Linux Flatpak, bundled for Windows and macOS releases,
-or validated as a development dependency. See the release and development
-documentation for the platform-specific source and version.
+Torrent sources play through a bundled helper, `conduit-p2p`. It does not upload,
+downloads at up to 8 MiB/s, and refuses torrents that need more than 4 GiB of
+disk space, counting all their files. The download is deleted when the video
+closes.
+
+Every desktop package brings its own libmpv. See the
+[third-party notices](https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md#desktop-app)
+for the versions and sources.
 
 For troubleshooting, `CONDUIT_GPUI_MPV` sets mpv options for one run, such as
 `CONDUIT_GPUI_MPV="hwdec=vaapi-copy,log-file=/tmp/mpv.log"`. It does not change

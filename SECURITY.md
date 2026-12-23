@@ -1,8 +1,8 @@
 # Security at Conduit
 
 Conduit is a self-hosted media application that can hold account credentials,
-OAuth relationships, encrypted add-on configuration, household membership,
-profile data, libraries, and watch history. We take reports about the
+OAuth relationships, encrypted add-on and integration settings, household
+membership, profile data, libraries, and watch history. We take reports about the
 confidentiality, integrity, and availability of that data seriously.
 
 Conduit is still under active development. This policy explains how to report
@@ -66,7 +66,7 @@ Conduit is pre-release software, so the support window is intentionally simple:
 
 | Version | Security support |
 | --- | --- |
-| Latest tagged release | Supported |
+| Latest stable release of each component | Supported |
 | Default branch | Supported for reports; may be unstable |
 | Older releases | Best effort; upgrade first when possible |
 
@@ -85,7 +85,7 @@ Conduit component, including:
   owners
 - Exposure or misuse of credentials, encrypted configuration, libraries,
   progress, or other household data
-- The Conduit API, web client, desktop client, mobile client, and official
+- The Conduit API, web client, desktop client, mobile and TV client, and official
   Docker/deployment configuration
 - Vulnerabilities in repository code or dependency integration that can be
   reached through a Conduit installation
@@ -134,8 +134,8 @@ For people running Conduit, the most important safeguards are:
 - Keep the default bind address on localhost unless LAN or router exposure is
   deliberate; use a trusted reverse proxy for public deployments.
 - Keep `BETTER_AUTH_SECRET`, `ADDON_ENCRYPTION_KEY`, database credentials,
-  OAuth client secrets, and `CONDUIT_BOOTSTRAP_TOKEN` out of source control and
-  password-protected backups.
+  OAuth client secrets, `TRAKT_CLIENT_SECRET`, and `CONDUIT_BOOTSTRAP_TOKEN` out
+  of source control, and encrypt any backup that holds them.
 - Treat recovery codes and profile exports as sensitive data, and store them
   separately from the server.
 - Back up PostgreSQL and the stable application secrets before upgrades.
