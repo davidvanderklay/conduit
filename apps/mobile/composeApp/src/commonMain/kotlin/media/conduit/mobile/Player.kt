@@ -22,11 +22,10 @@ fun isSystemPipActionReady(systemPipAvailable: Boolean, playback: PlaybackState)
 
 /** The center transport control should never compete with a seek or buffering indicator. */
 fun shouldShowCenterPlaybackControl(
-    controlsVisible: Boolean,
     seeking: Boolean,
     buffering: Boolean,
     systemPip: Boolean = false,
-): Boolean = controlsVisible && !seeking && !buffering && !systemPip
+): Boolean = !seeking && !buffering && !systemPip
 
 /** Media3 should not start audio until the first video frame can be displayed. */
 internal fun canStartNativePlayback(

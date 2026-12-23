@@ -935,12 +935,12 @@ actual fun NativePlayer(
                     )
                 },
         )
-        if (engineBridge == null && controlsEnabled && controlsVisible && presentation == PlaybackPresentation.FullScreen) {
+        if (engineBridge == null && controlsEnabled && presentation == PlaybackPresentation.FullScreen) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f))) {
                 val portraitLayout = !landscape
                 val timelineAvailable = durationMs > 0
                 Box(Modifier.fillMaxSize()) {
-                    if (shouldShowCenterPlaybackControl(controlsVisible, dragging, buffering)) {
+                    if (shouldShowCenterPlaybackControl(dragging, buffering)) {
                         FilledIconButton(onClick = { togglePlayback(); controlsVisible = true }, modifier = Modifier.align(Alignment.Center).size(64.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color.Black)) {
                             Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", modifier = Modifier.size(38.dp))
                         }

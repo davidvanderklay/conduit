@@ -56,8 +56,13 @@ internal fun Modifier.slideInOrder(scope: LookaheadScope): Modifier {
 
 /** Bars that float over the screens. */
 @Composable
-internal fun FadingChrome(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn(fadeSpec(ScreenFadeMillis)), exit = fadeOut(fadeSpec(ScreenFadeMillis))) { content() }
+internal fun FadingChrome(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    millis: Int = ScreenFadeMillis,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(fadeSpec(millis)), exit = fadeOut(fadeSpec(millis))) { content() }
 }
 
 /** Lets every picture fade in once it has loaded. One that is still in memory shows at once. */

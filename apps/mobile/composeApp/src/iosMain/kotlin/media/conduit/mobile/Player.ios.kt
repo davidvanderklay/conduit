@@ -458,14 +458,14 @@ actual fun NativePlayer(
             interactive = false,
         )
 
-        if (controlsEnabled && controlsVisible && playbackReady && presentation != PlaybackPresentation.Mini) {
+        if (controlsEnabled && playbackReady && presentation != PlaybackPresentation.Mini) FadingChrome(controlsVisible, Modifier.fillMaxSize(), FadeMillis) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = .42f)),
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    if (shouldShowCenterPlaybackControl(controlsVisible, dragging, buffering, presentation == PlaybackPresentation.SystemPip)) {
+                    if (shouldShowCenterPlaybackControl(dragging, buffering, presentation == PlaybackPresentation.SystemPip)) {
                         FilledIconButton(
                             onClick = {
                                 if (!transportEnabled) return@FilledIconButton
