@@ -11,9 +11,9 @@ use crate::{
 };
 use anyhow::Result;
 use conduit_core::{CatalogDescriptor, CatalogItem};
-use futures::future::join_all;
+use futures::{StreamExt as _, stream::FuturesOrdered};
 use gpui::{
-    Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString, Task, Window, div,
+    App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString, Task, Window, div,
     point, prelude::*, px,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
@@ -30,18 +30,24 @@ pub struct Search {
     addons: Arc<[Addon]>,
     posters: Entity<Posters>,
     query: String,
+    /// Those of the last search stay until this one finds something.
     found: Option<Found>,
+    /// Some add-ons have not answered yet, or have not been asked.
+    busy: bool,
     /// Replacing it cancels the previous search.
     searching: Task<()>,
     scroll: ScrollHandle,
 }
 
+#[derive(Clone, Default)]
 struct Found {
-    titles: usize,
+    /// Types and ids.
+    titles: HashSet<(String, String)>,
     failed: usize,
     sections: Vec<Section>,
 }
 
+#[derive(Clone)]
 struct Section {
     title: String,
     addon: String,
@@ -60,6 +66,7 @@ impl Search {
             posters,
             query: String::new(),
             found: None,
+            busy: false,
             searching: Task::ready(()),
             scroll: ScrollHandle::new(),
         }
@@ -71,7 +78,7 @@ impl Search {
         self.start(self.query.clone(), cx);
     }
 
-    pub fn is_open(&self, cx: &gpui::App) -> bool {
+    pub fn is_open(&self, cx: &App) -> bool {
         !self.field.read(cx).text().is_empty()
     }
 
@@ -86,9 +93,10 @@ impl Search {
             self.start(query, cx);
             return;
         }
-        self.searching = if query == self.query && self.found.is_some() {
+        self.searching = if query == self.query && !self.busy {
             Task::ready(())
         } else {
+            self.busy = can_search(&self.addons);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(REST).await;
                 let _ = this.update(cx, |this, cx| this.start(query, cx));
@@ -98,10 +106,11 @@ impl Search {
 
     fn start(&mut self, query: String, cx: &mut Context<Self>) {
         self.query = query.clone();
-        self.found = None;
+        self.busy = !query.is_empty() && can_search(&self.addons);
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
-        if query.is_empty() || !can_search(&self.addons) {
+        if !self.busy {
+            self.found = None;
             self.searching = Task::ready(());
             return;
         }
@@ -112,33 +121,53 @@ impl Search {
                 let catalogs = catalogs.filter(|catalog| is_searchable(catalog));
                 catalogs.map(move |catalog| (addon, catalog))
             });
-            let answers = join_all(sources.map(|(addon, catalog)| {
-                let query = &query;
-                async move {
-                    let items = addon.search(&catalog.media_type, &catalog.id, query).await;
-                    if let Err(error) = &items {
-                        eprintln!("{} did not answer a search: {error:#}", addon.manifest.name);
+            // All are asked at once. Showing them in the order of the add-ons
+            // means that nothing moves when a slow one answers.
+            let mut answers: FuturesOrdered<_> = sources
+                .map(|(addon, catalog)| {
+                    let query = &query;
+                    async move {
+                        let items = addon.search(&catalog.media_type, &catalog.id, query).await;
+                        if let Err(error) = &items {
+                            eprintln!("{} did not answer a search: {error:#}", addon.manifest.name);
+                        }
+                        (
+                            media_type_label(&catalog.media_type),
+                            addon.manifest.name.clone(),
+                            items,
+                        )
                     }
-                    (
-                        media_type_label(&catalog.media_type),
-                        addon.manifest.name.clone(),
-                        items,
-                    )
+                })
+                .collect();
+            let mut found = Found::default();
+            loop {
+                let answer = answers.next().await;
+                let busy = answer.is_some();
+                if let Some((title, addon, items)) = answer {
+                    found.add(title, addon, items);
                 }
-            }));
-            let found = merge(answers.await);
-            let _ = this.update(cx, |this, cx| {
-                this.found = Some(found);
-                cx.notify();
-            });
+                if busy && found.sections.is_empty() {
+                    continue;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.found = Some(found.clone());
+                    this.busy = busy;
+                    cx.notify();
+                });
+                if !busy {
+                    return;
+                }
+            }
         });
     }
 
-    fn header(&self) -> Div {
+    fn header(&self, cx: &App) -> Div {
         let description = match &self.found {
-            Some(Found { titles: 1, .. }) => "1 title from your add-ons".into(),
-            Some(found) => format!("{} titles from your add-ons", found.titles),
-            None => "Searching your add-ons…".into(),
+            Some(found) if !self.busy => match found.titles.len() {
+                1 => "1 title from your add-ons".into(),
+                count => format!("{count} titles from your add-ons"),
+            },
+            _ => "Searching your add-ons…".into(),
         };
         let failed = self.found.as_ref().map_or(0, |found| found.failed);
         let unavailable = (failed > 0).then(|| {
@@ -152,7 +181,7 @@ impl Search {
                 .child(icon("circle-alert", px(14.)).text_color(theme::amber_300()))
                 .child(format!("{} unavailable", sources(failed)))
         });
-        let title = format!("Results for “{}”", self.query);
+        let title = format!("Results for “{}”", self.field.read(cx).text().trim());
         page::header(title, description, div().children(unavailable))
     }
 
@@ -165,12 +194,13 @@ impl Search {
                 "Install or enable an add-on that exposes a catalog with search support.",
             );
         }
-        let Some(found) = &self.found else {
+        let found = self.found.as_ref();
+        let Some(found) = found.filter(|found| !self.busy || !found.sections.is_empty()) else {
             // Nothing is searched for until there is more than spaces.
-            return if self.query.is_empty() {
-                div()
-            } else {
+            return if self.busy {
                 page::loading("Searching your add-ons…")
+            } else {
+                div()
             };
         };
         if found.sections.is_empty() {
@@ -221,7 +251,7 @@ impl Render for Search {
             .track_scroll(&self.scroll)
             .px(px(PADDING))
             .pt(px(page::TOP))
-            .child(self.header())
+            .child(self.header(cx))
             .child(self.results(window, cx));
         scrollbar("search-scrollbar", &self.scroll, page, window, cx).size_full()
     }
@@ -246,29 +276,23 @@ fn is_searchable(catalog: &CatalogDescriptor) -> bool {
         && (extras.iter()).all(|extra| !extra.is_required || extra.name == "search")
 }
 
-/// Takes a label, an add-on and its answer for each source. A title that
-/// several sources know is listed under the first of them.
-fn merge(answers: Vec<(String, String, Result<Vec<CatalogItem>>)>) -> Found {
-    let (mut failed, mut sections) = (0, Vec::new());
-    let mut seen = HashSet::new();
-    for (title, addon, items) in answers {
+impl Found {
+    /// Adds the answer of one source. A title that several sources know is
+    /// listed under the first of them.
+    fn add(&mut self, title: String, addon: String, items: Result<Vec<CatalogItem>>) {
         let Ok(mut items) = items else {
-            failed += 1;
-            continue;
+            self.failed += 1;
+            return;
         };
+        let seen = &mut self.titles;
         items.retain(|item| seen.insert((item.media_type.clone(), item.id.clone())));
         if !items.is_empty() {
-            sections.push(Section {
+            self.sections.push(Section {
                 title,
                 addon,
                 items,
             });
         }
-    }
-    Found {
-        titles: seen.len(),
-        failed,
-        sections,
     }
 }
 
@@ -306,14 +330,13 @@ mod tests {
             background: None,
             description: None,
         };
-        let answer = |addon: &str, items| ("Movies".to_owned(), addon.to_owned(), items);
-        let found = merge(vec![
-            answer("first", Ok(vec![title("a")])),
-            answer("broken", Err(anyhow::anyhow!("offline"))),
-            answer("copy", Ok(vec![title("a")])),
-            answer("second", Ok(vec![title("a"), title("b")])),
-        ]);
-        assert_eq!((found.titles, found.failed), (2, 1));
+        let mut found = Found::default();
+        let mut answer = |addon: &str, items| found.add("Movies".into(), addon.into(), items);
+        answer("first", Ok(vec![title("a")]));
+        answer("broken", Err(anyhow::anyhow!("offline")));
+        answer("copy", Ok(vec![title("a")]));
+        answer("second", Ok(vec![title("a"), title("b")]));
+        assert_eq!((found.titles.len(), found.failed), (2, 1));
         let sections: Vec<_> = (found.sections.iter())
             .map(|section| (section.addon.as_str(), section.items[0].id.as_str()))
             .collect();
