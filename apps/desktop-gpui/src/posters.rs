@@ -34,9 +34,12 @@ pub struct OpenTitle {
 /// What a title does once it is open.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Start {
-    /// Lists its episodes or sources.
+    /// Lists its episodes or sources, and never plays by itself.
+    Details,
+    /// Lists its episodes. A movie or an episode plays from its saved source if
+    /// the settings say so.
     Browse,
-    /// Plays the saved source when it is still offered.
+    /// The same, from where it was left, without asking.
     Saved,
     /// Plays whichever source fits best.
     Automatic,
@@ -112,7 +115,11 @@ impl Posters {
                 let posters = cx.entity();
                 let item = QueueItem::new(&details.item, None);
                 let queue = queue::menu_items(&this.queue, item, true, cx);
-                let details = open_item(&posters, "Details", "info", details.clone());
+                let details = OpenTitle {
+                    start: Start::Details,
+                    ..details.clone()
+                };
+                let details = open_item(&posters, "Details", "info", details);
                 let (mark, save) = library_items(&this.library, &for_menu.item, place, cx);
                 let mut items = Vec::new();
                 if place == Place::Library {
