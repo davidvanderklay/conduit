@@ -87,7 +87,7 @@ fn pulse(url: SharedString, (width, height): (f32, f32)) -> impl IntoElement {
         move |indicator, at| {
             let scale = 0.96 + 0.08 * at;
             indicator.opacity(0.72 + 0.28 * at).child(
-                images::logo(url.clone(), (width, height))
+                images::whole(url.clone(), (width, height))
                     .w(px(width * scale))
                     .h(px(height * scale)),
             )

@@ -7,9 +7,10 @@ use crate::api;
 use anyhow::Result;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use gpui::{
-    App, Bounds, Element, ElementId, Global, GlobalElementId, ImageCacheError, ImageSource, Img,
-    InspectorElementId, LayoutId, ObjectFit, Pixels, Point, Refineable as _, RenderImage,
-    SharedString, Style, StyleRefinement, Styled, StyledImage as _, Window, img, px,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Global, GlobalElementId,
+    ImageCacheError, ImageSource, Img, InspectorElementId, LayoutId, ObjectFit, Pixels, Point,
+    Refineable as _, RenderImage, SharedString, Style, StyleRefinement, Styled, StyledImage as _,
+    Window, canvas, div, img, prelude::*, px,
 };
 use image::{DynamicImage, Frame, RgbaImage};
 use std::{
@@ -28,6 +29,9 @@ const LOAD_AHEAD: Pixels = px(1250.);
 
 /// How long a picture's size must hold before it loads again at that size.
 const RESIZE_PAUSE: Duration = Duration::from_millis(150);
+
+/// How long a picture takes to appear once it has loaded.
+const FADE: Duration = Duration::from_millis(220);
 
 /// Pictures of one frame are asked for within this time.
 const ONE_FRAME: Duration = Duration::from_millis(50);
@@ -86,7 +90,8 @@ enum State {
     /// With the same picture at another size, to show meanwhile.
     Loading(Option<Arc<RenderImage>>),
     Failed,
-    Ready(Arc<RenderImage>),
+    /// With when it appeared, unless it took the place of another size.
+    Ready(Arc<RenderImage>, Option<Instant>),
 }
 
 /// An image that fills `width` by `height` logical pixels, cropped to fit. It
@@ -108,7 +113,15 @@ pub fn title_logo(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
     }
 }
 
-/// An image of at most `width` by `height` logical pixels, never cropped.
+/// An image in the middle of `width` by `height` logical pixels, never cropped.
+pub fn whole(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
+    Artwork {
+        fit: Fit::Contain,
+        ..artwork(url, size)
+    }
+}
+
+/// The same for places that show something else when it cannot be loaded.
 pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
     let url = url.into();
     let source = move |window: &mut Window, cx: &mut App| match load(
@@ -119,7 +132,7 @@ pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
     ) {
         State::Loading(other_size) => other_size.map(Ok),
         State::Failed => Some(Err(ImageCacheError::Asset("not available".into()))),
-        State::Ready(image) => Some(Ok(image)),
+        State::Ready(image, _) => Some(Ok(image)),
     };
     // Without a ratio of its own, a tall image grows past the height it is given.
     img(ImageSource::Custom(Arc::new(source)))
@@ -145,13 +158,16 @@ pub struct Artwork {
 }
 
 impl Artwork {
-    pub fn is_ready(&self, cx: &App) -> bool {
-        cx.try_global::<Images>().is_some_and(|images| {
-            let mut entries = images.entries.iter();
-            entries.any(|(key, entry)| {
-                key.url == self.url && key.fit == self.fit && matches!(entry.image, State::Ready(_))
-            })
-        })
+    /// How far it has appeared, from 0 to 1.
+    pub fn shown(&self, cx: &App) -> f32 {
+        let entries = cx.try_global::<Images>().map(|images| &images.entries);
+        let shown = entries.into_iter().flatten().filter_map(|(key, entry)| {
+            let State::Ready(_, since) = entry.image else {
+                return None;
+            };
+            (key.url == self.url && key.fit == self.fit).then(|| faded(since, cx))
+        });
+        shown.fold(0., f32::max)
     }
 
     pub fn failed(&self, cx: &App) -> bool {
@@ -165,6 +181,22 @@ impl Artwork {
     }
 }
 
+fn faded(since: Option<Instant>, cx: &App) -> f32 {
+    match since {
+        Some(since) if !cx.reduce_motion() => {
+            (since.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.)
+        }
+        _ => 1.,
+    }
+}
+
+/// What an `Artwork` paints. Only a `Div` can be translucent.
+pub enum Picture {
+    None,
+    Whole(Arc<RenderImage>),
+    Fading(AnyElement),
+}
+
 impl Styled for Artwork {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
@@ -173,7 +205,7 @@ impl Styled for Artwork {
 
 impl Element for Artwork {
     type RequestLayoutState = Style;
-    type PrepaintState = ();
+    type PrepaintState = Picture;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -199,11 +231,44 @@ impl Element for Artwork {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut Style,
-        _: &mut Window,
-        _: &mut App,
-    ) {
+        bounds: Bounds<Pixels>,
+        style: &mut Style,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Picture {
+        let near = Bounds::new(Point::default(), window.viewport_size()).dilate(LOAD_AHEAD);
+        if !bounds.intersects(&near) {
+            return Picture::None;
+        }
+        let key = Key::new(self.url.clone(), self.size, self.fit, window);
+        let (image, since) = match load(key, false, window, cx) {
+            State::Ready(image, since) => (image, since),
+            State::Loading(Some(other_size)) => (other_size, None),
+            State::Loading(None) | State::Failed => return Picture::None,
+        };
+        // Painting puts it in graphics memory.
+        if !bounds.intersects(&window.content_mask().bounds) {
+            return Picture::None;
+        }
+        let shown = faded(since, cx);
+        if shown == 1. {
+            return Picture::Whole(image);
+        }
+        window.request_animation_frame();
+        let (fit, style) = (self.fit, style.clone());
+        let picture = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| paint(image, fit, &style, bounds, window, cx),
+        );
+        let mut picture = div()
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .opacity(shown)
+            .child(picture.size_full())
+            .into_any_element();
+        let space = bounds.size.map(AvailableSpace::Definite);
+        picture.prepaint_as_root(bounds.origin, space, window, cx);
+        Picture::Fading(picture)
     }
 
     fn paint(
@@ -212,38 +277,42 @@ impl Element for Artwork {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         style: &mut Style,
-        (): &mut (),
+        picture: &mut Picture,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let near = Bounds::new(Point::default(), window.viewport_size()).dilate(LOAD_AHEAD);
-        if !bounds.intersects(&near) {
-            return;
+        match picture {
+            Picture::None => {}
+            Picture::Whole(image) => paint(image.clone(), self.fit, style, bounds, window, cx),
+            Picture::Fading(picture) => picture.paint(window, cx),
         }
-        let key = Key::new(self.url.clone(), self.size, self.fit, window);
-        let (State::Ready(image) | State::Loading(Some(image))) = load(key, false, window, cx)
-        else {
-            return;
-        };
-        // Painting puts it in graphics memory.
-        if !bounds.intersects(&window.content_mask().bounds) {
-            return;
-        }
-        style.paint(bounds, window, cx, |window, _| {
-            let corners = style.corner_radii.to_pixels(window.rem_size());
-            let picture = if self.fit == Fit::Title {
+    }
+}
+
+fn paint(
+    image: Arc<RenderImage>,
+    fit: Fit,
+    style: &Style,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    style.paint(bounds, window, cx, |window, _| {
+        let corners = style.corner_radii.to_pixels(window.rem_size());
+        let picture = match fit {
+            Fit::Cover => ObjectFit::Cover.get_bounds(bounds, image.size(0)),
+            Fit::Contain => ObjectFit::Contain.get_bounds(bounds, image.size(0)),
+            Fit::Title => {
                 let mut picture = ObjectFit::Contain.get_bounds(bounds, image.size(0));
                 picture.origin.x = bounds.left();
                 picture.origin.y = bounds.bottom() - picture.size.height;
                 picture
-            } else {
-                ObjectFit::Cover.get_bounds(bounds, image.size(0))
-            };
-            if let Err(error) = window.paint_image(bounds, picture, corners, image, 0, false) {
-                eprintln!("could not paint {}: {error:#}", self.url);
             }
-        });
-    }
+        };
+        if let Err(error) = window.paint_image(bounds, picture, corners, image, 0, false) {
+            eprintln!("could not paint a picture: {error:#}");
+        }
+    });
 }
 
 impl Key {
@@ -267,7 +336,7 @@ fn load(key: Key, ahead: bool, window: &mut Window, cx: &mut App) -> State {
         return entry.image.clone();
     }
     let other_size = images.entries.iter().find_map(|(other, entry)| {
-        let State::Ready(image) = &entry.image else {
+        let State::Ready(image, _) = &entry.image else {
             return None;
         };
         (other.url == key.url && other.fit == key.fit).then(|| image.clone())
@@ -318,19 +387,20 @@ fn load(key: Key, ahead: bool, window: &mut Window, cx: &mut App) -> State {
 
 fn store(key: Key, result: Result<RgbaImage>, window: &mut Window, cx: &mut App) {
     let images = cx.global_mut::<Images>();
-    let state = match result {
-        Ok(image) => {
-            images.bytes += image.len();
-            State::Ready(Arc::new(RenderImage::new(vec![Frame::new(image)])))
-        }
-        // The placeholder stays. Retrying waits for a restart.
-        Err(error) => {
-            eprintln!("could not load {}: {error:#}", key.url);
-            State::Failed
-        }
-    };
     if let Some(entry) = images.entries.get_mut(&key) {
-        entry.image = state;
+        entry.image = match result {
+            Ok(image) => {
+                images.bytes += image.len();
+                let image = RenderImage::new(vec![Frame::new(image)]);
+                let appears = matches!(entry.image, State::Loading(None));
+                State::Ready(Arc::new(image), appears.then(Instant::now))
+            }
+            // The placeholder stays. Retrying waits for a restart.
+            Err(error) => {
+                eprintln!("could not load {}: {error:#}", key.url);
+                State::Failed
+            }
+        };
     }
 
     let mut dropped = Vec::new();
@@ -338,12 +408,12 @@ fn store(key: Key, result: Result<RgbaImage>, window: &mut Window, cx: &mut App)
         let oldest = images
             .entries
             .iter()
-            .filter(|(_, entry)| matches!(entry.image, State::Ready(_)) && !images.in_use(entry))
+            .filter(|(_, entry)| matches!(entry.image, State::Ready(..)) && !images.in_use(entry))
             .min_by_key(|(_, entry)| entry.last_used)
             .map(|(key, _)| key.clone());
         let Some(oldest) = oldest else { break };
         if let Some(Entry {
-            image: State::Ready(image),
+            image: State::Ready(image, _),
             ..
         }) = images.entries.remove(&oldest)
         {
