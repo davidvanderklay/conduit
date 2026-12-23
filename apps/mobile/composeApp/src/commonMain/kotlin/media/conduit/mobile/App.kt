@@ -2273,10 +2273,13 @@ private fun BoxScope.PlaybackSessionHost(
             if (fullScreen && playbackTransition == null && session.playback.buffering && !initialPlaybackLoad && !presentPlaybackError) {
                 PlayerBufferingOverlay(Modifier.matchParentSize())
             }
-            if (playbackTransition != null || (controlsVisible && !playerOverlayVisible) || pipHandoffVisible) {
+            FadingChrome(
+                playbackTransition != null || (controlsVisible && !playerOverlayVisible) || pipHandoffVisible,
+                Modifier.align(Alignment.TopStart),
+                FadeMillis,
+            ) {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
                         .statusBarsPadding()
                         .padding(top = windowedIpadTopInset())
                         .fillMaxWidth()

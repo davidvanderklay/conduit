@@ -42,10 +42,15 @@ internal const val ScreenFadeMillis = 350
 internal fun <T> fadeSpec(millis: Int = FadeMillis): FiniteAnimationSpec<T> =
     if (LocalReducedMotion.current) snap() else tween(millis)
 
-/** Bars that float over the screens. */
+/** Bars that float over the screens, and the controls over a video, which take [FadeMillis]. */
 @Composable
-internal fun FadingChrome(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn(fadeSpec(ScreenFadeMillis)), exit = fadeOut(fadeSpec(ScreenFadeMillis))) { content() }
+internal fun FadingChrome(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    millis: Int = ScreenFadeMillis,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(fadeSpec(millis)), exit = fadeOut(fadeSpec(millis))) { content() }
 }
 
 /** Lets every picture fade in once it has loaded. One that is still in memory shows at once. */

@@ -19,11 +19,10 @@ class PlayerStateTest {
 
     @Test
     fun centerPlaybackControlHidesDuringSeekBufferingAndSystemPip() {
-        assertTrue(shouldShowCenterPlaybackControl(controlsVisible = true, seeking = false, buffering = false))
-        assertFalse(shouldShowCenterPlaybackControl(controlsVisible = true, seeking = true, buffering = false))
-        assertFalse(shouldShowCenterPlaybackControl(controlsVisible = true, seeking = false, buffering = true))
-        assertFalse(shouldShowCenterPlaybackControl(controlsVisible = true, seeking = false, buffering = false, systemPip = true))
-        assertFalse(shouldShowCenterPlaybackControl(controlsVisible = false, seeking = false, buffering = false))
+        assertTrue(shouldShowCenterPlaybackControl(seeking = false, buffering = false))
+        assertFalse(shouldShowCenterPlaybackControl(seeking = true, buffering = false))
+        assertFalse(shouldShowCenterPlaybackControl(seeking = false, buffering = true))
+        assertFalse(shouldShowCenterPlaybackControl(seeking = false, buffering = false, systemPip = true))
     }
 
     @Test
