@@ -97,9 +97,7 @@ impl Home {
                     });
                     this.rows[index].items = Some(items);
                     this.save(cx);
-                    this.list.splice(index + 1..index + 2, 1);
-                    // The scrollbar needs the height of the new row too.
-                    this.list = this.list.clone().measure_all();
+                    this.list.remeasure_items(index + 1..index + 2);
                     cx.notify();
                 });
             })
@@ -109,7 +107,7 @@ impl Home {
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
         self.continue_cards = continuing::cards(&self.library, cx);
-        self.list.splice(0..1, 1);
+        self.list.remeasure_items(0..1);
         self.save(cx);
         cx.notify();
     }
