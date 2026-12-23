@@ -1,9 +1,10 @@
 //! Posters, which every page that lists titles shows alike.
 
 use crate::{
+    details,
     home::progress_line,
     images::artwork,
-    library::{self, Library},
+    library::{self, Key, Library},
     menu,
     queue::{self, Queue, QueueItem},
     theme::{self, alpha, icon},
@@ -14,13 +15,16 @@ use conduit_core::{
 };
 use gpui::{
     Anchor, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, SharedString, Stateful,
-    div, prelude::*, px,
+    Task, Window, div, prelude::*, px,
 };
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 pub const GAP: f32 = 12.;
 const ROW_GAP: f32 = 24.;
 const TITLE_LINE: f32 = 20.;
+
+/// How long the pointer rests on a title before its page is made ready.
+const REST: Duration = Duration::from_millis(100);
 
 /// A title to open, from any row.
 #[derive(Clone)]
@@ -59,6 +63,8 @@ pub enum Place {
 pub struct Posters {
     queue: Entity<Queue>,
     library: Entity<Library>,
+    /// The title under the pointer, whose page is made ready.
+    ahead: Option<(Key, Task<()>)>,
 }
 
 impl EventEmitter<OpenTitle> for Posters {}
@@ -66,11 +72,49 @@ impl EventEmitter<OpenTitle> for Posters {}
 impl Posters {
     pub fn new(queue: Entity<Queue>, library: Entity<Library>, cx: &mut Context<Self>) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        Self { queue, library }
+        Self {
+            queue,
+            library,
+            ahead: None,
+        }
     }
 
     pub fn queue(&self) -> Entity<Queue> {
         self.queue.clone()
+    }
+
+    /// Loads a title's details and pictures while the pointer rests on it, so
+    /// that its page opens complete.
+    pub fn hover(
+        &mut self,
+        open: &OpenTitle,
+        hovered: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = library::key(&open.item);
+        if !hovered {
+            // The pointer may be on the next title already.
+            self.ahead.take_if(|(ahead, _)| *ahead == key);
+            return;
+        }
+        let open = open.clone();
+        let load = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let details = this.update(cx, |this, cx| {
+                this.library
+                    .update(cx, |library, cx| library.details(&open.item, cx))
+            });
+            let Ok(details) = details else { return };
+            details.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let library = this.library.read(cx);
+                if let Some(meta) = library.meta(&library::key(&open.item)).cloned() {
+                    details::preload(&open, &meta, window, cx);
+                }
+            });
+        });
+        self.ahead = Some((key, load));
     }
 
     /// A poster with its title, and a menu that shows on hover.
@@ -109,6 +153,7 @@ impl Posters {
         let outdated =
             place == Place::Library && library.looked_up(&key) && library.meta(&key).is_none();
         let for_menu = open.clone();
+        let ahead = open.clone();
         let dots = menu_button("menu", "poster").on_click(cx.listener(
             move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
@@ -166,6 +211,9 @@ impl Posters {
             .group("poster")
             .w(px(width))
             .cursor_pointer()
+            .on_hover(cx.listener(move |this, hovered, window, cx| {
+                this.hover(&ahead, *hovered, window, cx);
+            }))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
             .child(with_progress(
                 poster(item, (width, width * 1.5), state),

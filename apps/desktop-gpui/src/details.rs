@@ -2,12 +2,12 @@
 //! right.
 
 use crate::{
-    api::{Addon, WatchProgress, Watching, load_meta},
+    api::{Addon, WatchProgress, Watching},
     discover::BrowseTarget,
     episodes::{EpisodeList, Picked, rail},
     external_player,
     home::progress_line,
-    images::{self, artwork},
+    images,
     library::{self, Library},
     meta::{Meta, Video, display_date, is_released, next_episode, now_ms, today},
     opening::{self, Artwork},
@@ -35,10 +35,14 @@ use gpui::{
     IntoElement, KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div,
     linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 /// The height of a name that leads to another page.
 const CHIP: f32 = 28.;
+
+/// How long the page waits for details and a logo. Until then it does not show
+/// the name, which they would soon replace.
+const PATIENCE: Duration = Duration::from_millis(250);
 
 actions!(details, [Back]);
 
@@ -123,7 +127,16 @@ pub struct Details {
     library: Entity<Library>,
     open: OpenTitle,
     meta: Option<Meta>,
+    /// Progress or details may still change.
     loading: bool,
+    /// `PATIENCE` is over.
+    waited: bool,
+    /// The name was shown before it was known whether there is a logo.
+    late: bool,
+    /// The picture behind the page. It stays until the next one has loaded.
+    backdrop: Option<String>,
+    /// The episode the list was opened at.
+    next: Option<usize>,
     /// This title's progress rows.
     progress: Vec<WatchProgress>,
     queue: Entity<Queue>,
@@ -176,8 +189,13 @@ impl Details {
         })
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
-        cx.observe(&library, |this, _, cx| this.update_progress(cx))
-            .detach();
+        cx.observe(&library, |this, _, cx| {
+            this.update_progress(cx);
+            if this.meta.is_none() {
+                this.show_meta(cx);
+            }
+        })
+        .detach();
         let addons = library.read(cx).addons();
         let mut details = Self {
             focus,
@@ -186,6 +204,10 @@ impl Details {
             open,
             meta: None,
             loading: true,
+            waited: false,
+            late: false,
+            backdrop: None,
+            next: None,
             progress: Vec::new(),
             queue,
             episodes,
@@ -203,43 +225,77 @@ impl Details {
             details.auto_select();
         }
         details.load(cx);
+        if let Some(url) = details.open.item.background.clone() {
+            // The details most likely name the same one.
+            full_size(url, window).preload(window, cx);
+        }
         details
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
         // Another device may have watched on.
-        let refreshed = self.library.update(cx, |library, cx| library.refresh(cx));
-        let (addons, item) = (self.addons.clone(), self.open.item.clone());
+        let (refreshed, found) = self.library.update(cx, |library, cx| {
+            let found = library.details(&self.open.item, cx);
+            (library.refresh(cx), found)
+        });
+        self.update_progress(cx);
+        self.show_meta(cx);
         cx.spawn(async move |this, cx| {
-            let (meta, ()) = futures::join!(load_meta(&addons, &item), refreshed);
+            cx.background_executor().timer(PATIENCE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.waited = true;
+                this.late = !this.is_known();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            futures::join!(refreshed, found);
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
-                this.meta = meta;
                 this.update_progress(cx);
-                let next = this.next_to_watch();
-                let (item, videos) = (this.item(), this.videos());
-                this.episodes
-                    .update(cx, |list, cx| list.set_series(item, videos, next, cx));
-                let videos = this.videos();
-                let mut videos = videos.iter();
-                this.episode = this
-                    .open
-                    .video_id
-                    .as_ref()
-                    .and_then(|id| videos.position(|video| video.core.id == *id));
+                this.show_meta(cx);
                 if this.open.start == Start::Automatic
                     && (!this.is_series() || this.episode.is_some())
                 {
                     this.play_automatically(this.episode, cx);
                 } else if !this.is_series() || this.open.video_id.is_some() {
                     this.load_streams(cx);
-                } else {
+                } else if this.episode.is_none() {
                     this.resume = Resume::Off;
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Shows the details the library has, if any.
+    fn show_meta(&mut self, cx: &mut Context<Self>) {
+        let key = library::key(&self.open.item);
+        let Some(meta) = self.library.read(cx).meta(&key).cloned() else {
+            return;
+        };
+        // An episode may be picked already.
+        let chosen = self.video().map(|video| video.core.id.clone());
+        let chosen = chosen.or_else(|| self.open.video_id.clone());
+        let mut videos = meta.videos.iter();
+        self.episode = chosen.and_then(|id| videos.position(|video| video.core.id == id));
+        let old = self.meta.replace(meta);
+        let (next, videos) = (self.next_to_watch(), self.videos());
+        // The list goes back to its start, so not without a reason.
+        if self.next != next || old.is_none_or(|old| !Arc::ptr_eq(&old.videos, &videos)) {
+            self.next = next;
+            let item = self.item();
+            self.episodes
+                .update(cx, |list, cx| list.set_series(item, videos, next, cx));
+        }
+        cx.notify();
+    }
+
+    /// Whether there is nothing to wait for but progress.
+    fn is_known(&self) -> bool {
+        self.meta.is_some() || !self.loading
     }
 
     /// Looks for the saved source of the current video, if the settings say so.
@@ -286,8 +342,15 @@ impl Details {
 
     /// What the player shows until the video starts.
     pub fn artwork(&self) -> Artwork {
+        if !self.is_known() {
+            return Artwork {
+                pending: true,
+                ..Default::default()
+            };
+        }
         let item = self.item();
         Artwork {
+            pending: false,
             background: item.background,
             logo: self.meta.as_ref().and_then(|meta| meta.logo.clone()),
             poster: item.poster,
@@ -654,7 +717,8 @@ impl Details {
     fn load_streams(&mut self, cx: &mut Context<Self>) {
         self.streams = None;
         self.sources_scroll = ScrollHandle::new();
-        if self.saved_source().is_none() {
+        let clicked = matches!(self.resume, Resume::Finding { clicked: true, .. });
+        if !clicked && self.saved_source().is_none() {
             self.resume = Resume::Off;
         }
         let video_id = self.video_id().to_owned();
@@ -858,7 +922,7 @@ impl Details {
     /// The buttons, and below them what the main one starts.
     fn actions(&self, cx: &mut Context<Self>) -> Div {
         let suggested = self.suggested();
-        let finding = !self.loading && !self.lists_episodes() && self.streams.is_none();
+        let finding = !self.lists_episodes() && self.streams.is_none();
         let resume = self.resume_seconds();
         let play = (finding || suggested.is_some()).then(|| {
             let label = if resume >= 1. {
@@ -1020,15 +1084,22 @@ impl Details {
     fn title_summary(&self, actions: Div, window: &Window, cx: &mut Context<Self>) -> Div {
         let name = self.name().to_owned();
         let logo = self.meta.as_ref().and_then(|meta| meta.logo.clone());
-        let title = match logo.filter(|url| !images::failed(url, cx)) {
-            Some(url) => {
-                let height = f32::from(window.viewport_size().height) * 0.12;
-                div()
-                    .w(px(448.))
-                    .child(images::title_logo(url, (448., height.clamp(56., 112.))))
-            }
-            None => heading(name.clone()),
-        };
+        let logo = logo.map(|url| title_logo(url, window));
+        let logo_failed = logo.as_ref().is_some_and(|logo| logo.failed(cx));
+        let shows_logo = logo.as_ref().is_some_and(|logo| logo.is_ready(cx));
+        let shows_name = !shows_logo && (logo.is_none() || logo_failed || self.waited);
+        // Both take the same space, so that what is below stays in place.
+        let title = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .when(logo.is_some() || self.late, |title| {
+                let (width, height) = logo_size(window);
+                title.min_w(px(width)).min_h(px(height))
+            })
+            .when(shows_name, |title| title.child(heading(name.clone())))
+            .children(logo.map(|logo| logo.absolute().bottom_0().left_0()));
         let title = div().flex().child(
             title
                 .id("title")
@@ -1039,6 +1110,8 @@ impl Details {
             let description = self.open.item.description.clone();
             return div()
                 .child(title)
+                // Holds the line's place.
+                .child(facts().child("\u{a0}"))
                 .child(actions)
                 .children(description.map(paragraph));
         };
@@ -1376,13 +1449,21 @@ impl Render for Details {
                 .on_action(cx.listener(|this, _: &Back, _, cx| this.stop_starting(cx)))
                 .child(opening);
         }
-        let viewport = window.viewport_size();
-        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
-        let backdrop = self
-            .video()
-            .and_then(|video| video.thumbnail.clone())
-            .or_else(|| self.meta.as_ref().and_then(|meta| meta.background.clone()))
-            .or_else(|| self.open.item.background.clone());
+        let width = f32::from(window.viewport_size().width);
+        let backdrop = if self.is_known() {
+            backdrop(self.video(), self.meta.as_ref(), &self.open.item, cx)
+        } else {
+            None
+        };
+        let backdrop = backdrop.map(|url| (full_size(url.clone(), window), url));
+        let former = match &backdrop {
+            Some((picture, url)) if picture.is_ready(cx) => {
+                self.backdrop = Some(url.clone());
+                None
+            }
+            _ => self.backdrop.clone().map(|url| full_size(url, window)),
+        };
+        let backdrops = [former, backdrop.map(|(picture, _)| picture)];
         let shade = |angle, strength, end| {
             div().absolute().inset_0().bg(linear_gradient(
                 angle,
@@ -1390,7 +1471,7 @@ impl Render for Details {
                 linear_color_stop(alpha(theme::zinc_950(), 0.), end),
             ))
         };
-        let rail = if self.loading {
+        let rail = if !self.is_known() {
             div().into_any_element()
         } else if self.lists_episodes() {
             self.episodes.clone().into_any_element()
@@ -1404,12 +1485,7 @@ impl Render for Details {
         }))
         .overflow_hidden()
         .bg(theme::zinc_950())
-        .children(backdrop.map(|url| {
-            artwork(url, (width, height))
-                .absolute()
-                .inset_0()
-                .size_full()
-        }))
+        .children(backdrops.into_iter().flatten())
         .child(shade(90., 0.85, 0.85))
         .child(shade(0., 0.9, 0.85))
         .child(
@@ -1427,7 +1503,9 @@ impl Render for Details {
                         .px(px(20.))
                         // Below the back button.
                         .pt(px(64.))
-                        .child(self.summary(self.actions(cx), window, cx)),
+                        .when(self.is_known() || self.waited, |summary| {
+                            summary.child(self.summary(self.actions(cx), window, cx))
+                        }),
                 )
                 .child(
                     div()
@@ -1449,6 +1527,55 @@ impl Render for Details {
                 .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
         )
     }
+}
+
+/// Asks for the pictures a title's page shows first.
+pub fn preload(open: &OpenTitle, meta: &Meta, window: &mut Window, cx: &mut App) {
+    let mut videos = meta.videos.iter();
+    let video = videos.find(|video| Some(&video.core.id) == open.video_id.as_ref());
+    // An episode may start at once, behind the picture of its series.
+    let backdrops = [video, None].map(|video| backdrop(video, Some(meta), &open.item, cx));
+    for url in backdrops.into_iter().flatten() {
+        full_size(url, window).preload(window, cx);
+    }
+    if let Some(url) = meta.logo.clone() {
+        title_logo(url, window).preload(window, cx);
+    }
+}
+
+/// The picture behind the page: the first one that can be loaded.
+fn backdrop(
+    video: Option<&Video>,
+    meta: Option<&Meta>,
+    item: &CatalogItem,
+    cx: &App,
+) -> Option<String> {
+    let urls = [
+        video.and_then(|video| video.thumbnail.as_ref()),
+        meta.and_then(|meta| meta.background.as_ref()),
+        item.background.as_ref(),
+        meta.and_then(|meta| meta.poster.as_ref()),
+        item.poster.as_ref(),
+    ];
+    let mut urls = urls.into_iter().flatten();
+    urls.find(|url| !images::failed(url, cx)).cloned()
+}
+
+fn full_size(url: String, window: &Window) -> images::Artwork {
+    let viewport = window.viewport_size();
+    images::artwork(url, (viewport.width.into(), viewport.height.into()))
+        .absolute()
+        .inset_0()
+        .size_full()
+}
+
+fn title_logo(url: String, window: &Window) -> images::Artwork {
+    images::title_logo(url, logo_size(window))
+}
+
+fn logo_size(window: &Window) -> (f32, f32) {
+    let height = f32::from(window.viewport_size().height) * 0.12;
+    (448., height.clamp(56., 112.))
 }
 
 /// The add-on whose sources are listed, if not everyone's. The remembered one may

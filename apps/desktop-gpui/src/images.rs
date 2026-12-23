@@ -113,6 +113,7 @@ pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
     let url = url.into();
     let source = move |window: &mut Window, cx: &mut App| match load(
         Key::new(url.clone(), size, Fit::Contain, window),
+        false,
         window,
         cx,
     ) {
@@ -126,7 +127,7 @@ pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
         .aspect_ratio(size.0 / size.1)
 }
 
-/// Whether an image turned out not to be available.
+/// Whether an image turned out not to be available, at any size.
 pub fn failed(url: &str, cx: &App) -> bool {
     cx.try_global::<Images>().is_some_and(|images| {
         let mut entries = images.entries.iter();
@@ -141,6 +142,27 @@ pub struct Artwork {
     size: (f32, f32),
     fit: Fit,
     style: StyleRefinement,
+}
+
+impl Artwork {
+    pub fn is_ready(&self, cx: &App) -> bool {
+        cx.try_global::<Images>().is_some_and(|images| {
+            let mut entries = images.entries.iter();
+            entries.any(|(key, entry)| {
+                key.url == self.url && key.fit == self.fit && matches!(entry.image, State::Ready(_))
+            })
+        })
+    }
+
+    pub fn failed(&self, cx: &App) -> bool {
+        failed(&self.url, cx)
+    }
+
+    /// Loads it before it is shown.
+    pub fn preload(self, window: &mut Window, cx: &mut App) {
+        let key = Key::new(self.url, self.size, self.fit, window);
+        load(key, true, window, cx);
+    }
 }
 
 impl Styled for Artwork {
@@ -199,7 +221,8 @@ impl Element for Artwork {
             return;
         }
         let key = Key::new(self.url.clone(), self.size, self.fit, window);
-        let (State::Ready(image) | State::Loading(Some(image))) = load(key, window, cx) else {
+        let (State::Ready(image) | State::Loading(Some(image))) = load(key, false, window, cx)
+        else {
             return;
         };
         // Painting puts it in graphics memory.
@@ -234,7 +257,8 @@ impl Key {
     }
 }
 
-fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
+/// `ahead` is for a picture that is not on screen yet.
+fn load(key: Key, ahead: bool, window: &mut Window, cx: &mut App) -> State {
     let images = cx.default_global::<Images>();
     let now = Instant::now();
     images.last_used = now;
@@ -248,7 +272,7 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
         };
         (other.url == key.url && other.fit == key.fit).then(|| image.clone())
     });
-    let resizing = other_size.is_some();
+    let resizing = other_size.is_some() && !ahead;
     let state = State::Loading(other_size);
     let entry = Entry {
         image: state.clone(),
@@ -256,7 +280,6 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
     };
     images.entries.insert(key.clone(), entry);
 
-    let view = window.current_view();
     window
         .spawn(cx, async move |cx| {
             if resizing {
@@ -285,7 +308,8 @@ fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
             let result = result.await;
             let _ = cx.update(|window, cx| {
                 store(key, result, window, cx);
-                cx.notify(view);
+                // Another view than the first may show it by now.
+                window.refresh();
             });
         })
         .detach();

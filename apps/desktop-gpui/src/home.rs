@@ -118,6 +118,7 @@ impl Home {
         let cards = shown.clone().map(|index| {
             let card = &self.continue_cards[index];
             let open = card.open.clone();
+            let ahead = open.clone();
             let dots = menu_button(("continue-menu", index), "continue-card")
                 .absolute()
                 .right(px(8.))
@@ -132,6 +133,11 @@ impl Home {
             continuing::card_view(index, card, cx)
                 .mr(px(GAP))
                 .group("continue-card")
+                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                    this.posters.update(cx, |posters, cx| {
+                        posters.hover(&ahead, *hovered, window, cx);
+                    });
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.posters.update(cx, |_, cx| cx.emit(open.clone()));
                 }))

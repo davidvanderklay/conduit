@@ -358,6 +358,7 @@ impl ContinuePage {
     fn poster(&self, index: usize, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let card = &self.cards[index];
         let open = card.open.clone();
+        let ahead = open.clone();
         let dots = menu_button("menu", "poster").on_click(cx.listener(
             move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
@@ -384,6 +385,11 @@ impl ContinuePage {
             badge,
         )
         .id(index)
+        .on_hover(cx.listener(move |this, hovered, window, cx| {
+            this.posters.update(cx, |posters, cx| {
+                posters.hover(&ahead, *hovered, window, cx);
+            });
+        }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.posters.update(cx, |_, cx| cx.emit(open.clone()));
         }))
