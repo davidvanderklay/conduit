@@ -14,6 +14,8 @@ use std::time::Duration;
 /// Addresses of a title's pictures.
 #[derive(Debug, Clone, Default)]
 pub struct Artwork {
+    /// They are not known yet, so nothing stands in for them.
+    pub pending: bool,
     pub background: Option<String>,
     pub logo: Option<String>,
     pub poster: Option<String>,
@@ -31,6 +33,7 @@ pub fn page(artwork: &Artwork, title: &str, window: &Window, cx: &App) -> Div {
         background,
         logo,
         poster,
+        ..
     } = artwork;
     let backdrop = first([background, poster, &None]);
     let indicator = first([logo, poster, background]);
@@ -43,6 +46,7 @@ pub fn page(artwork: &Artwork, title: &str, window: &Window, cx: &App) -> Div {
         .child(layer().bg(alpha(theme::black(), 0.65)))
         .child(match indicator {
             Some(url) => center.child(pulse(url.into(), ((width * 0.28).min(240.), 100.))),
+            None if artwork.pending => center,
             None => center.child(
                 div()
                     .w(px((width * 0.8).min(512.)))

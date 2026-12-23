@@ -13,8 +13,8 @@ use conduit_core::{
     CatalogItem,
     media::{self, PosterWatchState, eligible_watch_videos, poster_watch_state},
 };
-use futures::StreamExt as _;
-use gpui::{Context, Entity, SharedString, Task};
+use futures::{StreamExt as _, channel::oneshot};
+use gpui::{AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -67,8 +67,8 @@ pub struct Library {
     busy: HashSet<Key>,
     metas: HashMap<Key, Known>,
     wanted: VecDeque<CatalogItem>,
-    /// Titles in `wanted` or being looked up.
-    requested: HashSet<Key>,
+    /// Titles in `wanted` or being looked up, and who waits for them.
+    requested: HashMap<Key, Vec<oneshot::Sender<()>>>,
     lookups: usize,
 }
 
@@ -95,7 +95,7 @@ impl Library {
             busy: HashSet::new(),
             metas: HashMap::new(),
             wanted: VecDeque::new(),
-            requested: HashSet::new(),
+            requested: HashMap::new(),
             lookups: 0,
         };
         library.refresh(cx).detach();
@@ -192,9 +192,10 @@ impl Library {
         let known = self.metas.get(&key).is_some_and(|known| {
             known.at.elapsed() < if known.meta.is_some() { FRESH } else { RETRY }
         });
-        if known || !self.requested.insert(key) {
+        if known || self.requested.contains_key(&key) {
             return;
         }
+        self.requested.insert(key, Vec::new());
         self.wanted.push_back(item.clone());
         if self.lookups == AT_ONCE {
             return;
@@ -210,19 +211,35 @@ impl Library {
                 let Ok(Some((item, addons))) = next else {
                     return;
                 };
-                let meta = load_meta(&addons, &item).await;
-                let _ = this.update(cx, |this, cx| {
-                    let key = self::key(&item);
-                    this.requested.remove(&key);
-                    // An add-on that fails now may have answered before.
-                    let old = this.metas.remove(&key).and_then(|known| known.meta);
-                    let (meta, at) = (meta.or(old), Instant::now());
-                    this.metas.insert(key, Known { meta, at });
-                    cx.notify();
-                });
+                look_up(&this, &addons, item, cx).await;
             }
         })
         .detach();
+    }
+
+    /// Looks up the details of one title at once, unless they are known.
+    /// Resolves when there is an answer.
+    pub fn details(&mut self, item: &CatalogItem, cx: &mut Context<Self>) -> Task<()> {
+        let key = key(item);
+        let known = self.metas.get(&key);
+        if known.is_some_and(|known| known.meta.is_some() && known.at.elapsed() < FRESH) {
+            return Task::ready(());
+        }
+        let queued = self.wanted.iter().position(|other| self::key(other) == key);
+        if let Some(place) = queued {
+            self.wanted.remove(place);
+        }
+        let start = queued.is_some() || !self.requested.contains_key(&key);
+        let (answered, answer) = oneshot::channel();
+        self.requested.entry(key).or_default().push(answered);
+        if start {
+            let (addons, item) = (self.addons.clone(), item.clone());
+            cx.spawn(async move |this, cx| look_up(&this, &addons, item, cx).await)
+                .detach();
+        }
+        cx.background_executor().spawn(async move {
+            let _ = answer.await;
+        })
     }
 
     /// The badge on a poster. A series is complete only once its details are
@@ -459,6 +476,24 @@ pub fn released_videos(videos: &[Video], season: Option<i32>) -> Vec<Video> {
     let core: Vec<_> = videos.iter().map(|video| video.core.clone()).collect();
     let released = eligible_watch_videos(&core, season, now_ms()).into_iter();
     released.map(|index| videos[index].clone()).collect()
+}
+
+async fn look_up(
+    library: &WeakEntity<Library>,
+    addons: &[Addon],
+    item: CatalogItem,
+    cx: &mut AsyncApp,
+) {
+    let meta = load_meta(addons, &item).await;
+    let _ = library.update(cx, |library, cx| {
+        let key = key(&item);
+        // An add-on that fails now may have answered before.
+        let old = library.metas.remove(&key).and_then(|known| known.meta);
+        let (meta, at) = (meta.or(old), Instant::now());
+        library.requested.remove(&key);
+        library.metas.insert(key, Known { meta, at });
+        cx.notify();
+    });
 }
 
 /// A movie is its own only video.
