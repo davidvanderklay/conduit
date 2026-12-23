@@ -53,6 +53,21 @@ class ProfileSyncRepositoryTest {
     }
 
     @Test
+    fun homeRowsAreKeptUntilTheProfileIsCleared() {
+        val repository = ProfileSyncRepository(profileApi(), MemorySecureStore())
+        val row = HomeCatalog("a:movie:top", "Top", List(40) { CatalogItem("tt$it", "movie", "Title $it") }, "a", "movie", "top")
+        assertNull(repository.cachedHome("p1"))
+
+        val pictures = mapOf("movie:tt1" to "https://images.test/tt1.jpg")
+        repository.saveHome("p1", SavedHome(listOf(row.copy(key = "empty", items = emptyList()), row), pictures))
+        assertEquals(SavedHome(listOf(row.copy(items = row.items.take(15))), pictures), repository.cachedHome("p1"))
+        assertNull(repository.cachedHome("p2"))
+
+        repository.clear("p1")
+        assertNull(repository.cachedHome("p1"))
+    }
+
+    @Test
     fun progressFailureStillLoadsAddons() = runTest {
         val repository = ProfileSyncRepository(profileApi(), MemorySecureStore())
 

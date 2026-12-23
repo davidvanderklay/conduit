@@ -1,5 +1,6 @@
 package media.conduit.mobile.account
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
@@ -174,6 +175,21 @@ class ProfileSyncRepository(
         }
     }
 
+    /** The Home rows of the last launch. They are stored securely because a poster address can hold a private key. */
+    fun cachedHome(profileId: String): SavedHome? = secureStore.get(homeKey(profileId))
+        ?.let { runCatching { json.decodeFromString<SavedHome>(it) }.getOrNull() }
+        ?.takeIf { it.rows.isNotEmpty() }
+
+    /** Keeps what the first screens of Home need until its rows have loaded. Best effort, like [save]. */
+    fun saveHome(profileId: String, home: SavedHome) {
+        try {
+            val first = home.rows.filter { it.items.isNotEmpty() }.take(CachedHomeRows).map { it.copy(items = it.items.take(CachedHomeItems)) }
+            secureStore.put(homeKey(profileId), json.encodeToString(home.copy(rows = first)))
+        } catch (cause: Exception) {
+            logFailure("home", cause)
+        }
+    }
+
     private fun logFailure(phase: String, cause: Throwable) {
         // Other messages can quote response bodies, which hold private add-on URLs.
         val detail = when (cause) {
@@ -196,13 +212,22 @@ class ProfileSyncRepository(
     fun clear(profileId: String) {
         secureStore.remove(cacheKey(profileId))
         secureStore.remove(timestampKey(profileId))
+        secureStore.remove(homeKey(profileId))
         clearPendingQueue(profileId)
     }
 
+    private fun homeKey(profileId: String) = "profile.home.v1.${scope.length}:$scope.$profileId"
     private fun cacheKey(profileId: String) = "profile.snapshot.v2.${scope.length}:$scope.$profileId"
     private fun timestampKey(profileId: String) = "profile.snapshot.time.v1.${scope.length}:$scope.$profileId"
     private fun pendingQueueKey(profileId: String) = "profile.queue.pending.v2.${scope.length}:$scope.$profileId"
 }
+
+/** The Home rows of the last launch, and the wide picture of each Continue Watching title. */
+@Serializable
+data class SavedHome(val rows: List<HomeCatalog>, val pictures: Map<String, String> = emptyMap())
+
+private const val CachedHomeRows = 8
+private const val CachedHomeItems = 15
 
 internal fun profileCacheScope(baseUrl: String, accountId: String): String =
     "${baseUrl.length}:$baseUrl${accountId.length}:$accountId"

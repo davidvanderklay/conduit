@@ -461,6 +461,14 @@ class ConduitApiTest {
         val results = api.loadHomeCatalogs(listOf(addon)).toList()
         assertTrue(results.all { result -> result.catalogs.map { it.catalogId } == listOf("slow") })
         assertEquals(1, results.last().failedRequests)
+
+        // Rows from before are there at once in their saved order, and one that fails keeps its titles.
+        fun old(id: String) = HomeCatalog("fixture:movie:$id", id, listOf(CatalogItem("tt0", "movie", "Old")), "a1", "movie", id)
+        val reload = api.loadHomeCatalogs(listOf(addon), previous = listOf(old("slow"), old("broken"))).toList()
+        assertTrue(reload.all { result -> result.catalogs.map { it.catalogId } == listOf("broken", "slow") })
+        assertEquals(listOf("Old", "Old"), reload.first().catalogs.map { it.items.single().name })
+        assertEquals(listOf("Old", "New"), reload.last().catalogs.map { it.items.single().name })
+        assertEquals(1, reload.last().failedRequests)
     }
 
     @Test
