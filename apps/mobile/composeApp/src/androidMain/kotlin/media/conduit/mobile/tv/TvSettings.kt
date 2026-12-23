@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -92,6 +93,7 @@ import media.conduit.mobile.languagePreferenceOptions
 import media.conduit.mobile.licenseNotices
 import media.conduit.mobile.normalizeManifestUrl
 import media.conduit.mobile.profileColor
+import media.conduit.mobile.slideInOrder
 
 /** How often the add-ons page looks for changes made on a phone. */
 private const val AddonRefreshMs = 10_000L
@@ -629,10 +631,10 @@ private fun TvHomeRows(model: TvShellModel) {
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp)) }
         if (rows.isEmpty()) Text("No enabled add-on offers home catalogs.", color = TvColors.Muted, modifier = Modifier.padding(14.dp))
-        rows.forEachIndexed { index, row ->
+        LookaheadScope { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { rows.forEachIndexed { index, row ->
             // Keyed so focus follows a row when it moves.
             key(row.key) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.slideInOrder(this@LookaheadScope), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TvFocusable(
                         onClick = { rows = rows.map { if (it.key == row.key) it.copy(enabled = !it.enabled) else it } },
                         modifier = Modifier.weight(1f),
@@ -656,7 +658,7 @@ private fun TvHomeRows(model: TvShellModel) {
                     TvIconButton(Icons.Rounded.Edit, "Rename ${row.title}", size = 38.dp, onClick = { renaming = row })
                 }
             }
-        }
+        } } }
     }
     renaming?.let { target ->
         TvRenameDialog(

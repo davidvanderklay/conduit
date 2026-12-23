@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -289,7 +290,8 @@ internal fun TvEpisodeList(
     val episodes = remember(videos, selectedSeason) {
         videos.filter { it.season == selectedSeason }.sortedBy { it.episode ?: 0 }
     }
-    val listState = rememberLazyListState()
+    // Another season starts at its first episode.
+    val listState = key(selectedSeason) { rememberLazyListState() }
     LaunchedEffect(episodes, scrollToVideoId) {
         val target = episodes.indexOfFirst { it.id == scrollToVideoId }
         if (target > 0) listState.scrollToItem(target)
