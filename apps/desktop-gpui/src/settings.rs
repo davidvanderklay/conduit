@@ -51,6 +51,9 @@ pub enum SettingsEvent {
     /// The open profile's rows on Home changed.
     HomeRows(Vec<HomeRowSetting>),
     AddOns,
+    Updates,
+    /// Shows this page now. The next visit starts there.
+    Turned(Page),
     /// A tracking service brought history and library changes.
     Synced,
     /// The profile got new add-ons, library entries and history.
@@ -59,7 +62,7 @@ pub enum SettingsEvent {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page {
+pub enum Page {
     Profile,
     Account,
     Appearance,
@@ -67,6 +70,8 @@ enum Page {
     Playback,
     Integrations,
     Data,
+    /// Has a place of its own in the sidebar.
+    Updates,
     About,
     Advanced,
 }
@@ -82,7 +87,7 @@ struct Entry {
 }
 
 /// In order, with the entries of a group next to each other.
-const ENTRIES: [Entry; 9] = [
+const ENTRIES: [Entry; 10] = [
     Entry {
         page: Page::Profile,
         group: "Account",
@@ -139,6 +144,14 @@ const ENTRIES: [Entry; 9] = [
         description: "Import, export, and portability",
         keywords: "backup transfer json library history migrate stremio nuvio",
         icon: "database",
+    },
+    Entry {
+        page: Page::Updates,
+        group: "About",
+        title: "Updates",
+        description: "Client and server versions",
+        keywords: "stable nightly release version update",
+        icon: "download",
     },
     Entry {
         page: Page::About,
@@ -205,6 +218,8 @@ impl SettingsPage {
         accounts: Arc<Accounts>,
         profile: Arc<Profile>,
         addons: Arc<[Addon]>,
+        first: Page,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextField::new("", "Search settings", Kind::Search, cx).compact());
@@ -214,14 +229,14 @@ impl SettingsPage {
             accounts,
             profile,
             addons,
-            page: Page::Profile,
+            page: first,
             content: Content::Plain,
             search,
             dragging: None,
             saved: None,
             scroll: ScrollHandle::new(),
         };
-        page.content = Content::Profile(page.profile_settings(cx));
+        page.open(first, window, cx);
         page
     }
 
@@ -238,6 +253,10 @@ impl SettingsPage {
     }
 
     fn open(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if page == Page::Updates {
+            return cx.emit(SettingsEvent::Updates);
+        }
+        cx.emit(SettingsEvent::Turned(page));
         self.page = page;
         self.scroll = ScrollHandle::new();
         let (api, this) = (self.api.clone(), cx.weak_entity());

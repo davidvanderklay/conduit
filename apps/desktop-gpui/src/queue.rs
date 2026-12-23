@@ -88,6 +88,8 @@ impl QueueItem {
 pub struct UpNext {
     /// Tells two of these apart.
     pub video_id: String,
+    /// From the queue, and not the next episode.
+    pub queued: bool,
     pub heading: String,
     pub title: String,
     pub detail: Option<String>,
@@ -95,12 +97,22 @@ pub struct UpNext {
 }
 
 impl UpNext {
+    /// Names the button that plays it.
+    pub fn label(&self) -> String {
+        match &self.detail {
+            _ if self.queued => format!("Up next: {}", self.title),
+            Some(detail) => format!("Next episode: {detail}"),
+            None => "Next episode".into(),
+        }
+    }
+
     pub fn queued(item: &QueueItem) -> Self {
         let movie = item.media_type == "movie";
         let title = item.video_title.as_ref().filter(|_| !movie);
         let detail = [Some(item.name.clone()), item.episode_label()];
         Self {
             video_id: item.video_id.clone(),
+            queued: true,
             heading: "Up next".into(),
             title: title.unwrap_or(&item.name).clone(),
             detail: (!movie).then(|| detail.into_iter().flatten().collect::<Vec<_>>().join(" · ")),
@@ -111,6 +123,7 @@ impl UpNext {
     pub fn episode(series: &str, video: &Video) -> Self {
         Self {
             video_id: video.core.id.clone(),
+            queued: false,
             heading: format!("Next on {series}"),
             title: video.title.clone(),
             detail: Some(video.label()),
@@ -472,6 +485,7 @@ mod tests {
         assert_eq!(episode.title, "Pilot");
         assert_eq!(episode.detail.as_deref(), Some("Show · S1 E1"));
         let movie = UpNext::queued(&second);
+        assert_eq!(movie.label(), "Up next: Movie");
         assert_eq!((movie.title.as_str(), movie.detail), ("Movie", None));
     }
 }

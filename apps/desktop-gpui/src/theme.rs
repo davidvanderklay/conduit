@@ -129,7 +129,7 @@ pub fn destructive_button(id: impl Into<ElementId>, label: impl IntoElement) -> 
         .child(label)
 }
 
-struct Tip(&'static str);
+struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -144,13 +144,14 @@ impl Render for Tip {
             .text_size(px(12.))
             .line_height(px(16.))
             .text_color(zinc_200())
-            .child(self.0)
+            .child(self.0.clone())
     }
 }
 
 /// Names a button that only has an icon.
-pub fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, cx| cx.new(|_| Tip(text)).into()
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
 
 /// Makes one of the buttons above smaller.
@@ -320,6 +321,7 @@ icons![
     "search",
     "server",
     "settings",
+    "shield",
     "shield-check",
     "skip-forward",
     "sliders-horizontal",

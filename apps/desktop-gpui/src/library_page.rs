@@ -45,10 +45,13 @@ pub struct LibraryPage {
     scroll: ScrollHandle,
 }
 
-/// The empty library offers to look for titles.
-pub struct Browse;
+/// What the empty library offers.
+pub enum LibraryEvent {
+    Browse,
+    Import,
+}
 
-impl EventEmitter<Browse> for LibraryPage {}
+impl EventEmitter<LibraryEvent> for LibraryPage {}
 
 impl LibraryPage {
     pub fn new(library: Entity<Library>, posters: Entity<Posters>, cx: &mut Context<Self>) -> Self {
@@ -183,9 +186,18 @@ impl Render for LibraryPage {
                 "Titles you add to your library show up here.",
             )
             .child(
-                theme::button("browse-titles", "Browse titles")
+                div()
                     .mt(px(20.))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Browse))),
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        theme::button("browse-titles", "Browse titles")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Browse))),
+                    )
+                    .child(
+                        theme::secondary_button("import-titles", "Import from Stremio or Nuvio")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Import))),
+                    ),
             ),
             Some(items) => {
                 let width = page::width(&self.scroll, window, cx);
