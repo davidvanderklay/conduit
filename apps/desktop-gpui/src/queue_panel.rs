@@ -6,11 +6,12 @@ use crate::{
     queue::{Action, Queue, QueueItem, moved},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use gpui::{
     App, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Rgba,
-    ScrollHandle, SharedString, Window, actions, canvas, div, prelude::*, px, relative,
+    ScrollHandle, SharedString, Window, actions, canvas, div, prelude::*, relative,
 };
 
 actions!(queue, [Close]);
@@ -86,7 +87,7 @@ impl QueuePanel {
         let Some(drag) = &mut self.drag else { return };
         let (height, gap) = self.style.row_size();
         let items = self.queue.read(cx).items();
-        let rows = (f32::from(y - drag.start) / (height + gap)).round() as isize;
+        let rows = (units(y - drag.start) / (height + gap)).round() as isize;
         let last = items.len().saturating_sub(1);
         drag.to = drag.from.saturating_add_signed(rows).min(last);
         if done {

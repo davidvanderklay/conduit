@@ -8,10 +8,11 @@ use crate::{
     page::{card, section},
     profiles::{AvatarPicker, add_button, avatar, is_web_address},
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, SharedString, Stateful, WeakEntity, Window,
-    div, prelude::*, px,
+    div, prelude::*,
 };
 use serde_json::json;
 use std::sync::Arc;

@@ -5,10 +5,11 @@ use crate::{
     focus::Press as _,
     input::{Kind, Submitted, TextField},
     theme::{self, icon},
+    zoom::px,
 };
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Task, Window, div, prelude::*, px,
+    Task, Window, div, prelude::*,
 };
 
 pub enum HouseholdEvent {

@@ -12,11 +12,12 @@ use crate::{
     prompt,
     scrollbar::scrollbar,
     theme::{self, icon},
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, IntoElement, Render, ScrollHandle, SharedString,
-    Window, div, prelude::*, px,
+    Window, div, prelude::*,
 };
 use serde_json::{Value, json};
 use std::{future::Future, sync::Arc};

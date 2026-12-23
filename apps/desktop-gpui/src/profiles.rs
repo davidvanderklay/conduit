@@ -12,12 +12,13 @@ use crate::{
     scrollbar::scrollbar,
     store,
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use anyhow::{Result, bail};
 use gpui::{
     App, Background, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseButton, Render, Rgba, ScrollHandle, SharedString, Stateful, Window, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
+    linear_color_stop, linear_gradient, point, prelude::*, rgb,
 };
 use std::sync::Arc;
 
@@ -158,6 +159,8 @@ pub struct ProfileMenu {
     error: Option<SharedString>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Of the menu itself, around the list.
+    menu_scroll: ScrollHandle,
 }
 
 impl EventEmitter<MenuEvent> for ProfileMenu {}
@@ -172,6 +175,7 @@ impl ProfileMenu {
             error: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            menu_scroll: ScrollHandle::new(),
         }
     }
 
@@ -276,6 +280,7 @@ impl Focusable for ProfileMenu {
 impl Render for ProfileMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         focus::modal(&self.focus, cx);
+        focus::scrolls_down(&self.menu_scroll, cx);
         let profiles = &self.accounts.profiles;
         let others = profiles.iter().filter(|p| p.id != self.active.id);
         let short: Vec<_> = std::iter::once(&*self.active)
@@ -289,7 +294,7 @@ impl Render for ProfileMenu {
             short
         };
         // Leaves room for the rest of the menu in a short window.
-        let room = f32::from(window.viewport_size().height) - 420.;
+        let room = units(window.viewport_size().height) - 420.;
         let height = (listed.len() as f32 * ROW).min(room.clamp(ROW, 320.));
         let rows: Vec<_> = listed.iter().map(|p| self.row(p, cx)).collect();
         let rows = div()
@@ -371,10 +376,15 @@ impl Render for ProfileMenu {
                 .on_press(cx.listener(move |_, _, _, cx| cx.emit(event())))
         };
         div()
+            .id("profile-menu")
             .key_context("Menu")
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(MenuEvent::Close)))
             .occlude()
+            // Zoomed in, it can be taller than the window.
+            .max_h_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll)
             .w(px(288.))
             .p(px(8.))
             .rounded(px(24.))

@@ -5,10 +5,11 @@ use crate::{
     focus::{self, Press as _},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use gpui::{
     Anchor, App, Context, Div, FocusHandle, Global, KeyBinding, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, Window, actions, anchored, div, prelude::*, px,
+    ScrollHandle, SharedString, Window, actions, anchored, div, prelude::*,
 };
 use std::rc::Rc;
 
@@ -192,7 +193,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<Div> {
     let height = menu.items.len() as f32 * ROW + 12.;
     let height = height
         .min(MAX_HEIGHT)
-        .min(f32::from(window.viewport_size().height) * 0.7);
+        .min(units(window.viewport_size().height) * 0.7);
     let rows = div()
         .id("menu")
         .size_full()

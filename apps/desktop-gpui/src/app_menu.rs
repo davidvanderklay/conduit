@@ -1,6 +1,7 @@
 //! The menu bar of macOS. Without one, Cmd+Q and Cmd+W do nothing.
 
 use crate::input::{Copy, Cut, Paste, SelectAll};
+use crate::zoom::{ResetZoom, ZoomIn, ZoomOut};
 use gpui::{Action, App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 
 actions!(
@@ -17,7 +18,8 @@ actions!(
     ]
 );
 
-/// Call this after `input::bind_keys`: the menu shows the keys it finds.
+/// Call this after `input::bind_keys` and `zoom::bind_keys`: the menu shows the
+/// keys it finds.
 pub fn install(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -50,6 +52,11 @@ pub fn install(cx: &mut App) {
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         // macOS adds the entry for full screen.
+        Menu::new("View").items([
+            MenuItem::action("Actual Size", ResetZoom),
+            MenuItem::action("Zoom In", ZoomIn),
+            MenuItem::action("Zoom Out", ZoomOut),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("Close", CloseWindow),
             MenuItem::action("Minimize", Minimize),

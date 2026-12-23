@@ -9,6 +9,7 @@ use crate::{
     menu,
     queue::{self, Queue, QueueItem},
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use conduit_core::{
     CatalogItem,
@@ -16,7 +17,7 @@ use conduit_core::{
 };
 use gpui::{
     Anchor, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, SharedString, Stateful,
-    Task, Window, div, prelude::*, px,
+    Task, Window, div, prelude::*,
 };
 use std::{ops::Range, time::Duration};
 

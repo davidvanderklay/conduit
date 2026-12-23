@@ -9,8 +9,9 @@ use crate::{
     preferences,
     queue::UpNext,
     theme::{self, alpha, icon},
+    zoom::px,
 };
-use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*, px};
+use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*};
 use std::{
     sync::atomic::{AtomicU32, Ordering::Relaxed},
     time::Duration,

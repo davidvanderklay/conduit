@@ -4,13 +4,14 @@
 //! away. A poster wall needs downscaling and a memory limit.
 
 use crate::api;
+use crate::zoom::px;
 use anyhow::Result;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Global, GlobalElementId,
     ImageCacheError, ImageSource, Img, InspectorElementId, LayoutId, ObjectFit, Pixels, Point,
     Refineable as _, RenderImage, SharedString, Style, StyleRefinement, Styled, StyledImage as _,
-    Window, canvas, div, img, prelude::*, px,
+    Window, canvas, div, img, prelude::*,
 };
 use image::{DynamicImage, Frame, RgbaImage};
 use std::{
@@ -25,7 +26,7 @@ const MEMORY_LIMIT: usize = 96 << 20;
 
 /// How far outside the window artwork loads, so that it is there when scrolled
 /// to. Browsers use the same distance for lazy images.
-const LOAD_AHEAD: Pixels = px(1250.);
+const LOAD_AHEAD: f32 = 1250.;
 
 /// How long a picture's size must hold before it loads again at that size.
 const RESIZE_PAUSE: Duration = Duration::from_millis(150);
@@ -237,7 +238,7 @@ impl Element for Artwork {
         window: &mut Window,
         cx: &mut App,
     ) -> Picture {
-        let near = Bounds::new(Point::default(), window.viewport_size()).dilate(LOAD_AHEAD);
+        let near = Bounds::new(Point::default(), window.viewport_size()).dilate(px(LOAD_AHEAD));
         if !bounds.intersects(&near) {
             return Picture::None;
         }
@@ -318,7 +319,7 @@ fn paint(
 
 impl Key {
     fn new(url: SharedString, size: (f32, f32), fit: Fit, window: &Window) -> Self {
-        let pixels = |length: f32| (length * window.scale_factor()).round() as u32;
+        let pixels = |length: f32| (f32::from(px(length)) * window.scale_factor()).round() as u32;
         Self {
             url,
             size: (pixels(size.0), pixels(size.1)),

@@ -12,6 +12,7 @@ use crate::{
     posters::{GAP, Place, Posters, menu_button, poster_columns},
     scrollbar::{gutter, scrollbar},
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use conduit_core::{
     CatalogDescriptor, CatalogItem,
@@ -20,7 +21,7 @@ use conduit_core::{
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, IntoElement,
     ListAlignment, ListState, Render, ScrollHandle, SharedString, Stateful, Task, Window, div,
-    list, prelude::*, px, relative,
+    list, prelude::*, relative,
 };
 use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc, time::Duration};
 
@@ -227,7 +228,7 @@ impl Render for Home {
         if !self.library.read(cx).answered() {
             return div().size_full();
         }
-        let width = f32::from(window.viewport_size().width - gutter(&self.list, cx))
+        let width = units(window.viewport_size().width - gutter(&self.list, cx))
             - theme::SIDEBAR
             - PADDING * 2.;
         let rows = list(
@@ -375,7 +376,7 @@ fn see_all(id: impl Into<ElementId>) -> Stateful<Div> {
 fn shown(scroll: &ScrollHandle, step: f32, width: f32, count: usize) -> Range<usize> {
     // A fast wheel puts the offset past either end until the next layout.
     let scrolled = (-scroll.offset().x).clamp(px(0.), scroll.max_offset().x);
-    let first = (f32::from(scrolled) / step).floor().max(0.) as usize;
+    let first = (units(scrolled) / step).floor().max(0.) as usize;
     let first = first.saturating_sub(1).min(count);
     first..(first + (width / step).ceil() as usize + 3).min(count)
 }

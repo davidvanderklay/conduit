@@ -7,11 +7,12 @@ use crate::{
     preferences,
     select::select,
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use anyhow::{Context as _, Result, bail};
 use gpui::{
     Context, Div, Entity, IntoElement, PathPromptOptions, Render, SharedString, WeakEntity, Window,
-    div, prelude::*, px,
+    div, prelude::*,
 };
 use serde_json::Value;
 use std::{fs, path::Path, sync::Arc};

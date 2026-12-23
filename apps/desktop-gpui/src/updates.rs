@@ -11,10 +11,11 @@ use crate::{
     select::select,
     store,
     theme::{self, alpha},
+    zoom::px,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString,
-    Stateful, Task, Window, div, prelude::*, px, relative,
+    Stateful, Task, Window, div, prelude::*, relative,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, time::Duration};

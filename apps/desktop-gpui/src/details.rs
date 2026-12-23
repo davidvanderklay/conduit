@@ -21,6 +21,7 @@ use crate::{
     theme::{self, alpha, icon},
     torrent,
     video::Source,
+    zoom::{px, units},
 };
 use conduit_core::{
     CatalogItem, PlaybackSource, Stream, StreamCandidate,
@@ -34,7 +35,7 @@ use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div,
-    linear_color_stop, linear_gradient, prelude::*, px, relative,
+    linear_color_stop, linear_gradient, prelude::*, relative,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -1097,6 +1098,7 @@ impl Details {
             .flex()
             .flex_col()
             .justify_end()
+            .min_w_0()
             .when(logo.is_some() || self.late, |title| {
                 let (width, height) = logo_size(window);
                 title.min_w(px(width)).min_h(px(height))
@@ -1455,7 +1457,6 @@ impl Render for Details {
                 .on_action(cx.listener(|this, _: &Back, _, cx| this.stop_starting(cx)))
                 .child(opening);
         }
-        let width = f32::from(window.viewport_size().width);
         let backdrop = if self.is_known() {
             backdrop(self.video(), self.meta.as_ref(), &self.open.item, cx)
         } else {
@@ -1516,7 +1517,7 @@ impl Render for Details {
                 )
                 .child(
                     div()
-                        .w(px((width * 0.36).max(390.)))
+                        .w(px(rail_width(window)))
                         .flex_none()
                         .overflow_hidden()
                         .rounded(px(16.))
@@ -1570,7 +1571,7 @@ fn backdrop(
 
 fn full_size(url: String, window: &Window) -> images::Artwork {
     let viewport = window.viewport_size();
-    images::artwork(url, (viewport.width.into(), viewport.height.into()))
+    images::artwork(url, (units(viewport.width), units(viewport.height)))
         .absolute()
         .inset_0()
         .size_full()
@@ -1581,8 +1582,17 @@ fn title_logo(url: String, window: &Window) -> images::Artwork {
 }
 
 fn logo_size(window: &Window) -> (f32, f32) {
-    let height = f32::from(window.viewport_size().height) * 0.12;
-    (448., height.clamp(56., 112.))
+    let viewport = window.viewport_size();
+    // What the rail and the paddings leave.
+    let room = units(viewport.width) - rail_width(window) - 100.;
+    let height = units(viewport.height) * 0.12;
+    (room.min(448.), height.clamp(56., 112.))
+}
+
+/// The list of episodes or sources. The summary keeps its half when zoomed in.
+fn rail_width(window: &Window) -> f32 {
+    let width = units(window.viewport_size().width);
+    (width * 0.36).max(390.).min(width * 0.5)
 }
 
 /// The add-on whose sources are listed, if not everyone's. The remembered one may

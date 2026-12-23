@@ -7,11 +7,12 @@ use crate::{
     page,
     profiles::is_web_address,
     theme,
+    zoom::px,
 };
 use anyhow::Result;
 use gpui::{
     AsyncApp, Context, Div, Entity, Focusable as _, IntoElement, Render, SharedString, Task,
-    WeakEntity, Window, div, prelude::*, px,
+    WeakEntity, Window, div, prelude::*,
 };
 use std::time::{Duration, Instant};
 

@@ -13,6 +13,7 @@ use crate::{
     scrollbar::scrollbar,
     select::select,
     theme::{self, alpha, icon},
+    zoom::px,
 };
 use conduit_core::{
     CatalogItem,
@@ -21,7 +22,7 @@ use conduit_core::{
 use gpui::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, Focusable,
     IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle, Stateful,
-    Window, div, prelude::*, px,
+    Window, div, prelude::*,
 };
 use std::sync::Arc;
 

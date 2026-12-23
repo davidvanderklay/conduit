@@ -8,13 +8,14 @@ use crate::{
     posters::{Place, Posters},
     scrollbar::scrollbar,
     theme::{self, icon},
+    zoom::px,
 };
 use anyhow::Result;
 use conduit_core::{CatalogDescriptor, CatalogItem};
 use futures::{StreamExt as _, stream::FuturesOrdered};
 use gpui::{
     App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString, Task, Window, div,
-    point, prelude::*, px,
+    point, prelude::*,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
 

@@ -10,12 +10,13 @@ use crate::{
     posters::{OpenTitle, Posters, Start},
     scrollbar::scrollbar,
     theme::{self, alpha, icon},
+    zoom::{px, units},
 };
 use conduit_core::{CatalogItem, media::release_date_key};
 use gpui::{
     Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString, Stateful,
-    UniformListScrollHandle, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
-    relative, uniform_list,
+    UniformListScrollHandle, Window, div, linear_color_stop, linear_gradient, prelude::*, relative,
+    uniform_list,
 };
 use jiff::{ToSpan as _, civil::Date};
 use std::collections::HashMap;
@@ -446,7 +447,7 @@ impl Calendar {
 impl Render for Calendar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let size = window.viewport_size();
-        let wide = f32::from(size.width) >= WIDE;
+        let wide = units(size.width) >= WIDE;
         let title = page::header(
             "Calendar",
             "New episodes and releases from your library.",
@@ -496,7 +497,7 @@ impl Render for Calendar {
         }
         // The list scrolls by itself once it is taller than this.
         let height = shown.map_or(0., |count| count as f32 * RELEASE);
-        let height = height.min(f32::from(size.height) - 160.);
+        let height = height.min(units(size.height) - 160.);
         let page = page
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
