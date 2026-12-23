@@ -22,8 +22,8 @@ use conduit_core::{
     parse_manifest_json,
 };
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
 use std::{
     fmt,
     future::Future,
@@ -131,6 +131,10 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub is_kids: bool,
+    /// Whose add-ons it uses. The outer one is empty on servers that only know
+    /// `uses_primary_addons`.
+    #[serde(default, deserialize_with = "present")]
+    pub addon_source_profile_id: Option<Option<String>>,
     #[serde(default)]
     pub uses_primary_addons: bool,
     pub avatar_color: Option<String>,
@@ -139,10 +143,24 @@ pub struct Profile {
     pub home_rows: Vec<HomeRowSetting>,
 }
 
+/// Tells `null` from a missing value.
+fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(value).map(Some)
+}
+
 /// Who is signed in, and every profile they can open.
 pub struct Accounts {
     pub email: String,
     pub profiles: Vec<Profile>,
+}
+
+impl Accounts {
+    /// The profiles that can share add-ons with each other.
+    pub fn household(&self, id: &str) -> Vec<Profile> {
+        let profiles = self.profiles.iter();
+        let profiles = profiles.filter(|profile| profile.household == id);
+        profiles.cloned().collect()
+    }
 }
 
 /// How the account can be signed in to.
@@ -273,10 +291,11 @@ pub struct MigrationSnapshot {
 pub struct ProfileValues {
     pub name: String,
     pub is_kids: bool,
-    pub uses_primary_addons: bool,
     pub avatar_color: Option<String>,
     pub avatar_url: Option<String>,
-    pub copy_addons_from_profile_id: Option<String>,
+    /// From `addon_source::new_profile_fields`.
+    #[serde(flatten)]
+    pub addons: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -710,6 +729,14 @@ impl Api {
         }
         let addons: Addons = self.get(format!("/v1/profiles/{profile}/addons")).await?;
         Ok(addons.addons)
+    }
+
+    /// Gives a profile the add-ons that another one uses. `mode` is `merge` or `replace`.
+    pub async fn copy_addons(&self, profile: &str, source: &str, mode: &str) -> Result<()> {
+        let path = format!("/v1/profiles/{profile}/addons/copy");
+        let body = json!({ "sourceProfileId": source, "mode": mode });
+        self.send(self.request(Method::POST, &path).json(&body))
+            .await
     }
 
     /// Reads the add-on's manifest and installs it for a profile.

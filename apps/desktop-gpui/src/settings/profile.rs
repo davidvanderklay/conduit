@@ -2,6 +2,7 @@
 
 use super::{SettingsEvent, SettingsPage, labeled, problem, sections};
 use crate::{
+    addon_source::{self, Choice, Outcome, Subject, new_profile_fields},
     api::{Accounts, Api, Profile, ProfileValues},
     input::{Kind, Submitted, TextField},
     page::{card, section},
@@ -25,7 +26,8 @@ pub struct ProfileSettings {
     editing: Option<Profile>,
     name: Entity<TextField>,
     is_kids: bool,
-    uses_primary_addons: bool,
+    /// Only of a profile being added.
+    addons: Option<Choice>,
     avatar: Entity<AvatarPicker>,
     pending: bool,
     error: Option<SharedString>,
@@ -51,7 +53,7 @@ impl ProfileSettings {
             editing: None,
             name,
             is_kids: false,
-            uses_primary_addons: false,
+            addons: None,
             avatar: cx.new(|cx| AvatarPicker::new(None, cx)),
             pending: false,
             error: None,
@@ -62,9 +64,13 @@ impl ProfileSettings {
     }
 
     fn set_profiles(&mut self, accounts: &Accounts) {
-        let profiles = accounts.profiles.iter();
-        let profiles = profiles.filter(|profile| profile.household == self.household);
-        self.profiles = profiles.cloned().collect();
+        self.profiles = accounts.household(&self.household);
+        if let Some(editing) = &mut self.editing {
+            let mut profiles = self.profiles.iter();
+            if let Some(profile) = profiles.find(|profile| profile.id == editing.id) {
+                *editing = profile.clone();
+            }
+        }
     }
 
     fn edit(&mut self, profile: Option<Profile>, cx: &mut Context<Self>) {
@@ -75,18 +81,12 @@ impl ProfileSettings {
         self.name
             .update(cx, |field, cx| field.set_text(name.unwrap_or_default(), cx));
         self.is_kids = profile.as_ref().is_some_and(|p| p.is_kids);
-        self.uses_primary_addons = profile.as_ref().is_some_and(|p| p.uses_primary_addons);
+        self.addons = None;
         self.avatar = cx.new(|cx| AvatarPicker::new(profile.as_ref(), cx));
         cx.observe(&self.avatar, |_, _, cx| cx.notify()).detach();
         self.editing = profile;
         self.error = None;
         cx.notify();
-    }
-
-    /// The first profile is the one whose add-ons the others can use.
-    fn can_use_primary(&self) -> bool {
-        let editing = self.editing.as_ref().map(|profile| &profile.id);
-        editing.is_none() || editing != self.profiles.first().map(|profile| &profile.id)
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -104,10 +104,9 @@ impl ProfileSettings {
         let values = ProfileValues {
             name,
             is_kids: self.is_kids,
-            uses_primary_addons: self.can_use_primary() && self.uses_primary_addons,
             avatar_color,
             avatar_url,
-            copy_addons_from_profile_id: None,
+            addons: new_profile_fields(self.addons.as_ref(), &self.profiles),
         };
         self.pending = true;
         cx.notify();
@@ -125,7 +124,6 @@ impl ProfileSettings {
                 let body = json!({
                     "name": values.name,
                     "isKids": values.is_kids,
-                    "usesPrimaryAddons": values.uses_primary_addons,
                     "avatarColor": values.avatar_color,
                     "avatarUrl": values.avatar_url,
                 });
@@ -155,13 +153,10 @@ impl ProfileSettings {
     fn tile(&self, index: usize, profile: &Profile, cx: &mut Context<Self>) -> Stateful<Div> {
         let editing = self.editing.as_ref();
         let chosen = editing.is_some_and(|editing| editing.id == profile.id);
-        let kind = match profile {
-            Profile { is_kids: true, .. } => "Kids profile",
-            Profile {
-                uses_primary_addons: true,
-                ..
-            } => "Uses primary add-ons",
-            _ => "Personal profile",
+        let kind = match addon_source::source(profile, &self.profiles) {
+            _ if profile.is_kids => "Kids profile".into(),
+            Some(source) => format!("Uses {}'s add-ons", source.name),
+            None => "Personal profile".into(),
         };
         let wanted = profile.clone();
         tile(div().id(("profile", index)))
@@ -214,49 +209,58 @@ impl ProfileSettings {
         }
     }
 
+    /// An existing profile's add-ons change right away, a new one's when it is created.
+    fn addons(&self, cx: &mut Context<Self>) -> Div {
+        let (this, page) = (cx.weak_entity(), self.page.clone());
+        let subject = Subject {
+            api: self.api.clone(),
+            target: self.editing.clone(),
+            choice: self.addons.clone(),
+            profiles: self.profiles.clone(),
+        };
+        subject.row(move |outcome, cx| match outcome {
+            Outcome::Chosen(choice) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.addons = choice;
+                    cx.notify();
+                });
+            }
+            Outcome::Changed(accounts) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_profiles(&accounts);
+                    cx.notify();
+                });
+                let _ = page.update(cx, |page, cx| page.profiles_changed(accounts, cx));
+            }
+        })
+    }
+
     fn form(&self, cx: &mut Context<Self>) -> Div {
         let ready = !self.pending && !self.name.read(cx).text().trim().is_empty();
-        let option = |id: &'static str, description: String, on| {
-            div()
-                .id(id)
-                .flex_1()
-                .min_w_0()
-                .py(px(4.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.))
-                .cursor_pointer()
-                .child(labeled(id, description, 2.))
-                .child(theme::switch(on))
-        };
-        let primary = self.profiles.first();
-        let primary = primary.map_or("the primary profile", |profile| &profile.name);
+        let kids = div()
+            .id("kids")
+            .py(px(4.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.is_kids = !this.is_kids;
+                cx.notify();
+            }))
+            .child(labeled(
+                "Kids profile",
+                "Use a child-friendly viewing profile.",
+                2.,
+            ))
+            .child(theme::switch(self.is_kids));
         let options = div()
             .flex()
+            .flex_col()
             .gap(px(12.))
-            .child(
-                option(
-                    "Kids profile",
-                    "Use a child-friendly viewing profile.".into(),
-                    self.is_kids,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.is_kids = !this.is_kids;
-                    cx.notify();
-                })),
-            )
-            .when(self.can_use_primary(), |options| {
-                let description = format!("Share {primary}'s live add-on setup.");
-                options.child(
-                    option("Use primary add-ons", description, self.uses_primary_addons).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.uses_primary_addons = !this.uses_primary_addons;
-                            cx.notify();
-                        }),
-                    ),
-                )
-            });
+            .child(kids)
+            .child(self.addons(cx));
         let label = match (&self.editing, self.pending) {
             (_, true) => "Saving…",
             (Some(_), _) => "Save changes",

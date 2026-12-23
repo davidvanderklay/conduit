@@ -2,7 +2,8 @@
 //! `apps/web/src/components/profile-switcher.tsx`.
 
 use crate::{
-    api::{Accounts, Profile, ProfileValues},
+    addon_source::{Action, Choice, Outcome, Subject, new_profile_fields},
+    api::{Accounts, Api, Profile, ProfileValues},
     images::artwork,
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
@@ -679,12 +680,12 @@ pub enum CreateEvent {
 
 /// The dialog that adds a profile.
 pub struct CreateProfile {
-    /// Whose add-ons can be copied.
-    source: Arc<Profile>,
+    api: Api,
+    /// The household's, whose add-ons can be used.
+    profiles: Vec<Profile>,
     name: Entity<TextField>,
     is_kids: bool,
-    copy_addons: bool,
-    uses_primary_addons: bool,
+    addons: Option<Choice>,
     avatar: Entity<AvatarPicker>,
     pending: bool,
     error: Option<SharedString>,
@@ -695,7 +696,7 @@ pub struct CreateProfile {
 impl EventEmitter<CreateEvent> for CreateProfile {}
 
 impl CreateProfile {
-    pub fn new(source: Arc<Profile>, cx: &mut Context<Self>) -> Self {
+    pub fn new(api: Api, profiles: Vec<Profile>, open: &Profile, cx: &mut Context<Self>) -> Self {
         let name = cx
             .new(|cx| TextField::new("Profile name", "Who’s watching?", Kind::Text, cx).compact());
         cx.subscribe(&name, |this, _, _: &Submitted, cx| this.submit(cx))
@@ -704,11 +705,14 @@ impl CreateProfile {
         let avatar = cx.new(|cx| AvatarPicker::new(None, cx));
         cx.observe(&avatar, |_, _, cx| cx.notify()).detach();
         Self {
-            source,
+            api,
+            profiles,
             name,
             is_kids: false,
-            copy_addons: true,
-            uses_primary_addons: false,
+            addons: Some(Choice {
+                action: Action::Merge,
+                source: open.id.clone(),
+            }),
             avatar,
             pending: false,
             error: None,
@@ -744,92 +748,75 @@ impl CreateProfile {
         cx.emit(CreateEvent::Create(ProfileValues {
             name,
             is_kids: self.is_kids,
-            uses_primary_addons: self.uses_primary_addons,
             avatar_color,
             avatar_url,
-            copy_addons_from_profile_id: (self.copy_addons && !self.uses_primary_addons)
-                .then(|| self.source.id.clone()),
+            addons: new_profile_fields(self.addons.as_ref(), &self.profiles),
         }));
         cx.notify();
     }
 
     fn options(&self, cx: &mut Context<Self>) -> Div {
-        let option = |id: &'static str, title: SharedString, description: &'static str, on| {
+        let option = |id: &'static str| {
             div()
                 .id(id)
-                .flex()
-                .items_center()
-                .gap(px(16.))
                 .p(px(16.))
                 .rounded(px(12.))
                 .border_1()
                 .border_color(theme::zinc_800())
                 .bg(alpha(theme::zinc_900(), 0.6))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .line_height(px(20.))
-                                .font_weight(theme::MEDIUM)
-                                .text_color(theme::zinc_200())
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .mt(px(4.))
-                                .text_size(px(12.))
-                                .line_height(px(20.))
-                                .text_color(theme::zinc_400())
-                                .child(description),
-                        ),
-                )
-                .child(theme::switch(on))
         };
+        let kids = div()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .font_weight(theme::MEDIUM)
+                    .text_color(theme::zinc_200())
+                    .child("Kids profile"),
+            )
+            .child(
+                div()
+                    .mt(px(4.))
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .text_color(theme::zinc_400())
+                    .child("Marks this as a child-friendly space."),
+            );
+        let this = cx.weak_entity();
+        let addons = Subject {
+            api: self.api.clone(),
+            target: None,
+            choice: self.addons.clone(),
+            profiles: self.profiles.clone(),
+        };
+        let addons = addons.row(move |outcome, cx| {
+            if let Outcome::Chosen(choice) = outcome {
+                let _ = this.update(cx, |this, cx| {
+                    this.addons = choice;
+                    cx.notify();
+                });
+            }
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
-                option(
-                    "kids",
-                    "Kids profile".into(),
-                    "Marks this as a child-friendly space.",
-                    self.is_kids,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.is_kids = !this.is_kids;
-                    cx.notify();
-                })),
+                option("kids")
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.is_kids = !this.is_kids;
+                        cx.notify();
+                    }))
+                    .child(kids)
+                    .child(theme::switch(self.is_kids)),
             )
-            .child(
-                option(
-                    "copy",
-                    format!("Copy add-ons from {}", self.source.name).into(),
-                    "Start with the same installed sources. They can be changed independently later.",
-                    self.copy_addons,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.copy_addons = !this.copy_addons;
-                    cx.notify();
-                })),
-            )
-            .child(
-                option(
-                    "primary",
-                    "Use primary add-ons".into(),
-                    "Share the primary profile's live add-on setup.",
-                    self.uses_primary_addons,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.uses_primary_addons = !this.uses_primary_addons;
-                    this.copy_addons &= !this.uses_primary_addons;
-                    cx.notify();
-                })),
-            )
+            .child(option("add-ons").child(addons))
     }
 
     /// The new profile as it is going to look.

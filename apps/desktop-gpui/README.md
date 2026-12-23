@@ -183,6 +183,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Settings | `preferences.ts`, `settings-view.tsx`, `migrate-settings.tsx` in `components` | not compared | reduced |
 | Trakt, Simkl and MDBList | `integrations.ts` | not compared | full, the server does the syncing |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
+| Linking and copying add-ons between profiles | `addon-sharing.ts`, `addon-source.tsx` in `components` | `AddonSharing.kt`, `AddonSourceSheet.kt` | full |
 | Versions and updates | `updates.ts`, `updates-view.tsx` in `components`, `updates.ts` in `apps/desktop/electron` | not compared | full |
 | Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
 | Media keys and what is playing | `media-session.ts` | not compared | full, through the `souvlaki` crate |

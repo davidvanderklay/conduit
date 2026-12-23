@@ -2,7 +2,8 @@
 //! `apps/web/src/components/addons-view.tsx`.
 
 use crate::{
-    api::{Addon, Api, Profile},
+    addon_source::{self, Outcome, Subject},
+    api::{Accounts, Addon, Api, Profile},
     images,
     input::{Kind, Submitted, TextField},
     page::{self, PADDING},
@@ -13,18 +14,24 @@ use crate::{
 };
 use anyhow::Result;
 use gpui::{
-    Context, Div, Entity, EventEmitter, IntoElement, Render, ScrollHandle, SharedString, Window,
-    div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, IntoElement, Render, ScrollHandle, SharedString,
+    Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 use std::{future::Future, sync::Arc};
 
-/// The server's list, also with add-ons that are turned off.
-pub struct Installed(pub Arc<[Addon]>);
+pub enum AddonsEvent {
+    /// The server's list, also with add-ons that are turned off.
+    Installed(Arc<[Addon]>),
+    /// Profiles now share add-ons in another way.
+    Profiles(Arc<Accounts>),
+}
 
 pub struct AddonsPage {
     api: Api,
     profile: Arc<Profile>,
+    /// The household's.
+    profiles: Vec<Profile>,
     addons: Arc<[Addon]>,
     url: Entity<TextField>,
     installing: bool,
@@ -35,12 +42,13 @@ pub struct AddonsPage {
     scroll: ScrollHandle,
 }
 
-impl EventEmitter<Installed> for AddonsPage {}
+impl EventEmitter<AddonsEvent> for AddonsPage {}
 
 impl AddonsPage {
     pub fn new(
         api: Api,
         profile: Arc<Profile>,
+        accounts: &Accounts,
         addons: Arc<[Addon]>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,6 +60,7 @@ impl AddonsPage {
             .detach();
         let mut page = Self {
             api,
+            profiles: accounts.household(&profile.household),
             profile,
             addons,
             url,
@@ -147,7 +156,7 @@ impl AddonsPage {
                 match result {
                     Ok(addons) => {
                         this.addons = addons.into();
-                        cx.emit(Installed(this.addons.clone()));
+                        cx.emit(AddonsEvent::Installed(this.addons.clone()));
                     }
                     Err(error) => {
                         this.error = Some(format!("Could not {what}: {error:#}").into());
@@ -159,7 +168,35 @@ impl AddonsPage {
         .detach();
     }
 
-    fn row(&self, index: usize, addon: &Addon, cx: &mut Context<Self>) -> Div {
+    fn sharing(&self) -> Subject {
+        Subject {
+            api: self.api.clone(),
+            target: Some((*self.profile).clone()),
+            choice: None,
+            profiles: self.profiles.clone(),
+        }
+    }
+
+    fn sharing_changed(cx: &mut Context<Self>) -> impl Fn(Outcome, &mut App) + 'static {
+        let this = cx.weak_entity();
+        move |outcome, cx| {
+            let Outcome::Changed(accounts) = outcome else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.profiles = accounts.household(&this.profile.household);
+                let mut profiles = this.profiles.iter();
+                if let Some(profile) = profiles.find(|profile| profile.id == this.profile.id) {
+                    this.profile = Arc::new(profile.clone());
+                }
+                cx.emit(AddonsEvent::Profiles(accounts));
+                this.sync(cx);
+            });
+        }
+    }
+
+    /// `managed` when the add-ons are another profile's.
+    fn row(&self, index: usize, addon: &Addon, managed: bool, cx: &mut Context<Self>) -> Div {
         let description = addon.manifest.description.as_ref();
         let to = |to: usize| {
             let id = addon.id.clone();
@@ -222,31 +259,33 @@ impl AddonsPage {
                             .child(one_line(description.unwrap_or(&addon.manifest_id))),
                     ),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        arrow("move-up", "arrow-up", up.is_some())
-                            .when_some(up, |button, up| button.on_click(up)),
-                    )
-                    .child(
-                        arrow("move-down", "arrow-down", down.is_some())
-                            .when_some(down, |button, down| button.on_click(down)),
-                    )
-                    .child(switch)
-                    .child(
-                        theme::icon_button(("uninstall", index), trash, !self.busy)
-                            .group("uninstall")
-                            .when(!self.busy, |button| {
-                                button.on_click(cx.listener(move |this, _, window, cx| {
-                                    this.uninstall(index, window, cx);
-                                }))
-                            }),
-                    ),
-            )
+            .when(!managed, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            arrow("move-up", "arrow-up", up.is_some())
+                                .when_some(up, |button, up| button.on_click(up)),
+                        )
+                        .child(
+                            arrow("move-down", "arrow-down", down.is_some())
+                                .when_some(down, |button, down| button.on_click(down)),
+                        )
+                        .child(switch)
+                        .child(
+                            theme::icon_button(("uninstall", index), trash, !self.busy)
+                                .group("uninstall")
+                                .when(!self.busy, |button| {
+                                    button.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.uninstall(index, window, cx);
+                                    }))
+                                }),
+                        ),
+                )
+            })
     }
 }
 
@@ -303,6 +342,7 @@ impl Render for AddonsPage {
                 .text_color(theme::red_400())
                 .child(error.clone())
         };
+        let source = addon_source::source(&self.profile, &self.profiles);
         let install = div()
             .p(px(20.))
             .child(
@@ -337,7 +377,9 @@ impl Render for AddonsPage {
             button.on_click(cx.listener(|this, _, _, cx| this.sync(cx)))
         });
         let rows = self.addons.iter().enumerate();
-        let rows: Vec<_> = rows.map(|(index, a)| self.row(index, a, cx)).collect();
+        let rows: Vec<_> = rows
+            .map(|(index, a)| self.row(index, a, source.is_some(), cx))
+            .collect();
         let empty = rows.is_empty().then(|| {
             div()
                 .p(px(40.))
@@ -354,6 +396,10 @@ impl Render for AddonsPage {
             )
             .children(rows)
             .children(empty);
+        let share = match source {
+            Some(_) => None,
+            None => self.sharing().button(Self::sharing_changed(cx)),
+        };
         let page = div()
             .id("addons")
             .size_full()
@@ -366,17 +412,31 @@ impl Render for AddonsPage {
                 "Install, prioritize, and control the add-ons used for discovery and playback.",
                 div(),
             ))
-            .child(page::section(
-                "Install from manifest",
-                "Paste an add-on manifest URL.",
-                div(),
-                page::card().child(install),
-            ))
+            .child(match source {
+                Some(_) => {
+                    let row = self.sharing().row(Self::sharing_changed(cx));
+                    page::section("Linked", "", div(), page::card().child(row.p(px(20.))))
+                }
+                None => page::section(
+                    "Install from manifest",
+                    "Paste an add-on manifest URL.",
+                    div(),
+                    page::card().child(install),
+                ),
+            })
             .child(
                 page::section(
                     "Installed",
-                    "Higher sources are resolved first.",
-                    sync,
+                    match source {
+                        Some(source) => format!("Managed from {}'s profile.", source.name),
+                        None => "Higher sources are resolved first.".into(),
+                    },
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(share)
+                        .child(sync),
                     installed,
                 )
                 .mt(px(28.)),

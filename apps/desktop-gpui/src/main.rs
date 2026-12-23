@@ -5,6 +5,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod addon_source;
 mod addons_page;
 mod api;
 #[cfg(target_os = "macos")]
@@ -56,7 +57,7 @@ mod up_next;
 mod updates;
 mod video;
 
-use addons_page::{AddonsPage, Installed};
+use addons_page::{AddonsEvent, AddonsPage};
 use anyhow::Result;
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
 use app_update::AppUpdate;
@@ -216,6 +217,7 @@ impl Conduit {
             hovered: None,
         };
         menu::observe(cx);
+        addon_source::observe(cx);
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active()
                 && let Page::Home(_, account) = &this.page
@@ -382,8 +384,9 @@ impl Conduit {
         let Page::Home(_, account) = &self.page else {
             return;
         };
-        let profile = account.profile.clone();
-        let dialog = cx.new(|cx| CreateProfile::new(profile, cx));
+        let (api, open) = (account.api.clone(), account.profile.clone());
+        let profiles = account.accounts.household(&open.household);
+        let dialog = cx.new(|cx| CreateProfile::new(api, profiles, &open, cx));
         cx.subscribe_in(&dialog, window, |this, _, event, window, cx| match event {
             CreateEvent::Create(values) => this.create_profile(values.clone(), window, cx),
             CreateEvent::Close => {
@@ -527,15 +530,9 @@ impl Conduit {
         let Some(profile) = profiles.find(|profile| profile.id == account.profile.id) else {
             return;
         };
-        let shares = profile.uses_primary_addons;
-        let other_addons = shares != account.profile.uses_primary_addons;
         account.profile = Arc::new(profile.clone());
         account.accounts = accounts;
         cx.notify();
-        if !other_addons {
-            return;
-        }
-        self.reload_addons(cx);
     }
 
     fn reload_addons(&self, cx: &mut Context<Self>) {
@@ -568,7 +565,11 @@ impl Conduit {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SettingsEvent::Profiles(accounts) => self.set_accounts(accounts.clone(), cx),
+            SettingsEvent::Profiles(accounts) => {
+                self.set_accounts(accounts.clone(), cx);
+                // They may be linked, or copied from another profile.
+                self.reload_addons(cx);
+            }
             SettingsEvent::HomeRows(rows) => {
                 if let Page::Home(_, account) = &mut self.page {
                     Arc::make_mut(&mut account.profile).home_rows = rows.clone();
@@ -639,16 +640,21 @@ impl Conduit {
             ADDONS => {
                 let Account {
                     api,
+                    accounts,
                     profile,
                     addons,
                     ..
                 } = account;
                 let id = profile.id.clone();
-                let page = cx.new(|cx| AddonsPage::new(api, profile, addons, cx));
-                cx.subscribe(&page, move |this, _, Installed(addons), cx| {
+                let page = cx.new(|cx| AddonsPage::new(api, profile, &accounts, addons, cx));
+                cx.subscribe(&page, move |this, _, event, cx| {
                     // A late answer may be for the previous profile.
-                    if this.is_open(&id) {
-                        this.set_addons(addons.clone(), cx);
+                    if !this.is_open(&id) {
+                        return;
+                    }
+                    match event {
+                        AddonsEvent::Installed(addons) => this.set_addons(addons.clone(), cx),
+                        AddonsEvent::Profiles(accounts) => this.set_accounts(accounts.clone(), cx),
                     }
                 })
                 .detach();
@@ -1369,6 +1375,7 @@ impl Render for Conduit {
                     .clone()
                     .map(|(dialog, _)| div().absolute().inset_0().child(dialog)),
             )
+            .children(addon_source::layer(cx))
             .children(menu::layer(window, cx));
         chrome::frame(page, window)
     }
