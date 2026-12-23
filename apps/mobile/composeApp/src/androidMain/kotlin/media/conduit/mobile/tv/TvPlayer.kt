@@ -3,7 +3,6 @@ package media.conduit.mobile.tv
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,22 +12,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.People
@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,18 +44,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,6 +68,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +80,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import media.conduit.mobile.PlaybackCommand
+import media.conduit.mobile.PlaybackRequest
 import media.conduit.mobile.PlayerOpeningOverlay
 import media.conduit.mobile.TvPlayerModel
 import media.conduit.mobile.TvStreamsModel
@@ -84,6 +93,7 @@ import media.conduit.mobile.skipSegmentLabel
 
 private const val ControlsTimeoutMs = 5_000L
 private const val SeekCommitDelayMs = 450L
+private const val PlayControl = "play"
 
 /** Accumulates D-pad seek presses into one seek so holding a key does not flood the player. */
 private class TvSeek(
@@ -135,6 +145,9 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
     var interaction by remember { mutableIntStateOf(0) }
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
+    // The control that opened a panel gets focus back when the panel closes.
+    val barFocus = remember(session.sessionId) { TvFocusMemory().apply { key = PlayControl } }
+    var moreOpen by remember(session.sessionId) { mutableStateOf(false) }
     val promptFocus = remember { FocusRequester() }
     val latestPlayback by rememberUpdatedState(playback)
     val seek = remember(session.sessionId) {
@@ -156,9 +169,13 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
     }
     // Exactly one target owns focus: a drawer, the control bar, a prompt, or the bare video.
     LaunchedEffect(blocked, controlsVisible, promptVisible) {
+        if (!controlsVisible) {
+            barFocus.key = PlayControl
+            moreOpen = false
+        }
         when {
             blocked -> Unit
-            controlsVisible -> playFocus.requestFocusWhenReady()
+            controlsVisible -> if (!barFocus.requester.requestFocusWhenReady()) playFocus.requestFocusWhenReady()
             promptVisible -> promptFocus.requestFocusWhenReady()
             else -> rootFocus.requestFocusWhenReady()
         }
@@ -208,25 +225,24 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
                 modifier = Modifier.matchParentSize(),
             )
         } else if (model.buffering) {
-            TvPlayerNotice("Buffering…", Modifier.align(Alignment.Center))
+            TvNotice("Buffering…", Modifier.align(Alignment.Center))
         }
-        session.notice?.let { TvPlayerNotice(it, Modifier.align(Alignment.TopCenter).padding(top = TvSpacing.Edge)) }
+        session.notice?.let { TvNotice(it, Modifier.align(Alignment.TopCenter).padding(top = TvSpacing.Edge)) }
 
         val showBar = !blocked && (controlsVisible || seek.pending != null)
+        LaunchedEffect(showBar) { model.engine.controlsShown = showBar }
         if (showBar) {
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .6f), Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .9f)))))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .8f), .3f to Color.Transparent, .5f to Color.Transparent, 1f to Color.Black.copy(alpha = .9f))))
         }
         if (!blocked && controlsVisible) {
-            Column(Modifier.align(Alignment.TopStart).padding(horizontal = 36.dp, vertical = TvSpacing.Edge)) {
-                Text(model.request.title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                model.request.mediaName.takeUnless { it == model.request.title }?.let {
-                    Text(it, color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            TvPlayerClock(
+                remainingMs = ((playback.durationMs - playback.positionMs) / playback.rate.coerceAtLeast(.1)).toLong().takeIf { playback.durationMs > 0 },
+                modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 36.dp, vertical = TvSpacing.Edge),
+            )
         }
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 36.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (promptVisible) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
@@ -265,63 +281,49 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
                     }
                 }
             }
+            if (!blocked && controlsVisible) TvPlayerTitle(model.request)
             if (showBar) {
                 val position = seek.pending ?: playback.positionMs
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(formatTvTime(position), color = Color.White, style = MaterialTheme.typography.labelLarge)
-                    TvSeekBar(
-                        fraction = if (playback.durationMs > 0) position.toFloat() / playback.durationMs else 0f,
-                        focusable = controlsVisible && !controller.partyGuest,
-                        onNudge = seek::nudge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(formatTvTime(playback.durationMs), color = Color.White, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-            if (!blocked && controlsVisible) {
-                var focusedLabel by remember { mutableStateOf("") }
-                @Composable
-                fun Action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, badge: String? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
-                    TvIconButton(icon, label, onClick, modifier.onFocusChanged { if (it.isFocused) focusedLabel = label }, badge = badge)
-                }
-                @Composable
-                fun TextAction(value: String, label: String, onClick: () -> Unit) {
-                    TvFocusable(onClick = onClick, shape = RoundedCornerShape(50), modifier = Modifier.height(44.dp).onFocusChanged { if (it.isFocused) focusedLabel = label }) {
-                        Text(value, color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.align(Alignment.Center).padding(horizontal = 14.dp))
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!controller.partyGuest) {
-                        Action(Icons.Rounded.FastRewind, "Back 10 seconds") { seek.nudge(-10_000L) }
-                    }
-                    TvFocusable(
-                        onClick = togglePlayback,
-                        shape = CircleShape,
-                        container = { Color.White },
-                        modifier = Modifier.size(48.dp).focusRequester(playFocus)
-                            .onFocusChanged { if (it.isFocused) focusedLabel = if (latestPlayback.playing) "Pause" else "Play" },
-                    ) {
-                        androidx.compose.material3.Icon(
-                            if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                TvSeekBar(
+                    fraction = if (playback.durationMs > 0) position.toFloat() / playback.durationMs else 0f,
+                    focusable = controlsVisible && !controller.partyGuest,
+                    onNudge = seek::nudge,
+                    // Without this, Down picks whichever button is nearest the middle of the bar.
+                    modifier = Modifier.fillMaxWidth().focusProperties { down = playFocus }.tvRememberFocus(barFocus, "seek"),
+                )
+                Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (controlsVisible) {
+                        @Composable
+                        fun Action(key: String, icon: ImageVector, label: String, badge: String? = null, on: Boolean = false, onClick: () -> Unit) =
+                            TvPlayerButton(label, onClick, Modifier.tvRememberFocus(barFocus, key), icon = icon, badge = badge, on = on)
+                        TvPlayerButton(
                             if (playback.playing) "Pause" else "Play",
-                            tint = TvColors.OnAmber,
-                            modifier = Modifier.align(Alignment.Center).size(28.dp),
+                            onClick = togglePlayback,
+                            icon = if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            modifier = Modifier.focusRequester(playFocus).tvRememberFocus(barFocus, PlayControl),
                         )
+                        if (model.hasNext) Action("next", Icons.Rounded.SkipNext, "Next episode", onClick = controller::playNext)
+                        Action("subtitles", Icons.Rounded.Subtitles, "Subtitles", onClick = model.engine.openSubtitles)
+                        Action("audio", Icons.Rounded.Headphones, "Audio", onClick = model.engine.openAudio)
+                        Action("sources", Icons.Rounded.Tune, "Sources", onClick = controller::openSources)
+                        if (model.request.hasEpisodes) Action("episodes", Icons.Rounded.FormatListNumbered, "Episodes", onClick = controller::openEpisodes)
+                        val queued = model.snapshot?.queue?.size ?: 0
+                        if (queued > 0) Action("queue", Icons.AutoMirrored.Rounded.QueueMusic, "Queue", badge = queued.coerceAtMost(99).toString(), onClick = controller::openQueue)
+                        model.onWatchParty?.let { Action("party", Icons.Rounded.People, "Watch together", on = model.inWatchParty, onClick = it) }
+                        Action(
+                            "more",
+                            if (moreOpen) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight,
+                            if (moreOpen) "Fewer controls" else "More controls",
+                        ) { moreOpen = !moreOpen }
+                        if (moreOpen) {
+                            if (!controller.partyGuest) {
+                                TvPlayerButton("Playback speed", model.engine.cycleSpeed, Modifier.tvRememberFocus(barFocus, "speed"), value = model.engine.speedLabel)
+                            }
+                            TvPlayerButton("Video scale", model.engine.cycleScale, Modifier.tvRememberFocus(barFocus, "scale"), value = model.engine.scaleLabel)
+                        }
                     }
-                    if (!controller.partyGuest) {
-                        Action(Icons.Rounded.FastForward, "Forward 10 seconds") { seek.nudge(10_000L) }
-                    }
-                    if (model.hasNext) Action(Icons.Rounded.SkipNext, "Next", onClick = controller::playNext)
-                    Text(focusedLabel, color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(start = 12.dp).weight(1f))
-                    Action(Icons.Rounded.Subtitles, "Subtitles", onClick = model.engine.openSubtitles)
-                    Action(Icons.Rounded.Headphones, "Audio", onClick = model.engine.openAudio)
-                    if (!controller.partyGuest) TextAction(model.engine.speedLabel, "Playback speed", model.engine.cycleSpeed)
-                    TextAction(model.engine.scaleLabel, "Video scale", model.engine.cycleScale)
-                    Action(Icons.Rounded.Tune, "Sources", onClick = controller::openSources)
-                    if (model.request.hasEpisodes) Action(Icons.AutoMirrored.Rounded.PlaylistPlay, "Episodes", onClick = controller::openEpisodes)
-                    val queued = model.snapshot?.queue?.size ?: 0
-                    Action(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", badge = queued.takeIf { it > 0 }?.coerceAtMost(99)?.toString(), onClick = controller::openQueue)
-                    model.onWatchParty?.let { Action(Icons.Rounded.People, "Watch together", onClick = it) }
+                    Spacer(Modifier.weight(1f))
+                    Text("${formatTvTime(position)} / ${formatTvTime(playback.durationMs)}", color = Color.White, style = MaterialTheme.typography.bodyLarge)
                 }
             }
         }
@@ -330,17 +332,73 @@ internal fun BoxScope.TvPlayerOverlays(model: TvPlayerModel) {
     }
 }
 
+/** What is playing, above the timeline: the show and its episode, or the movie and its year. */
 @Composable
-private fun TvPlayerNotice(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        color = Color.White,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = modifier
-            .background(Color(0xF0202022), RoundedCornerShape(10.dp))
-            .border(1.dp, TvColors.Hairline, RoundedCornerShape(10.dp))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    )
+private fun TvPlayerTitle(request: PlaybackRequest) {
+    // An episode's media name already carries the episode title, which the line below shows.
+    val name = request.mediaItem?.name ?: request.mediaName
+    val detail = if (request.season != null && request.episode != null) {
+        listOfNotNull("S${request.season} E${request.episode}", request.episodeTitle?.takeIf(String::isNotBlank)).joinToString("  ·  ")
+    } else {
+        request.title.takeUnless { it == name } ?: request.mediaItem?.releaseInfo
+    }
+    Column {
+        Text(name, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        detail?.takeIf(String::isNotBlank)?.let {
+            Text(it, color = Color(0xFFD4D4D8), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The time now, and when the video finishes if it keeps playing. */
+@Composable
+private fun TvPlayerClock(remainingMs: Long?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val format = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(1_000)
+            value = System.currentTimeMillis()
+        }
+    }
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        Text(format.format(now), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        remainingMs?.let {
+            Text("Ends at ${format.format(now + it)}", color = Color(0xFFD4D4D8), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** A plain white control, amber while [on], that fills with white under focus. Shows [icon], or [value] when the setting is the label. */
+@Composable
+private fun TvPlayerButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    value: String? = null,
+    badge: String? = null,
+    on: Boolean = false,
+) {
+    TvFocusable(
+        onClick = onClick,
+        shape = CircleShape,
+        container = { focused -> if (focused) TvColors.Focus else Color.Transparent },
+        modifier = modifier.height(44.dp).widthIn(min = 44.dp),
+    ) { focused ->
+        val tint = if (focused) TvColors.OnAmber else if (on) TvColors.Amber else Color.White
+        icon?.let { Icon(it, label, tint = tint, modifier = Modifier.align(Alignment.Center).size(26.dp)) }
+        value?.let {
+            Text(
+                it,
+                color = tint,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 12.dp).semantics { contentDescription = "$label, $it" },
+            )
+        }
+        badge?.let { TvBadge(it, Modifier.align(Alignment.TopEnd)) }
+    }
 }
 
 /** The amber timeline. Focused, Left and Right scrub through [onNudge]. */
@@ -363,10 +421,13 @@ private fun TvSeekBar(fraction: Float, focusable: Boolean, onNudge: (Long) -> Un
             .focusable(focusable),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val height = if (focused) 8.dp else 4.dp
-        Box(Modifier.fillMaxWidth().height(height).background(Color.White.copy(alpha = .28f), RoundedCornerShape(50)))
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(height).background(TvColors.Amber, RoundedCornerShape(50)))
-        if (focused) Box(Modifier.fillMaxWidth().height(14.dp).border(2.dp, TvColors.Amber.copy(alpha = .55f), RoundedCornerShape(50)))
+        val height = if (focused) 6.dp else 4.dp
+        val played = fraction.coerceIn(0f, 1f)
+        Box(Modifier.fillMaxWidth().height(height).background(Color.White.copy(alpha = .28f), CircleShape))
+        Box(Modifier.fillMaxWidth(played).height(height).background(TvColors.Amber, CircleShape))
+        if (focused) {
+            Box(Modifier.align(BiasAlignment(played * 2 - 1, 0f)).size(16.dp).background(TvColors.Focus, CircleShape))
+        }
     }
 }
 
@@ -418,17 +479,7 @@ private fun BoxScope.TvPlayerDrawer(model: TvPlayerModel) {
         else -> "episodes"
     }
     LaunchedEffect(kind) { focus.requestFocusWhenReady() }
-    Column(
-        Modifier
-            .align(Alignment.CenterEnd)
-            .fillMaxHeight()
-            .width(400.dp)
-            .background(Color(0xF509090B))
-            .padding(horizontal = 16.dp, vertical = TvSpacing.Edge)
-            .focusRequester(focus)
-            .tvFocusTrap(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    TvDrawer(Modifier.focusRequester(focus).tvFocusTrap()) {
         val picker = session.streamPicker
         when {
             session.queueOpen -> TvQueueList(
@@ -445,6 +496,7 @@ private fun BoxScope.TvPlayerDrawer(model: TvPlayerModel) {
                     resumeFrom = picker.resumeFrom,
                     loading = picker.loading,
                     error = picker.error,
+                    lastSource = model.request.source.takeIf { picker.episode.id == model.request.identity.videoId },
                     onSelectAddon = controller::selectStreamAddon,
                     onRetry = controller::retryStreams,
                     onSelect = controller::selectStream,
@@ -454,7 +506,7 @@ private fun BoxScope.TvPlayerDrawer(model: TvPlayerModel) {
                 focus = remember { FocusRequester() },
             )
             else -> {
-                val mediaItem = model.request.mediaItem ?: return@Column
+                val mediaItem = model.request.mediaItem ?: return@TvDrawer
                 val videos = model.request.episodes
                 val seasons = remember(videos) {
                     videos.mapNotNull(VideoItem::season).distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }

@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import media.conduit.mobile.foundation.SubtitleStyle
+import media.conduit.mobile.tv.TvAudioDrawer
+import media.conduit.mobile.tv.TvSubtitleDrawer
+import media.conduit.mobile.tv.TvTrack
 
 @Composable
 internal fun BoxScope.MpvTrackPanel(
@@ -65,6 +68,37 @@ internal fun BoxScope.MpvTrackPanel(
 ) {
     val tracks = remember(view, type, revision) {
         view.tracks(if (type == C.TRACK_TYPE_AUDIO) "audio" else "sub")
+    }
+    if (LocalPlayerEngineBridge.current != null) {
+        if (type == C.TRACK_TYPE_AUDIO) {
+            TvAudioDrawer(
+                tracks.map { track ->
+                    track.asTvTrack(track.label.ifBlank { "Audio ${track.id}" }, track.audioDetail()) { view.selectAudio(track.id); onAudioSelected(track) }
+                },
+                onDismiss,
+            )
+        } else {
+            TvSubtitleDrawer(
+                tracks.map { track ->
+                    val name = if (track.isEmbeddedSubtitle()) track.mpvVariantName() else track.label.substringAfter('·').trim().ifBlank { "Add-on subtitle" }
+                    track.asTvTrack(name, null) {
+                        view.selectSubtitle(track.id, track.selectionKey, true)
+                        onSubtitleSelectionChanged(track.selectionKey, track.language, track.label, true)
+                    }
+                },
+                preferredLanguage = devicePreferredLanguageCode(preferredSubtitleLanguage),
+                onOff = {
+                    view.selectSubtitle(null, null, false)
+                    onSubtitleSelectionChanged(null, null, null, false)
+                },
+            ) {
+                SubtitleStyleControls(
+                    subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White,
+                    delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync,
+                )
+            }
+        }
+        return
     }
     if (type == C.TRACK_TYPE_AUDIO) {
         MpvAudioTrackPanel(
@@ -134,10 +168,7 @@ private fun BoxScope.MpvAudioTrackPanel(
 @Composable
 private fun MpvAudioTrackRow(track: MpvTrack, onClick: () -> Unit) {
     val primary = track.label.ifBlank { "Audio ${track.id}" }
-    val secondary = listOfNotNull(
-        track.language?.takeIf(String::isNotBlank)?.let { mpvLanguageName(mpvSubtitleLanguageKey(it, it)) },
-        if (track.forced) "Forced" else null,
-    ).joinToString(" · ")
+    val secondary = track.audioDetail()
     Surface(
         onClick = onClick,
         modifier = Modifier.focusRing(RoundedCornerShape(12.dp), Color.White).initialFocus(track.selected),
@@ -331,6 +362,14 @@ private fun MpvTrackRow(label: String, selected: Boolean, onClick: () -> Unit) {
         }
     }
 }
+
+private fun MpvTrack.audioDetail(): String = listOfNotNull(
+    language?.takeIf(String::isNotBlank)?.let { mpvLanguageName(mpvSubtitleLanguageKey(it, it)) },
+    if (forced) "Forced" else null,
+).joinToString(" · ")
+
+private fun MpvTrack.asTvTrack(name: String, detail: String?, onSelect: () -> Unit) =
+    TvTrack(id.toString(), mpvSubtitleLanguageKey(language, label), mpvLanguageName(), name, detail, selected, onSelect = onSelect)
 
 private fun MpvTrack.isEmbeddedSubtitle(): Boolean = selectionKey?.startsWith("embedded:") == true
 

@@ -117,7 +117,8 @@ import coil3.compose.AsyncImage
 @Composable
 fun App() {
     val services = rememberPlatformServices()
-    val preferencesRepository = remember(services.settings) { DevicePreferencesRepository(services.settings) }
+    val television = LocalTvPresentation.current != null
+    val preferencesRepository = remember(services.settings) { DevicePreferencesRepository(services.settings, television) }
     val initialPreferences = remember(preferencesRepository, services.info.name) {
         val loaded = preferencesRepository.load()
         val normalized = loaded.normalizedForPlatform(services.info.name)
@@ -2250,6 +2251,7 @@ private fun BoxScope.PlaybackSessionHost(
                     skip = activeSkip.takeIf { skipPromptVisible },
                     engine = engineBridge,
                     onWatchParty = watchParty?.let { party -> { party.sheetOpen = true } },
+                    inWatchParty = watchParty?.party != null,
                     overlayOpen = watchParty?.sheetOpen == true,
                     onControlsVisibilityChanged = { controlsVisible = it },
                     onClose = {

@@ -3,6 +3,7 @@ package media.conduit.mobile.tv
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,9 +44,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -85,6 +93,9 @@ import media.conduit.mobile.licenseNotices
 import media.conduit.mobile.normalizeManifestUrl
 import media.conduit.mobile.profileColor
 
+/** How often the add-ons page looks for changes made on a phone. */
+private const val AddonRefreshMs = 10_000L
+
 private enum class TvSettingsSection(val label: String) {
     Profiles("Profiles"),
     Addons("Add-ons"),
@@ -92,6 +103,7 @@ private enum class TvSettingsSection(val label: String) {
     Data("Profile data"),
     Playback("Playback"),
     Appearance("Appearance"),
+    WatchTogether("Watch together"),
     Account("Account"),
     Advanced("Advanced"),
     About("About"),
@@ -118,10 +130,24 @@ internal fun TvSettings(model: TvShellModel, memory: TvFocusMemory, active: Bool
         }
     }
 
+    val pane = remember { FocusRequester() }
+    val currentSection = remember { FocusRequester() }
     TvPage("Settings") {
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.width(170.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                TvSettingsSection.entries.forEach { entry ->
+            // Left and Right cross to the open section and to its first row, not to whatever is level with the
+            // focused row: landing on another section would switch the pane.
+            Column(
+                Modifier.width(170.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.key != Key.DirectionRight) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyDown) pane.requestFocus()
+                        true
+                    }
+                    .focusRestorer(currentSection)
+                    .focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TvSettingsSection.entries.filter { it != TvSettingsSection.WatchTogether || model.onWatchParty != null }.forEach { entry ->
                     TvFocusable(
                         onClick = { section = entry },
                         onFocused = {
@@ -138,7 +164,9 @@ internal fun TvSettings(model: TvShellModel, memory: TvFocusMemory, active: Bool
                                 else -> Color.Transparent
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().tvRememberFocus(memory, "section:${entry.name}"),
+                        modifier = Modifier.fillMaxWidth()
+                            .then(if (entry == section) Modifier.focusRequester(currentSection) else Modifier)
+                            .tvRememberFocus(memory, "section:${entry.name}"),
                     ) {
                         Text(
                             entry.label,
@@ -150,9 +178,9 @@ internal fun TvSettings(model: TvShellModel, memory: TvFocusMemory, active: Bool
                 }
             }
             if (section == TvSettingsSection.Data) {
-                TvProfileData(model, onBack = { section = TvSettingsSection.Profiles }, Modifier.weight(1f).fillMaxHeight())
+                TvProfileData(model, onBack = { section = TvSettingsSection.Profiles }, Modifier.weight(1f).fillMaxHeight().focusRequester(pane).focusGroup())
             } else LazyColumn(
-                Modifier.weight(1f).fillMaxHeight(),
+                Modifier.weight(1f).fillMaxHeight().focusRequester(pane).focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 contentPadding = PaddingValues(bottom = 60.dp),
             ) {
@@ -167,6 +195,14 @@ internal fun TvSettings(model: TvShellModel, memory: TvFocusMemory, active: Bool
                     TvSettingsSection.HomeRows -> item { TvHomeRows(model) }
                     TvSettingsSection.Playback -> playbackSettings(model.preferences, model.onPreferencesChanged)
                     TvSettingsSection.Appearance -> appearanceSettings(model)
+                    TvSettingsSection.WatchTogether -> item {
+                        TvSettingRow(
+                            "Open Watch together",
+                            "Start a party, join one with an invitation, or return to the one you are in.",
+                            onClick = { model.onWatchParty?.invoke() },
+                            modifier = Modifier.tvRememberFocus(memory, "watchTogether"),
+                        )
+                    }
                     TvSettingsSection.Account -> item { TvAccountSettings(model) }
                     TvSettingsSection.Advanced -> advancedSettings(model, logsOpen, onLogs = { logsOpen = it })
                     TvSettingsSection.About -> aboutSettings(model)
@@ -445,6 +481,7 @@ private fun TvAddonManager(model: TvShellModel) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         profile?.let { TvAddonSourceRow(model, it) }
         if (!linked) {
+            TvAddonPhoneHandoff(model)
             TvSectionLabel("Install", Modifier.padding(start = 14.dp, top = 12.dp))
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvTextField(
@@ -511,6 +548,39 @@ private fun TvAddonManager(model: TvShellModel) {
             },
             onDismiss = { removeTarget = null },
         )
+    }
+}
+
+/** Add-on links are long, so the web app on a phone is the easier place to paste one. New add-ons appear here on their own. */
+@Composable
+private fun TvAddonPhoneHandoff(model: TvShellModel) {
+    val baseUrl = model.state.endpoint?.baseUrl ?: return
+    var address by remember(baseUrl) { mutableStateOf<String?>(null) }
+    LaunchedEffect(baseUrl) {
+        address = try {
+            model.api.profileTransferWebUrl(baseUrl)
+        } catch (cause: kotlinx.coroutines.CancellationException) {
+            throw cause
+        } catch (_: Exception) {
+            null
+        }
+        while (address != null) {
+            delay(AddonRefreshMs)
+            model.onRefresh()
+        }
+    }
+    val url = address ?: return
+    TvSectionLabel("Add from your phone", Modifier.padding(start = 14.dp, top = 12.dp))
+    Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        TvQrCode(url, Modifier.size(104.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Scan to open conduit on your phone", color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Sign in, choose ${model.activeProfile?.name ?: "this profile"}, then open Settings > Add-ons. New add-ons show up here.",
+                color = TvColors.Muted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 

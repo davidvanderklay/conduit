@@ -79,6 +79,7 @@ fun SubtitleStyleControls(
             contentColor = contentColor,
             canDecrease = style.sizePercent > SubtitleStyle.SizeRange.first,
             canIncrease = style.sizePercent < SubtitleStyle.SizeRange.last,
+            startsFocus = true,
             onStep = { direction ->
                 onChange(style.copy(sizePercent = (style.sizePercent + direction * SubtitleStyle.SizeStep).coerceIn(SubtitleStyle.SizeRange)))
             },
@@ -202,13 +203,14 @@ private fun SubtitleStepper(
     canDecrease: Boolean,
     canIncrease: Boolean,
     repeatOnHold: Boolean = false,
+    startsFocus: Boolean = false,
     onStep: (Int) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = contentColor, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         SubtitleStepButton(-1, "Decrease $label", Icons.Rounded.Remove, canDecrease, repeatOnHold, contentColor, onStep)
         Text(value, color = contentColor, textAlign = TextAlign.Center, modifier = Modifier.width(64.dp))
-        SubtitleStepButton(1, "Increase $label", Icons.Rounded.Add, canIncrease, repeatOnHold, contentColor, onStep)
+        SubtitleStepButton(1, "Increase $label", Icons.Rounded.Add, canIncrease, repeatOnHold, contentColor, onStep, Modifier.initialFocus(startsFocus))
     }
 }
 
@@ -221,6 +223,7 @@ private fun SubtitleStepButton(
     repeatOnHold: Boolean,
     contentColor: Color,
     onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val latestStep by rememberUpdatedState(onStep)
@@ -244,7 +247,7 @@ private fun SubtitleStepButton(
         onClick = { if (repeated) repeated = false else latestStep(direction) },
         enabled = enabled,
         interactionSource = interaction,
-        modifier = Modifier.size(40.dp).focusRing(CircleShape, Color.White),
+        modifier = modifier.size(40.dp).focusRing(CircleShape, Color.White),
     ) {
         Icon(icon, description, tint = contentColor.copy(alpha = if (enabled) 1f else .3f))
     }

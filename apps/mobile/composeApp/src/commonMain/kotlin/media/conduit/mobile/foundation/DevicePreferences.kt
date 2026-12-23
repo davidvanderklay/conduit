@@ -85,8 +85,14 @@ fun DevicePreferences.normalizedForPlatform(platformName: String): DevicePrefere
         this
     }
 
-class DevicePreferencesRepository(private val store: SettingsStore) {
+/**
+ * [television] turns on reusing the last source by default, because picking one with a remote is slow.
+ * A TV keeps that choice under its own key: every save writes all settings, so an older TV app has
+ * already stored the phone default without anyone choosing it.
+ */
+class DevicePreferencesRepository(private val store: SettingsStore, private val television: Boolean = false) {
     private val prefix = "preferences.v1."
+    private val savedStreamsKey = if (television) "tv-auto-select-saved-streams" else "auto-select-saved-streams"
 
     fun load() = DevicePreferences(
         amoledBlack = bool("amoled", false),
@@ -104,7 +110,7 @@ class DevicePreferencesRepository(private val store: SettingsStore) {
         ),
         touchGestures = bool("touch-gestures", true),
         holdToSpeed = bool("hold-to-speed", true),
-        autoSelectSavedStreams = bool("auto-select-saved-streams", false),
+        autoSelectSavedStreams = bool(savedStreamsKey, television),
         autoSelectNextStreams = bool("auto-select-next-streams", true),
         lastStreamAddonId = store.get(prefix + "last-stream-addon-id")?.takeIf(String::isNotBlank),
         miniplayerOnBack = bool("miniplayer-on-back", true),
@@ -146,7 +152,7 @@ class DevicePreferencesRepository(private val store: SettingsStore) {
         store.put(prefix + "subtitle-outline", value.subtitleStyle.outline.toString())
         store.put(prefix + "touch-gestures", value.touchGestures.toString())
         store.put(prefix + "hold-to-speed", value.holdToSpeed.toString())
-        store.put(prefix + "auto-select-saved-streams", value.autoSelectSavedStreams.toString())
+        store.put(prefix + savedStreamsKey, value.autoSelectSavedStreams.toString())
         store.put(prefix + "auto-select-next-streams", value.autoSelectNextStreams.toString())
         store.put(prefix + "last-stream-addon-id", value.lastStreamAddonId.orEmpty())
         store.put(prefix + "miniplayer-on-back", value.miniplayerOnBack.toString())

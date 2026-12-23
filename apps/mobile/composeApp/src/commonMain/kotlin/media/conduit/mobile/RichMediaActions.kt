@@ -1,7 +1,6 @@
 package media.conduit.mobile
 
 import androidx.compose.foundation.focusGroup
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,21 +8,26 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -31,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -406,7 +412,7 @@ internal fun RichPosterCard(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvArtworkFocus(interaction, RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .border(1.dp, ArtworkEdge, RoundedCornerShape(8.dp)),
         ) {
@@ -421,7 +427,7 @@ internal fun RichPosterCard(
                 Modifier.fillMaxWidth().height(24.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .5f)))),
             )
-            PosterWatchStatus(watch?.state ?: PosterWatchState.Unwatched, Modifier.align(Alignment.TopStart).padding(6.dp))
+            PosterWatchStatus(watch?.state ?: PosterWatchState.Unwatched, Modifier.align(Alignment.TopStart).padding(6.dp), hasRail = progress.showsRail())
             ProgressRail(progress, Modifier.align(Alignment.BottomCenter))
         }
         if (showLabels) {
@@ -484,7 +490,7 @@ internal fun RichProgressCard(
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvArtworkFocus(interaction, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF342B55), Color(0xFF17151E)))))
             WideArtwork(displayTitle, video, metadata, progress.poster)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .45f)))))
@@ -502,10 +508,21 @@ internal fun RichProgressCard(
     }
 }
 
+/** Marks the picture a remote is on. Captions stay outside, so the ring never crosses text. */
+private fun Modifier.tvArtworkFocus(interaction: MutableInteractionSource, shape: Shape): Modifier = composed {
+    if (LocalTvPresentation.current == null) return@composed this
+    val focused by interaction.collectIsFocusedAsState()
+    if (focused) border(3.dp, Color.White, shape) else this
+}
+
 @Composable
-private fun PosterWatchStatus(state: PosterWatchState, modifier: Modifier = Modifier) {
+private fun PosterWatchStatus(state: PosterWatchState, modifier: Modifier = Modifier, hasRail: Boolean = false) {
     if (state == PosterWatchState.Unwatched) return
     val complete = state == PosterWatchState.Complete
+    val tv = LocalTvPresentation.current != null
+    // From a couch the minus reads as "remove", and the progress rail already says "started".
+    if (tv && !complete && hasRail) return
+    val icon = if (complete) Icons.Rounded.Check else if (tv) Icons.Rounded.PlayArrow else Icons.Rounded.Remove
     Surface(
         modifier = modifier.size(24.dp),
         shape = CircleShape,
@@ -513,14 +530,16 @@ private fun PosterWatchStatus(state: PosterWatchState, modifier: Modifier = Modi
         contentColor = if (complete) Color(0xFF002C18) else Color(0xFF241900),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(if (complete) Icons.Rounded.Check else Icons.Rounded.Remove, if (complete) "Complete" else "Partially watched", Modifier.size(15.dp))
+            Icon(icon, if (complete) "Complete" else "Partially watched", Modifier.size(15.dp))
         }
     }
 }
 
+private fun ProgressSummary?.showsRail(): Boolean = this != null && !watched && durationMs > 0 && positionMs > 0
+
 @Composable
 private fun ProgressRail(progress: ProgressSummary?, modifier: Modifier = Modifier) {
-    if (progress == null || progress.watched || progress.durationMs <= 0 || progress.positionMs <= 0) return
+    if (progress == null || !progress.showsRail()) return
     LinearProgressIndicator(
         progress = { (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) },
         modifier = modifier.fillMaxWidth().height(4.dp),
@@ -529,7 +548,38 @@ private fun ProgressRail(progress: ProgressSummary?, modifier: Modifier = Modifi
     )
 }
 
+/** The title menu's container: a bottom sheet for touch, a centered dialog for a remote. */
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActionSheetFrame(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalTvPresentation.current == null) {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF171719),
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp), content = content)
+        }
+        return
+    }
+    val firstAction = remember { FocusRequester() }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        LaunchedEffect(Unit) { firstAction.requestFocusWhenReady() }
+        Column(
+            Modifier
+                .width(380.dp)
+                .heightIn(max = 480.dp)
+                .background(Color(0xFF18181B), RoundedCornerShape(16.dp))
+                .border(1.dp, Color.White.copy(alpha = .10f), RoundedCornerShape(16.dp))
+                .padding(10.dp)
+                .verticalScroll(rememberScrollState())
+                .focusRequester(firstAction)
+                .focusGroup(),
+            content = content,
+        )
+    }
+}
+
 @Composable
 internal fun MediaActionSheet(
     target: MediaActionTarget?,
@@ -544,7 +594,6 @@ internal fun MediaActionSheet(
     // active sheet is dismissed and its target is cleared.
     val scope = rememberCoroutineScope()
     val active = target ?: return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var removingHistory by remember(active.progress?.videoId) { mutableStateOf(false) }
     val saved = snapshot?.library.orEmpty().any { it.type == active.item.type && it.id == active.item.id }
     val progress = active.progress
@@ -589,178 +638,164 @@ internal fun MediaActionSheet(
             metadataCache?.load(active.item)
         }
     }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF171719),
-    ) {
-        // A remote has no pointer to start from, so on TV focus opens on the first action.
-        val firstAction = remember { FocusRequester() }
-        if (LocalTvPresentation.current != null) {
-            LaunchedEffect(Unit) {
-                withFrameNanos { }
-                runCatching { firstAction.requestFocus() }
+    ActionSheetFrame(onDismiss) {
+        Text(
+            resolvedVideo?.title
+                ?: resolvedVideo?.name
+                ?: active.season?.let { if (it == 0) "Specials" else "Season $it" }
+                ?: progress?.videoTitle
+                ?: active.item.name,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (active.context != MediaActionContext.Browse && active.context != MediaActionContext.Season && active.canPlay) {
+            ActionRow(if (watchProgress != null && watchProgress.positionMs > 0 && !watchProgress.watched) "Resume" else "Play", Icons.Rounded.PlayArrow) {
+                onDismiss(); onPlay(active)
             }
         }
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp).focusRequester(firstAction).focusGroup()) {
-            Text(
-                resolvedVideo?.title
-                    ?: resolvedVideo?.name
-                    ?: active.season?.let { if (it == 0) "Specials" else "Season $it" }
-                    ?: progress?.videoTitle
-                    ?: active.item.name,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (active.context != MediaActionContext.Browse && active.context != MediaActionContext.Season && active.canPlay) {
-                ActionRow(if (watchProgress != null && watchProgress.positionMs > 0 && !watchProgress.watched) "Resume" else "Play", Icons.Rounded.PlayArrow) {
-                    onDismiss(); onPlay(active)
-                }
+        if (active.context != MediaActionContext.Episode && active.context != MediaActionContext.Season) {
+            ActionRow("Details", Icons.Rounded.Info) { onDismiss(); onDetails(active) }
+        }
+        if (queueItem != null && (queueIndex >= 0 || canQueueActiveVideo)) {
+            // Toasts fire before the mutation launches: dismissing this
+            // sheet cancels its composition scope mid-network, and an emit
+            // placed after the await would never run.
+            fun addToQueueWithFeedback() {
+                val next = queue.addToQueue(queueItem)
+                val rank = next.indexOfFirst { it.key == queueItem.key } + 1
+                QueueToasts.emit(if (rank <= 1) "Up next" else "Added to queue · #$rank")
+                scope.launch { onMutation(ProfileMutation.SetQueue(next)) }
             }
-            if (active.context != MediaActionContext.Episode && active.context != MediaActionContext.Season) {
-                ActionRow("Details", Icons.Rounded.Info) { onDismiss(); onDetails(active) }
+            fun moveToFrontWithFeedback() {
+                QueueToasts.emit("Playing next")
+                scope.launch { onMutation(ProfileMutation.SetQueue(queue.moveToQueueFront(queueItem))) }
             }
-            if (queueItem != null && (queueIndex >= 0 || canQueueActiveVideo)) {
-                // Toasts fire before the mutation launches: dismissing this
-                // sheet cancels its composition scope mid-network, and an emit
-                // placed after the await would never run.
-                fun addToQueueWithFeedback() {
-                    val next = queue.addToQueue(queueItem)
-                    val rank = next.indexOfFirst { it.key == queueItem.key } + 1
-                    QueueToasts.emit(if (rank <= 1) "Up next" else "Added to queue · #$rank")
-                    scope.launch { onMutation(ProfileMutation.SetQueue(next)) }
+            fun removeFromQueueWithFeedback() {
+                QueueToasts.emit("Removed from queue")
+                scope.launch { onMutation(ProfileMutation.SetQueue(queue.removeFromQueue(queueItem.key))) }
+            }
+            when {
+                queueIndex == 0 -> ActionRow("Remove from queue", Icons.Rounded.PlaylistRemove) {
+                    onDismiss()
+                    removeFromQueueWithFeedback()
                 }
-                fun moveToFrontWithFeedback() {
-                    QueueToasts.emit("Playing next")
-                    scope.launch { onMutation(ProfileMutation.SetQueue(queue.moveToQueueFront(queueItem))) }
-                }
-                fun removeFromQueueWithFeedback() {
-                    QueueToasts.emit("Removed from queue")
-                    scope.launch { onMutation(ProfileMutation.SetQueue(queue.removeFromQueue(queueItem.key))) }
-                }
-                when {
-                    queueIndex == 0 -> ActionRow("Remove from queue", Icons.Rounded.PlaylistRemove) {
-                        onDismiss()
-                        removeFromQueueWithFeedback()
-                    }
-                    queueIndex > 0 -> {
-                        if (canQueueActiveVideo) {
-                            ActionRow("Move to next", Icons.Rounded.VerticalAlignTop) {
-                                onDismiss()
-                                moveToFrontWithFeedback()
-                            }
-                        }
-                        ActionRow("Remove from queue", Icons.Rounded.PlaylistRemove) {
-                            onDismiss()
-                            removeFromQueueWithFeedback()
-                        }
-                    }
-                    queue.isNotEmpty() && canQueueActiveVideo -> {
-                        ActionRow("Play next", Icons.Rounded.SkipNext) {
+                queueIndex > 0 -> {
+                    if (canQueueActiveVideo) {
+                        ActionRow("Move to next", Icons.Rounded.VerticalAlignTop) {
                             onDismiss()
                             moveToFrontWithFeedback()
                         }
-                        ActionRow("Add to queue", Icons.Rounded.PlaylistAdd) {
-                            onDismiss()
-                            addToQueueWithFeedback()
-                        }
                     }
-                    canQueueActiveVideo -> ActionRow("Add to queue", Icons.Rounded.PlaylistAdd) {
+                    ActionRow("Remove from queue", Icons.Rounded.PlaylistRemove) {
+                        onDismiss()
+                        removeFromQueueWithFeedback()
+                    }
+                }
+                queue.isNotEmpty() && canQueueActiveVideo -> {
+                    ActionRow("Play next", Icons.Rounded.SkipNext) {
+                        onDismiss()
+                        moveToFrontWithFeedback()
+                    }
+                    ActionRow("Add to queue", Icons.Rounded.PlaylistAdd) {
                         onDismiss()
                         addToQueueWithFeedback()
                     }
                 }
-            }
-            if (active.context == MediaActionContext.Season) {
-                ActionRow(
-                    if (seasonVideos.isEmpty()) "No released episodes available"
-                    else if (seasonComplete) "Mark season unwatched"
-                    else "Mark season watched",
-                    if (seasonComplete) Icons.Rounded.Replay else Icons.Rounded.Check,
-                    enabled = seasonVideos.isNotEmpty(),
-                ) {
+                canQueueActiveVideo -> ActionRow("Add to queue", Icons.Rounded.PlaylistAdd) {
                     onDismiss()
-                    scope.launch {
-                        onMutation(
-                            ProfileMutation.SetSeriesWatched(
-                                active.item,
-                                seasonVideos,
-                                seasonProgress,
-                                !seasonComplete,
-                            ),
-                        )
-                    }
+                    addToQueueWithFeedback()
                 }
-            } else if (
-                (active.context == MediaActionContext.Browse || active.context == MediaActionContext.Library) &&
-                active.item.type == "series" && active.video == null
+            }
+        }
+        if (active.context == MediaActionContext.Season) {
+            ActionRow(
+                if (seasonVideos.isEmpty()) "No released episodes available"
+                else if (seasonComplete) "Mark season unwatched"
+                else "Mark season watched",
+                if (seasonComplete) Icons.Rounded.Replay else Icons.Rounded.Check,
+                enabled = seasonVideos.isNotEmpty(),
             ) {
-                ActionRow(
-                    if (releasedVideos.isEmpty()) "Loading series episodes…"
-                    else if (seriesComplete) "Mark series unwatched"
-                    else "Mark series watched",
-                    if (seriesComplete) Icons.Rounded.Replay else Icons.Rounded.Check,
-                    enabled = releasedVideos.isNotEmpty(),
-                ) {
-                    onDismiss()
-                    scope.launch {
-                        onMutation(
-                            ProfileMutation.SetSeriesWatched(
-                                active.item,
-                                releasedVideos,
-                                seriesProgress,
-                                !seriesComplete,
-                            ),
-                        )
-                    }
+                onDismiss()
+                scope.launch {
+                    onMutation(
+                        ProfileMutation.SetSeriesWatched(
+                            active.item,
+                            seasonVideos,
+                            seasonProgress,
+                            !seasonComplete,
+                        ),
+                    )
                 }
-            } else if (
-                watchProgress != null || active.item.type == "movie" || active.context == MediaActionContext.Episode ||
-                (active.video != null && active.canPlay)
+            }
+        } else if (
+            (active.context == MediaActionContext.Browse || active.context == MediaActionContext.Library) &&
+            active.item.type == "series" && active.video == null
+        ) {
+            ActionRow(
+                if (releasedVideos.isEmpty()) "Loading series episodes…"
+                else if (seriesComplete) "Mark series unwatched"
+                else "Mark series watched",
+                if (seriesComplete) Icons.Rounded.Replay else Icons.Rounded.Check,
+                enabled = releasedVideos.isNotEmpty(),
             ) {
-                ActionRow(
-                    if (watchProgress?.watched == true) "Mark unwatched" else "Mark watched",
-                    if (watchProgress?.watched == true) Icons.Rounded.Replay else Icons.Rounded.Check,
-                ) {
-                    onDismiss()
-                    scope.launch { onMutation(ProfileMutation.SetWatched(active.item, watchProgress, active.video, watchProgress?.watched != true)) }
+                onDismiss()
+                scope.launch {
+                    onMutation(
+                        ProfileMutation.SetSeriesWatched(
+                            active.item,
+                            releasedVideos,
+                            seriesProgress,
+                            !seriesComplete,
+                        ),
+                    )
                 }
             }
-            if (active.context == MediaActionContext.Episode && episodeSeasonVideos.isNotEmpty()) {
-                ActionRow(
-                    if (episodeSeasonComplete) "Mark season unwatched" else "Mark season watched",
-                    if (episodeSeasonComplete) Icons.Rounded.Replay else Icons.Rounded.Check,
-                ) {
-                    onDismiss()
-                    scope.launch {
-                        onMutation(
-                            ProfileMutation.SetSeriesWatched(
-                                active.item,
-                                episodeSeasonVideos,
-                                episodeSeasonProgress,
-                                !episodeSeasonComplete,
-                            ),
-                        )
-                    }
+        } else if (
+            watchProgress != null || active.item.type == "movie" || active.context == MediaActionContext.Episode ||
+            (active.video != null && active.canPlay)
+        ) {
+            ActionRow(
+                if (watchProgress?.watched == true) "Mark unwatched" else "Mark watched",
+                if (watchProgress?.watched == true) Icons.Rounded.Replay else Icons.Rounded.Check,
+            ) {
+                onDismiss()
+                scope.launch { onMutation(ProfileMutation.SetWatched(active.item, watchProgress, active.video, watchProgress?.watched != true)) }
+            }
+        }
+        if (active.context == MediaActionContext.Episode && episodeSeasonVideos.isNotEmpty()) {
+            ActionRow(
+                if (episodeSeasonComplete) "Mark season unwatched" else "Mark season watched",
+                if (episodeSeasonComplete) Icons.Rounded.Replay else Icons.Rounded.Check,
+            ) {
+                onDismiss()
+                scope.launch {
+                    onMutation(
+                        ProfileMutation.SetSeriesWatched(
+                            active.item,
+                            episodeSeasonVideos,
+                            episodeSeasonProgress,
+                            !episodeSeasonComplete,
+                        ),
+                    )
                 }
             }
-            if (active.context == MediaActionContext.Continue && progress != null) {
-                ActionRow("Remove from Continue Watching", Icons.Rounded.VisibilityOff) {
-                    onDismiss(); scope.launch { onMutation(ProfileMutation.SetDismissed(progress, true)) }
-                }
+        }
+        if (active.context == MediaActionContext.Continue && progress != null) {
+            ActionRow("Remove from Continue Watching", Icons.Rounded.VisibilityOff) {
+                onDismiss(); scope.launch { onMutation(ProfileMutation.SetDismissed(progress, true)) }
             }
-            if (active.context != MediaActionContext.Episode && active.context != MediaActionContext.Continue) {
-                ActionRow(if (saved) "Remove from library" else "Add to library", if (saved) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, destructive = saved) {
-                    onDismiss(); scope.launch { onMutation(ProfileMutation.SetLibrary(active.item, !saved)) }
-                }
+        }
+        if (active.context != MediaActionContext.Episode && active.context != MediaActionContext.Continue) {
+            ActionRow(if (saved) "Remove from library" else "Add to library", if (saved) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, destructive = saved) {
+                onDismiss(); scope.launch { onMutation(ProfileMutation.SetLibrary(active.item, !saved)) }
             }
-            if (active.context == MediaActionContext.History && progress != null) {
-                ActionRow("Remove from history", Icons.Rounded.DeleteOutline, destructive = true) { removingHistory = true }
-            }
+        }
+        if (active.context == MediaActionContext.History && progress != null) {
+            ActionRow("Remove from history", Icons.Rounded.DeleteOutline, destructive = true) { removingHistory = true }
         }
     }
     if (removingHistory && progress != null) {

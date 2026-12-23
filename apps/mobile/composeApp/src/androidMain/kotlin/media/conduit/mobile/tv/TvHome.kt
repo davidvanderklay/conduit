@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,12 +49,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import media.conduit.mobile.ContinueWatchingCard
 import media.conduit.mobile.ContinueWatchingEntry
 import media.conduit.mobile.KeepHomeAtTop
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
 import media.conduit.mobile.MediaActionTarget
+import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.RichPosterCard
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.WatchMetadataCache
@@ -73,7 +76,7 @@ import media.conduit.mobile.rememberWatchMetadataCache
 internal data class TvHeroItem(val item: CatalogItem, val eyebrow: String? = null)
 
 @Composable
-internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean) {
+internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean, focused: Boolean) {
     val sync = model.sync
     val cache = model.homeCache
     var result by cache.result
@@ -86,6 +89,17 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean)
     val firstTile = remember { FocusRequester() }
     val tileSpec = LocalBringIntoViewSpec.current
     val rowLead = with(LocalDensity.current) { 34.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    // Back first returns to the top of a scrolled Home. From there it opens the side menu.
+    PlatformBackHandler(
+        enabled = focused && listState.firstVisibleItemIndex > 0,
+        onBack = {
+            scope.launch {
+                listState.scrollToItem(0)
+                firstTile.requestFocusWhenReady()
+            }
+        },
+    )
     val rowPivot = remember(rowLead) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - rowLead
@@ -263,7 +277,7 @@ private fun TvContinueCard(
         entry = entry,
         onClick = { model.onResume(item, entry.targetVideoId) },
         onActions = openActions,
-        modifier = modifier.width(168.dp).tvMenuKey(openActions).focusRing(RoundedCornerShape(14.dp)) {
+        modifier = modifier.width(168.dp).tvMenuKey(openActions).focusRing(RoundedCornerShape(12.dp), width = 3.dp) {
             onFocused(
                 TvHeroItem(
                     item,

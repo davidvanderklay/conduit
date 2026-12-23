@@ -2,7 +2,6 @@ package media.conduit.mobile.tv
 
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,8 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.Key
@@ -49,12 +51,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import media.conduit.mobile.LocalPlatformBackEnabled
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.PlaybackPresentation
@@ -67,20 +71,23 @@ import media.conduit.mobile.profileColor
 import media.conduit.mobile.fadeBetween
 import media.conduit.mobile.rememberScreenFade
 
-private data class TvRailEntry(val destination: AppDestination, val label: String, val icon: ImageVector)
+private enum class TvRailEntry(val label: String, val icon: ImageVector) {
+    Home("Home", Icons.Rounded.Home),
+    Search("Search", Icons.Rounded.Search),
+    Discover("Discover", Icons.Rounded.Explore),
+    Library("Library", Icons.Rounded.VideoLibrary),
+    Settings("Settings", Icons.Rounded.Settings),
+}
 
-private val railEntries = listOf(
-    TvRailEntry(AppDestination.Home, "Home", Icons.Rounded.Home),
-    TvRailEntry(AppDestination.Search, "Discover", Icons.Rounded.Explore),
-    TvRailEntry(AppDestination.Library, "Library", Icons.Rounded.VideoLibrary),
-    TvRailEntry(AppDestination.Profile, "Settings", Icons.Rounded.Settings),
-)
+/** How long a second Back on Home's side menu leaves the app. */
+private const val ExitConfirmMs = 3_000L
 
 /** Screens without their own rail entry highlight the entry they were opened from. */
-private fun AppDestination.railOwner(): AppDestination = when (this) {
-    AppDestination.ContinueWatching -> AppDestination.Home
-    AppDestination.Calendar -> AppDestination.Library
-    else -> this
+private fun AppDestination.railEntry(searching: Boolean): TvRailEntry = when (this) {
+    AppDestination.Home, AppDestination.ContinueWatching -> TvRailEntry.Home
+    AppDestination.Search -> if (searching) TvRailEntry.Search else TvRailEntry.Discover
+    AppDestination.Library, AppDestination.Calendar -> TvRailEntry.Library
+    AppDestination.Profile -> TvRailEntry.Settings
 }
 
 /**
@@ -97,8 +104,21 @@ internal fun TvShell(model: TvShellModel) {
     val contentFocus = remember { FocusRequester() }
     var railFocused by remember { mutableStateOf(false) }
     var profilesOpen by remember { mutableStateOf(false) }
-    val memories = remember(model.activeProfile?.id) { AppDestination.entries.associateWith { TvFocusMemory() } }
-    val memory = memories.getValue(destination)
+    // Search and Discover share a destination, because the app opens either one from a title's cast or genres.
+    var searchChosen by remember { mutableStateOf(false) }
+    LaunchedEffect(model.browseQuery) { if (model.browseQuery.isNotBlank()) searchChosen = true }
+    LaunchedEffect(model.detailsOpen) { searchChosen = model.browseQuery.isNotBlank() }
+    val searching = searchChosen || model.browseQuery.isNotBlank()
+    val entry = destination.railEntry(searching)
+    val page = destination to entry
+    val memories = remember(model.activeProfile?.id) { mutableMapOf<Pair<AppDestination, TvRailEntry>, TvFocusMemory>() }
+    val memory = memories.getOrPut(page) { TvFocusMemory() }
+    var exitArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(exitArmed) {
+        if (!exitArmed) return@LaunchedEffect
+        delay(ExitConfirmMs)
+        exitArmed = false
+    }
     var queueOpen by remember { mutableStateOf(false) }
     val covered = model.detailsOpen || playerOpen || profilesOpen || queueOpen || model.overlayOpen
 
@@ -106,25 +126,32 @@ internal fun TvShell(model: TvShellModel) {
     // a target itself when the layer above closes: the rail, or another card that scrolls the page.
     var awaitingFocus by remember { mutableStateOf(false) }
     var returnToRail by remember { mutableStateOf(false) }
-    LaunchedEffect(covered, destination) {
+    // Choosing a page in the rail moves on to that page. A request stays open until focus has had its chance to move.
+    var pageRequest by remember { mutableIntStateOf(0) }
+    var handledRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(covered, page, pageRequest) {
         if (covered) {
             if (!awaitingFocus) returnToRail = railFocused
             awaitingFocus = true
             return@LaunchedEffect
         }
-        val toRail = if (awaitingFocus) returnToRail else railFocused
+        val toRail = if (awaitingFocus) returnToRail else railFocused && pageRequest == handledRequest
         awaitingFocus = false
         if (toRail) {
             if (!railFocused) railFocus.requestFocusWhenReady()
         } else if (!memory.restore()) {
             contentFocus.requestFocusWhenReady()
         }
+        handledRequest = pageRequest
     }
     PlatformBackHandler(
-        enabled = !covered && (!railFocused || destination != AppDestination.Home),
+        enabled = !covered && !(exitArmed && railFocused && destination == AppDestination.Home),
         onBack = {
-            if (!railFocused) railFocus.requestFocus()
-            else model.dispatch(AppAction.Navigate(AppDestination.Home))
+            when {
+                !railFocused -> railFocus.requestFocus()
+                destination != AppDestination.Home -> model.dispatch(AppAction.Navigate(AppDestination.Home))
+                else -> exitArmed = true
+            }
         },
     )
 
@@ -134,23 +161,39 @@ internal fun TvShell(model: TvShellModel) {
         LocalContentColor provides Color.White,
     ) {
         val background = MaterialTheme.colorScheme.background
-        val pages = rememberScreenFade(destination)
+        val pages = rememberScreenFade(page)
         val layers = rememberScreenFade(model.detailsOpen)
         Box(Modifier.fillMaxSize().background(background).drawBehind { with(layers) { if (last == true) drawGone() } }) {
             Box(with(layers) { Modifier.fillMaxSize().staying(false, background) }.tvFocusBlocked { covered || awaitingFocus }) {
                 Box(Modifier.fillMaxSize().fadeBetween(pages).focusRequester(contentFocus).focusGroup()) {
                     when (destination) {
-                        AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered)
-                        AppDestination.Search -> TvDiscover(model, memory)
-                        AppDestination.Library, AppDestination.Calendar -> TvLibrary(model, memory, active = !covered)
+                        AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered, focused = !covered && !railFocused)
+                        AppDestination.Search -> if (searching) TvSearch(model, memory) else TvDiscover(model, memory)
+                        AppDestination.Library, AppDestination.Calendar -> TvLibrary(model, memory, active = !covered, onQueue = { queueOpen = true })
                         AppDestination.Profile -> TvSettings(model, memory, active = !covered)
                     }
                 }
+                if (railFocused) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .6f)))
                 TvRail(
-                    selected = destination.railOwner(),
+                    selected = entry,
+                    entries = TvRailEntry.entries,
                     profile = model.activeProfile,
                     expanded = railFocused,
-                    onSelect = { model.dispatch(AppAction.Navigate(it)) },
+                    onSelect = { chosen ->
+                        pageRequest++
+                        searchChosen = chosen == TvRailEntry.Search
+                        if (chosen == TvRailEntry.Discover) model.onBrowseQueryChange("")
+                        model.dispatch(
+                            AppAction.Navigate(
+                                when (chosen) {
+                                    TvRailEntry.Home -> AppDestination.Home
+                                    TvRailEntry.Search, TvRailEntry.Discover -> AppDestination.Search
+                                    TvRailEntry.Library -> AppDestination.Library
+                                    TvRailEntry.Settings -> AppDestination.Profile
+                                },
+                            ),
+                        )
+                    },
                     onProfiles = { profilesOpen = true },
                     selectedFocus = railSelection,
                     modifier = Modifier
@@ -163,8 +206,9 @@ internal fun TvShell(model: TvShellModel) {
                             true
                         }
                         .focusRequester(railFocus)
-                        // Entering the rail lands on the current destination, not the nearest icon.
-                        .focusRestorer(railSelection)
+                        // Entering the rail lands on the current page, not the nearest icon or the last one used:
+                        // choosing an actor or a genre changes the page from outside the rail.
+                        .focusProperties { onEnter = { railSelection.requestFocus() } }
                         .focusGroup(),
                 )
             }
@@ -186,9 +230,6 @@ internal fun TvShell(model: TvShellModel) {
                         model.dispatch(AppAction.SelectProfile(profile.id))
                     },
                     onDismiss = { profilesOpen = false },
-                    queueCount = model.sync.snapshot?.queue?.size ?: 0,
-                    onQueue = { profilesOpen = false; queueOpen = true },
-                    onWatchParty = model.onWatchParty?.let { open -> { profilesOpen = false; open() } },
                 )
             }
             if (queueOpen) {
@@ -197,16 +238,11 @@ internal fun TvShell(model: TvShellModel) {
                     onClose = { queueOpen = false },
                 )
             }
+            if (exitArmed && railFocused && !covered) {
+                TvNotice("Press Back again to leave conduit", Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.Edge))
+            }
             SnackbarHost(model.notices, Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.Edge)) { data ->
-                Text(
-                    data.visuals.message,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .background(Color(0xF018181B), RoundedCornerShape(10.dp))
-                        .border(1.dp, TvColors.Hairline, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                )
+                TvNotice(data.visuals.message)
             }
         }
     }
@@ -214,10 +250,11 @@ internal fun TvShell(model: TvShellModel) {
 
 @Composable
 private fun TvRail(
-    selected: AppDestination,
+    selected: TvRailEntry,
+    entries: List<TvRailEntry>,
     profile: ProfileSummary?,
     expanded: Boolean,
-    onSelect: (AppDestination) -> Unit,
+    onSelect: (TvRailEntry) -> Unit,
     onProfiles: () -> Unit,
     selectedFocus: FocusRequester,
     modifier: Modifier = Modifier,
@@ -225,26 +262,22 @@ private fun TvRail(
     Column(
         modifier
             .fillMaxHeight()
-            .width(if (expanded) 200.dp else TvSpacing.Rail)
+            .width(if (expanded) 224.dp else TvSpacing.Rail)
             .background(
-                if (expanded) {
-                    Brush.horizontalGradient(listOf(Color(0xFA09090B), Color(0xE609090B), Color.Transparent))
-                } else {
-                    Brush.horizontalGradient(listOf(Color(0x9909090B), Color.Transparent))
-                },
+                if (expanded) SolidColor(Color(0xFF111113)) else Brush.horizontalGradient(listOf(Color(0x9909090B), Color.Transparent)),
             )
-            .padding(start = 14.dp, top = TvSpacing.Edge, bottom = TvSpacing.Edge),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(start = 14.dp, top = TvSpacing.Edge, end = 14.dp, bottom = TvSpacing.Edge),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         ConduitMark(Modifier.padding(start = 6.dp).size(36.dp))
         Spacer(Modifier.weight(1f))
-        railEntries.forEach { entry ->
+        entries.forEach { entry ->
             TvRailItem(
                 label = entry.label,
-                selected = entry.destination == selected,
+                selected = entry == selected,
                 expanded = expanded,
-                onClick = { onSelect(entry.destination) },
-                modifier = if (entry.destination == selected) Modifier.focusRequester(selectedFocus) else Modifier,
+                onClick = { onSelect(entry) },
+                modifier = if (entry == selected) Modifier.focusRequester(selectedFocus) else Modifier,
             ) { tint -> Icon(entry.icon, null, tint = tint, modifier = Modifier.size(24.dp)) }
         }
         Spacer(Modifier.weight(1f))
@@ -268,7 +301,7 @@ private fun TvRailItem(
 ) {
     TvFocusable(
         onClick = onClick,
-        modifier = modifier,
+        modifier = if (expanded) modifier.fillMaxWidth() else modifier,
         shape = RoundedCornerShape(24.dp),
         container = { focused ->
             when {
@@ -315,9 +348,6 @@ private fun TvProfilePicker(
     active: ProfileSummary?,
     onSelect: (ProfileSummary) -> Unit,
     onDismiss: () -> Unit,
-    queueCount: Int,
-    onQueue: () -> Unit,
-    onWatchParty: (() -> Unit)?,
 ) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { first.requestFocusWhenReady() }
@@ -347,14 +377,10 @@ private fun TvProfilePicker(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TvButton(if (queueCount > 0) "Queue · $queueCount" else "Queue", onClick = onQueue)
-            onWatchParty?.let { TvButton("Watch together", onClick = it) }
-        }
     }
 }
 
-/** The playback queue outside the player, opened from the profile menu. */
+/** The playback queue outside the player, opened from the library. */
 @Composable
 private fun TvQueueDrawer(model: TvShellModel, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }

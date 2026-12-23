@@ -109,13 +109,11 @@ internal fun TvSignIn(model: TvSignInModel) {
     var registering by remember(model.authentication.needsOwner) { mutableStateOf(model.authentication.needsOwner) }
     var recovering by remember { mutableStateOf(false) }
     var choosingServer by remember(model.endpoint.baseUrl) { mutableStateOf(false) }
-    var pairing by remember(model.endpoint.baseUrl) { mutableStateOf(false) }
-    if (pairing) {
-        TvPhoneSignIn(model, onCancel = { pairing = false })
-        return
-    }
+    // Typing with a remote is slow, so a phone comes first. Setting up a new server still needs the form.
+    var typing by remember(model.endpoint.baseUrl) { mutableStateOf(false) }
+    val phoneFirst = !typing && !(model.authenticationReady && model.authentication.needsOwner)
     val first = remember { FocusRequester() }
-    LaunchedEffect(choosingServer) { first.requestFocus() }
+    LaunchedEffect(choosingServer, phoneFirst) { if (choosingServer || !phoneFirst) first.requestFocusWhenReady() }
 
     if (choosingServer) {
         var customServer by remember {
@@ -151,6 +149,12 @@ internal fun TvSignIn(model: TvSignInModel) {
         }
         return
     }
+
+    if (phoneFirst) {
+        TvPhoneSignIn(model, onType = { typing = true }, onChooseServer = { choosingServer = true })
+        return
+    }
+    PlatformBackHandler(enabled = typing, onBack = { if (recovering) recovering = false else typing = false })
 
     val title = when {
         recovering -> "Recover your account"
@@ -238,20 +242,18 @@ internal fun TvSignIn(model: TvSignInModel) {
             }
         }
         if (model.authenticationReady && !recovering && !registering) {
-            TvButton(
-                model.authentication.oidc.takeIf { it.enabled }?.let { "${it.displayName ?: "Continue with Google"} on your phone" }
-                    ?: "Sign in with your phone",
-                onClick = { pairing = true },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            TvButton("Sign in with your phone", onClick = { typing = false }, modifier = Modifier.fillMaxWidth())
         }
-        TvButton(
-            "Server: ${if (model.endpoint == DefaultServerEndpoint) "Default" else model.endpoint.label}",
-            onClick = { choosingServer = true },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        TvServerButton(model, onClick = { choosingServer = true })
     }
 }
+
+@Composable
+private fun TvServerButton(model: TvSignInModel, onClick: () -> Unit) = TvButton(
+    "Server: ${if (model.endpoint == DefaultServerEndpoint) "Default" else model.endpoint.label}",
+    onClick = onClick,
+    modifier = Modifier.fillMaxWidth(),
+)
 
 @Composable
 internal fun TvHouseholdSetup(onCreate: (String, String) -> Unit) {
@@ -310,15 +312,15 @@ internal fun TvConnectionError(message: String, onRetry: () -> Unit, onChangeSer
  * there, and approves. The code carries only a request id.
  */
 @Composable
-private fun TvPhoneSignIn(model: TvSignInModel, onCancel: () -> Unit) {
+private fun TvPhoneSignIn(model: TvSignInModel, onType: () -> Unit, onChooseServer: () -> Unit) {
     var attempt by remember { mutableStateOf(0) }
     var pairing by remember { mutableStateOf<TvPairing?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val action = remember { FocusRequester() }
-    PlatformBackHandler(onBack = onCancel)
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt, model.authenticationReady) {
         pairing = null
         error = null
+        if (!model.authenticationReady) return@LaunchedEffect
         val started = runCatching { model.onStartPairing() }.getOrElse {
             error = it.message ?: "Unable to start phone sign-in"
             return@LaunchedEffect
@@ -335,22 +337,35 @@ private fun TvPhoneSignIn(model: TvSignInModel, onCancel: () -> Unit) {
             if (approved) return@LaunchedEffect
         }
     }
-    LaunchedEffect(pairing == null) { action.requestFocusWhenReady() }
-    TvAccountFrame("Sign in with your phone", "Scan the code with your phone camera, sign in there, and approve this TV.") {
-        val current = pairing
-        if (current != null) {
-            TvQrCode(current.request.verificationUrl, Modifier.size(220.dp))
-            Text("Confirm this code on your phone", color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium)
-            Text(current.request.userCode, color = TvColors.Amber, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            TvButton("Cancel", onClick = onCancel, modifier = Modifier.fillMaxWidth().focusRequester(action))
+    val problem = model.authenticationError ?: error
+    LaunchedEffect(problem == null) { action.requestFocusWhenReady() }
+    TvAccountFrame(
+        "Sign in with your phone",
+        if (model.authentication.oidc.enabled) {
+            "Scan the code with your phone camera, sign in there, and approve this TV."
         } else {
-            Text(error ?: "Preparing a code…", color = if (error != null) MaterialTheme.colorScheme.error else TvColors.Muted)
-            if (error != null) {
-                TvButton("New code", onClick = { attempt++ }, primary = true, modifier = Modifier.fillMaxWidth().focusRequester(action))
-                TvButton("Back", onClick = onCancel, modifier = Modifier.fillMaxWidth())
-            } else {
-                TvButton("Cancel", onClick = onCancel, modifier = Modifier.fillMaxWidth().focusRequester(action))
-            }
+            "Scan the code with your phone camera and approve this TV. If the page asks, sign in to conduit in that browser first, then scan again."
+        },
+    ) {
+        val current = pairing
+        Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+            if (current != null) TvQrCode(current.request.verificationUrl, Modifier.fillMaxSize())
+            else Text(
+                problem ?: if (model.authenticationReady) "Preparing a code…" else "Waking server…",
+                color = if (problem != null) MaterialTheme.colorScheme.error else TvColors.Muted,
+            )
         }
+        if (current != null) {
+            Text("Confirm this code on your phone", color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium)
+            Text(current.request.userCode, color = TvColors.Amber, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        }
+        TvFormError(model.error)
+        val onAction = Modifier.fillMaxWidth().focusRequester(action)
+        when {
+            model.authenticationError != null -> TvButton("Retry", onClick = model.onRetryAuthentication, primary = true, modifier = onAction)
+            error != null -> TvButton("New code", onClick = { attempt++ }, primary = true, modifier = onAction)
+        }
+        TvButton("Use email and password", onClick = onType, modifier = if (problem == null) onAction else Modifier.fillMaxWidth())
+        TvServerButton(model, onChooseServer)
     }
 }

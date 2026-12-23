@@ -1,5 +1,8 @@
 package media.conduit.mobile
 
+import media.conduit.mobile.tv.TvAudioDrawer
+import media.conduit.mobile.tv.TvSubtitleDrawer
+import media.conduit.mobile.tv.TvTrack
 import media.conduit.mobile.foundation.LocalScreenReader
 
 import android.app.Activity
@@ -809,8 +812,13 @@ actual fun NativePlayer(
             mpvView?.let { view -> withContext(Dispatchers.IO) { view.applyResizeMode(resizeMode) } }
         }
     }
-    LaunchedEffect(mpvView, subtitleStyle, activeEngine) {
-        if (activeEngine == NativePlaybackEngine.Libmpv) mpvView?.applySubtitleStyle(subtitleStyle)
+    val shownSubtitleStyle = if (engineBridge?.controlsShown == true) {
+        subtitleStyle.copy(offsetPercent = maxOf(subtitleStyle.offsetPercent, TvControlsSubtitleOffset))
+    } else {
+        subtitleStyle
+    }
+    LaunchedEffect(mpvView, shownSubtitleStyle, activeEngine) {
+        if (activeEngine == NativePlaybackEngine.Libmpv) mpvView?.applySubtitleStyle(shownSubtitleStyle)
     }
     LaunchedEffect(controlsVisible, playing, speedMenuOpen, screenReader) {
         if (!screenReader && controlsVisible && playing && !speedMenuOpen) {
@@ -896,7 +904,7 @@ actual fun NativePlayer(
                     val scale = if (resizeMode == ANDROID_RESIZE_MODE_ZOOM) 1.15f else 1f
                     it.scaleX = scale
                     it.scaleY = scale
-                    it.subtitleView?.applySubtitleStyle(subtitleStyle, presentation == PlaybackPresentation.FullScreen)
+                    it.subtitleView?.applySubtitleStyle(shownSubtitleStyle, presentation == PlaybackPresentation.FullScreen)
                     (activity as? MainActivity)?.setConduitPipSourceView(it)
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -1088,7 +1096,10 @@ actual fun NativePlayer(
                 @Suppress("UNUSED_EXPRESSION") tracksRevision
                 PlayerTrackPanel(
                     player = player,
+                    // The player is one object throughout, so only this tells the panel that a choice took effect.
+                    tracks = player.currentTracks,
                     type = type,
+                    preferredSubtitleLanguage = devicePreferredLanguageCode(preferredSubtitleLanguage),
                     subtitleStyle = subtitleStyle,
                     onSubtitleStyleChanged = onSubtitleStyleChanged,
                     subtitleDelayMs = subtitleDelayMs,
@@ -1172,6 +1183,19 @@ private fun androidAudioLanguageName(format: androidx.media3.common.Format): Str
         ?: "Unknown language"
 }
 
+private fun androidAudioTrackDisplay(format: androidx.media3.common.Format, index: Int): AudioTrackDisplay = audioTrackDisplay(
+    AudioTrackDisplayInfo(
+        title = format.label.orEmpty(),
+        languageCode = format.language,
+        languageName = androidAudioLanguageName(format),
+        codec = format.codecs ?: format.sampleMimeType,
+        channelCount = format.channelCount.takeIf { it > 0 },
+        sampleRate = format.sampleRate.takeIf { it > 0 },
+        bitrate = (format.averageBitrate.takeIf { it > 0 } ?: format.peakBitrate.takeIf { it > 0 })?.toLong(),
+    ),
+    fallback = "Audio track ${index + 1}",
+)
+
 @Composable
 private fun PlayerTimePill(
     value: String,
@@ -1189,6 +1213,9 @@ private fun PlayerTimePill(
         Text(value, color = Color.White, modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/** Subtitle offset, as a percentage of the video height, that clears the title, timeline, and buttons on TV. */
+private const val TvControlsSubtitleOffset = 26
 
 /**
  * Matches the mpv players on iOS, desktop, and Android: white text with no
@@ -1229,7 +1256,9 @@ private fun androidResizeModeLabel(mode: Int): String = when (mode) {
 @Composable
 private fun BoxScope.PlayerTrackPanel(
     player: ExoPlayer,
+    tracks: Tracks,
     type: Int,
+    preferredSubtitleLanguage: String?,
     subtitleStyle: SubtitleStyle,
     onSubtitleStyleChanged: (SubtitleStyle) -> Unit,
     subtitleDelayMs: Long,
@@ -1241,7 +1270,7 @@ private fun BoxScope.PlayerTrackPanel(
     onAudioSelected: (Format) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val groups = player.currentTracks.groups.filter { it.type == type }
+    val groups = tracks.groups.filter { it.type == type }
     val context = androidx.compose.ui.platform.LocalContext.current
     val options = groups.flatMap { group -> (0 until group.length).map { index -> PlayerTrackOption(group, index) } }
     val selectedOption = options.firstOrNull { it.group.isTrackSelected(it.index) }
@@ -1254,6 +1283,35 @@ private fun BoxScope.PlayerTrackPanel(
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type, false).clearOverridesOfType(type).addOverride(TrackSelectionOverride(option.group.mediaTrackGroup, option.index)).build()
         chosenLanguage = option.languageKey
         if (close) onDismiss() else subtitlePage = "overview"
+    }
+    fun turnSubtitlesOff() {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, true).build()
+        onSubtitleSelectionChanged(null, null, false)
+    }
+    if (LocalPlayerEngineBridge.current != null) {
+        if (type == C.TRACK_TYPE_AUDIO) {
+            TvAudioDrawer(
+                options.mapIndexed { index, option ->
+                    val display = androidAudioTrackDisplay(option.group.getTrackFormat(option.index), index)
+                    TvTrack(option.key, option.languageKey, option.languageName, display.primary, display.secondary, option.selected, option.supported) { select(option, false) }
+                },
+                onDismiss,
+            )
+        } else {
+            TvSubtitleDrawer(
+                options.map { option ->
+                    TvTrack(option.key, option.languageKey, option.languageName, option.variantName, null, option.selected, option.supported) { select(option, false) }
+                },
+                preferredLanguage = preferredSubtitleLanguage,
+                onOff = ::turnSubtitlesOff,
+            ) {
+                SubtitleStyleControls(
+                    subtitleStyle, onSubtitleStyleChanged, Modifier.verticalScroll(rememberScrollState()), contentColor = Color.White,
+                    delayMs = subtitleDelayMs, onDelayChange = onSubtitleDelayChanged, onSyncByEar = onSyncByEar, onAutoSync = onAutoSync,
+                )
+            }
+        }
+        return
     }
     if (type == C.TRACK_TYPE_TEXT) {
         FullscreenSubtitlePanel(player, options, selectedOption, subtitleStyle, onSubtitleStyleChanged, subtitleDelayMs, onSubtitleDelayChanged, onSyncByEar, onAutoSync, onBeforeSelection, onSubtitleSelectionChanged, onDismiss)
@@ -1270,7 +1328,7 @@ private fun BoxScope.PlayerTrackPanel(
             Spacer(Modifier.height(14.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (type == C.TRACK_TYPE_TEXT && subtitlePage == "overview") {
-                    item { PlayerTrackRow("Off", selectedOption == null) { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, true).build(); onSubtitleSelectionChanged(null, null, false); onDismiss() } }
+                    item { PlayerTrackRow("Off", selectedOption == null) { turnSubtitlesOff(); onDismiss() } }
                     item { PlayerTrackRow("Language  ·  ${selectedOption?.languageName ?: "Choose"}", false) { subtitlePage = "language" } }
                     item { PlayerTrackRow("Variant  ·  ${selectedOption?.variantName ?: "Automatic"}", false, selectedOption != null) { subtitlePage = "variant" } }
                     item { PlayerTrackRow("Subtitle settings  ·  Managed by Android", false) { Toast.makeText(context, "Subtitle appearance follows your Android caption preferences.", Toast.LENGTH_LONG).show() } }
@@ -1286,19 +1344,7 @@ private fun BoxScope.PlayerTrackPanel(
                     items((0 until group.length).toList()) { index ->
                         val format = group.getTrackFormat(index)
                         val supported = group.isTrackSupported(index)
-                        val display = audioTrackDisplay(
-                            AudioTrackDisplayInfo(
-                                title = format.label.orEmpty(),
-                                languageCode = format.language,
-                                languageName = androidAudioLanguageName(format),
-                                codec = format.codecs ?: format.sampleMimeType,
-                                channelCount = format.channelCount.takeIf { it > 0 },
-                                sampleRate = format.sampleRate.takeIf { it > 0 },
-                                bitrate = (format.averageBitrate.takeIf { it > 0 }
-                                    ?: format.peakBitrate.takeIf { it > 0 })?.toLong(),
-                            ),
-                            fallback = "Audio track ${index + 1}",
-                        )
+                        val display = androidAudioTrackDisplay(format, index)
                         PlayerAudioTrackRow(display, group.isTrackSelected(index), supported) {
                             select(PlayerTrackOption(group, index), true)
                         }

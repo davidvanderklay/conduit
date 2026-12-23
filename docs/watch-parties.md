@@ -1,6 +1,6 @@
 # Watch parties
 
-Start a party from **Watch together** on Home or in the player. Household parties appear to other profiles in the household. **Invite guests** creates a single-use invitation for another signed-in account on the same Conduit server. Invitations expire after 24 hours; creating another revokes the previous invitation. Up to eight profiles can join.
+Start a party from **Watch together** on Home or in the player. On TV it is in the player and under **Settings > Watch together**. Household parties appear to other profiles in the household. **Invite guests** creates a single-use invitation for another signed-in account on the same Conduit server. Invitations expire after 24 hours; creating another revokes the previous invitation. Up to eight profiles can join.
 
 The host selects content and controls play, pause, seek, speed, and episode changes. Each guest resolves a source through their own add-ons. Stream URLs, cookies, and credentials are never broadcast. Local audio, subtitles, and volume remain independent. A browser may need a Play tap to allow autoplay.
 

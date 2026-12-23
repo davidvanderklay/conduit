@@ -2256,6 +2256,7 @@ internal fun MediaDetailsScreen(
                         resumeFrom = resumePositionLabel(resumePosition),
                         loading = streamsLoading,
                         error = streamsError,
+                        lastSource = playingVideoId.let { selectedPlaybackSources[it] ?: progressForVideoId(it)?.playbackSource },
                         onSelectAddon = ::selectStreamPageAddon,
                         onRetry = { requestStreams(selectedVideo, addonId = selectedStreamAddonId) },
                         onSelect = ::selectStreamFromPage,
