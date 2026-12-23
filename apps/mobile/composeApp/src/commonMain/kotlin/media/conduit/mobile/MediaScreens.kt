@@ -2372,6 +2372,7 @@ internal fun MediaDetailsScreen(
     val titleLogo = details?.logo?.takeIf(String::isNotBlank)
     var titleLogoAnalysis by remember(titleLogo) { mutableStateOf<LogoAnalysis?>(null) }
     var titleLogoState by remember(titleLogo) { mutableStateOf(TitleLogoState.Loading) }
+    val logoExpected = titleLogo != null && titleLogoState != TitleLogoState.Failed
     val titleLogoFilter = if (titleLogoAnalysis?.dark == true) ColorFilter.tint(Color.White) else null
     val detailHeaderCollapseOffset = with(LocalDensity.current) { (heroHeight - 72.dp).roundToPx() }
     val detailHeaderCollapsed by remember(detailsListState, detailHeaderCollapseOffset) {
@@ -2426,7 +2427,7 @@ internal fun MediaDetailsScreen(
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = PageGutter, end = PageGutter, bottom = 8.dp)
                         .graphicsLayer { alpha = pageAlpha },
-                    horizontalAlignment = if (titleLogo != null) Alignment.CenterHorizontally else Alignment.Start,
+                    horizontalAlignment = if (logoExpected) Alignment.CenterHorizontally else Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                 // The name stands in for a logo that is slow or missing, but does not flash before a quick one.
@@ -2439,7 +2440,7 @@ internal fun MediaDetailsScreen(
                     }
                 }
                 Box(Modifier.fillMaxWidth()) {
-                if (titleLogo == null || titleLogoState == TitleLogoState.Failed || slow && titleLogoState != TitleLogoState.Shown) {
+                if (!logoExpected || slow && titleLogoState != TitleLogoState.Shown) {
                     Text(
                         details?.name ?: item.name,
                         style = MaterialTheme.typography.headlineLarge,
@@ -2449,7 +2450,7 @@ internal fun MediaDetailsScreen(
                         },
                     )
                 }
-                if (titleLogo != null && titleLogoState != TitleLogoState.Failed) {
+                if (logoExpected) {
                     AsyncImage(
                         model = rememberLogoRequest(titleLogo),
                         contentDescription = details.name,
@@ -2473,7 +2474,7 @@ internal fun MediaDetailsScreen(
                 Column(
                     // Room for both lines, so the name does not move up when they arrive.
                     Modifier.heightIn(min = if (settled) 0.dp else 46.dp).graphicsLayer { alpha = detailsAlpha },
-                    horizontalAlignment = if (titleLogo != null) Alignment.CenterHorizontally else Alignment.Start,
+                    horizontalAlignment = if (logoExpected) Alignment.CenterHorizontally else Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                 TitleFactsRow(
