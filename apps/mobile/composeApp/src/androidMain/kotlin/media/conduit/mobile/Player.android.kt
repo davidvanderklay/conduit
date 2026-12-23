@@ -75,6 +75,9 @@ import android.net.Uri
 
 internal const val ANDROID_RESIZE_MODE_ZOOM = -1
 
+/** The player and the details screen under it both hold the lock, so only the last one to let go unlocks. */
+private var orientationLockHolders = 0
+
 @Composable
 actual fun PlayerOrientationLock(active: Boolean) {
     val activity = androidx.compose.ui.platform.LocalContext.current as? Activity
@@ -84,9 +87,12 @@ actual fun PlayerOrientationLock(active: Boolean) {
         ?.let(::shouldRestorePortraitAfterPlayback)
         ?: true
     DisposableEffect(activity, active) {
-        if (active) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (active) {
+            orientationLockHolders += 1
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         onDispose {
-            if (active) {
+            if (active && --orientationLockHolders == 0) {
                 activity?.requestedOrientation = if (restoresPortrait) {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 } else {

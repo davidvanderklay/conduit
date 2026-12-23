@@ -923,6 +923,7 @@ internal fun MediaDetailsScreen(
     onMutation: suspend (ProfileMutation) -> Result<Unit>,
     onBrowse: (MobileBrowseTarget) -> Unit,
     onPlayQueueItem: (PlaybackQueueItem) -> Unit,
+    onReturnToPlayer: () -> Unit,
     onBack: () -> Unit,
     onInteractiveBack: (() -> Unit)? = null,
     onBackCancelled: (() -> Unit)? = null,
@@ -1725,7 +1726,7 @@ internal fun MediaDetailsScreen(
                         video = video,
                         autoPlaySavedSource = true,
                         rankAllAutomaticStreams = true,
-                        preferredSource = currentPlaybackSource(),
+                        preferredSource = currentPlaybackSource() ?: playbackSession.state.request?.source,
                     )
                 }
             },
@@ -1914,7 +1915,15 @@ internal fun MediaDetailsScreen(
             playing = null
             openingPlayback = false
             autoResumeStage = AutoResumeStage.Inactive
-            playbackSession.cancelTransition()
+            val outgoing = playbackSession.returnToOutgoing() ?: return@LaunchedEffect
+            if (outgoing.identity.mediaType == item.type && outgoing.identity.mediaId == item.id) {
+                // Point this screen back at the playing episode, so Next and Sources act on it.
+                resetPlaybackForVideoChange(keepPlayerVisible = true)
+                selectedVideo = meta?.videos?.firstOrNull { it.id == outgoing.identity.videoId }
+                streamVideoId = outgoing.identity.videoId
+            } else if (playbackSession.state.presentation == PlaybackPresentation.FullScreen) {
+                onReturnToPlayer()
+            }
             return@LaunchedEffect
         }
         if (playbackAttemptId != null && !playbackSession.isCurrentAttempt(playbackAttemptId)) return@LaunchedEffect
@@ -2008,7 +2017,8 @@ internal fun MediaDetailsScreen(
         openingPlayback = false
     }
     LaunchedEffect(requestIdentity, externalSubtitlesLoaded, externalSubtitles) {
-        requestIdentity?.let { playbackSession.updateSubtitles(it, externalSubtitles, externalSubtitlesLoaded) }
+        // Until they load, a video this screen returned to keeps the subtitles it already has.
+        if (externalSubtitlesLoaded) requestIdentity?.let { playbackSession.updateSubtitles(it, externalSubtitles) }
     }
     val playbackOwner = remember { Any() }
     SideEffect {
