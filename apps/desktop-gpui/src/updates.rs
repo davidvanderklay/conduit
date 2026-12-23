@@ -152,6 +152,11 @@ impl Updates {
         notices.iter().flatten().count()
     }
 
+    /// Whether the account administers the server.
+    pub fn is_owner(&self) -> bool {
+        self.status().is_some_and(|status| status.is_owner)
+    }
+
     /// Whether the server is too old for this app.
     pub fn server_is_outdated(&self) -> bool {
         self.status()
@@ -296,11 +301,19 @@ impl Updates {
                 "Builds from source never check for updates. Pull the code and build it again.",
             )
             .into_any_element()),
-            Installation::Flatpak => add(line(
-                "Updates and track changes are managed by Flatpak. Use your software manager or \
-                 flatpak update.",
-            )
-            .into_any_element()),
+            Installation::Flatpak => {
+                let branch = if track == Track::Nightly {
+                    "//nightly"
+                } else {
+                    ""
+                };
+                add(line(format!(
+                    "Updates and track changes are managed by Flatpak. Use your software manager \
+                     or flatpak update media.conduit.desktop{branch}, with the same installation \
+                     scope (--user or --system) you installed with."
+                ))
+                .into_any_element())
+            }
             Installation::Unknown => add(line(
                 "Update using your original installation method, after closing Conduit.",
             )

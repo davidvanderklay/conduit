@@ -28,7 +28,7 @@ use gpui::{
     linear_color_stop, linear_gradient, prelude::*, px,
 };
 use std::time::{Duration, Instant};
-use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles};
+use track_menu::{AddonSubtitle, Menu, TrackMenus, name_subtitles, subtitle_name};
 
 actions!(
     player,
@@ -77,6 +77,8 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// How long the seek bar is held still before the video follows.
+const PREVIEW_AFTER: Duration = Duration::from_millis(180);
 const HIDE_CONTROLS_AFTER: Duration = Duration::from_millis(2800);
 /// How long an automatic start may take, as in `stream-selection.ts` and
 /// `desktop-player.tsx`.
@@ -217,6 +219,10 @@ pub struct PlayerView {
     dragging: Option<Slider>,
     /// Where the seek bar is held during a drag.
     seek_target: Option<f64>,
+    /// Seeks once the bar is held still.
+    preview: Option<Task<()>>,
+    /// Whether the window was fullscreen before there was a player.
+    pub was_fullscreen: bool,
     muted_volume: f64,
     scale: Scale,
     /// The time on the right counts down.
@@ -334,6 +340,8 @@ impl PlayerView {
             menus: TrackMenus::new(delay),
             dragging: None,
             seek_target: None,
+            preview: None,
+            was_fullscreen: false,
             muted_volume: 100.0,
             scale: source.scale,
             remaining: false,
@@ -1093,8 +1101,14 @@ impl PlayerView {
             self.choose(TrackKind::Sub, &Choice::Track(None), cx);
             self.flash("Subtitles off", cx);
         } else if let Some(choice) = self.last_subtitle.clone() {
+            let tracks = &self.snapshot.tracks;
+            let name = tracks
+                .iter()
+                .find(|track| choice == Choice::Track(Some(track.id)))
+                .and_then(subtitle_name);
+            let name = name.unwrap_or_else(|| "Subtitles on".into());
             self.choose(TrackKind::Sub, &choice, cx);
-            self.flash("Subtitles on", cx);
+            self.flash(name, cx);
         } else {
             // Nothing to go back to.
             self.toggle_menu(Menu::Subtitles, cx);
@@ -1133,7 +1147,7 @@ impl PlayerView {
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stop();
-        if window.is_fullscreen() {
+        if window.is_fullscreen() && !self.was_fullscreen {
             window.toggle_fullscreen();
         }
         window.set_background_appearance(WindowBackgroundAppearance::Opaque);
@@ -1150,9 +1164,15 @@ impl PlayerView {
             Slider::Seek => {
                 let target = f64::from(fraction) * self.snapshot.duration;
                 self.seek_target = (!done).then_some(target);
+                self.preview = None;
                 if done {
                     self.snapshot.position = target;
                     self.seek_to(target, cx);
+                } else {
+                    self.preview = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(PREVIEW_AFTER).await;
+                        let _ = this.update(cx, |this, cx| this.seek_to(target, cx));
+                    }));
                 }
                 self.show_controls(cx);
                 cx.notify();
@@ -1395,7 +1415,7 @@ impl PlayerView {
         } = self.snapshot;
         let zoom = zoom(window);
         let size = |length: f32| px(length * zoom);
-        let up_next = self.prompt.read(cx).up_next().is_some();
+        let up_next = self.prompt.read(cx).up_next().map(UpNext::label);
         let position = self.seek_target.unwrap_or(self.snapshot.position);
         let part = |seconds: f64| {
             if duration > 0. {
@@ -1442,7 +1462,7 @@ impl PlayerView {
                 this.show_controls(cx);
                 cx.notify();
             }));
-        let button = |id: &'static str, glyph, label: &'static str| {
+        let button = |id: &'static str, glyph, label: SharedString| {
             let large = matches!(glyph, "play-filled" | "pause");
             let icon_size = if large { LARGE } else { MEDIUM };
             control(glyph, icon_size, theme::zinc_100(), zoom)
@@ -1453,8 +1473,8 @@ impl PlayerView {
                 })
         };
         let open = self.menus.open;
-        let menu_button = |id: &'static str, glyph, label, menu| {
-            button(id, glyph, label)
+        let menu_button = |id: &'static str, glyph, label: &'static str, menu| {
+            button(id, glyph, label.into())
                 .when(open == Some(menu), |button| button.bg(active_fill()))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_menu(menu, cx)))
         };
@@ -1499,17 +1519,15 @@ impl PlayerView {
             .items_center()
             .gap(size(BUTTON_GAP))
             .child(
-                button("play", play_icon, play_label)
+                button("play", play_icon, play_label.into())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx))),
             )
-            .when(up_next, |buttons| {
-                buttons.child(
-                    button("next", "skip-forward", "Play next")
-                        .on_click(cx.listener(|this, _, _, cx| this.go_next(cx))),
-                )
-            })
+            .children(up_next.map(|label| {
+                button("next", "skip-forward", label.into())
+                    .on_click(cx.listener(|this, _, _, cx| this.go_next(cx)))
+            }))
             .child(
-                button("mute", volume_icon, volume_label)
+                button("mute", volume_icon, volume_label.into())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             )
             .child(div().w(size(104.)).pl(size(4.)).child(volume_slider))
@@ -1523,7 +1541,7 @@ impl PlayerView {
                 Menu::Subtitles,
             ))
             .child(
-                button("scale", "scaling", "Video scale")
+                button("scale", "scaling", "Video scale".into())
                     .on_click(cx.listener(|this, _, _, cx| this.change_scale(cx))),
             );
         div()

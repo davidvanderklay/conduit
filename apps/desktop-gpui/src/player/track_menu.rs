@@ -960,6 +960,11 @@ pub fn name_subtitles(subtitles: Vec<Subtitle>) -> Vec<AddonSubtitle> {
     named
 }
 
+/// What to call subtitles in a few words.
+pub fn subtitle_name(track: &Track) -> Option<String> {
+    language_name(track.lang.as_deref(), track.title.as_deref()).or_else(|| track.title.clone())
+}
+
 fn language_name(lang: Option<&str>, title: Option<&str>) -> Option<String> {
     let code = language::track_language_code(lang, title)?;
     let known = language::playback_languages()
