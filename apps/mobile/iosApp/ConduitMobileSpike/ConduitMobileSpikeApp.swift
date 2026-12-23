@@ -241,6 +241,8 @@ private struct ConduitRootView: View {
             }
             .ignoresSafeArea()
         }
+        // The keyboard counts as bottom safe area, which would lift the tab bar above it.
+        .ignoresSafeArea(.keyboard)
         .statusBarHidden(systemChrome.immersivePlayback)
         .modifier(ConduitImmersiveSystemUIModifier(immersive: systemChrome.immersivePlayback))
     }

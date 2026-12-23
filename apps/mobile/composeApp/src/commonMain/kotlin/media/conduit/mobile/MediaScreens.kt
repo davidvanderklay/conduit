@@ -5126,7 +5126,8 @@ private fun AddonManagerScreen(
     Column(modifier.fillMaxSize()) {
         ProfileHeader("Add-ons", onBack)
         SyncStatusRow(sync, onChanged)
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 112.dp + systemBottom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { AddonSectionLabel("Overview") }
         item { Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
