@@ -191,6 +191,14 @@ jobs:
             target/release/bundle/conduit.flatpak \
             media.conduit.desktop "$FLATPAK_BRANCH" \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Check that the installed app finds its libraries
+        run: |
+          flatpak install --user --noninteractive target/release/bundle/conduit.flatpak
+          libraries="$(flatpak run --user --command=ldd \
+            "media.conduit.desktop//$FLATPAK_BRANCH" /app/bin/conduit)"
+          echo "$libraries"
+          grep -F 'libmpv.so.2 => /app/' <<< "$libraries"
+          if grep -F 'not found' <<< "$libraries"; then exit 1; fi
       - name: Finalize and verify signed repository
         if: github.event_name == 'push'
         env:
