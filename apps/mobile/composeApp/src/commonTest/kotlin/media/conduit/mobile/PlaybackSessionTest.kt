@@ -202,6 +202,85 @@ class PlaybackSessionTest {
     }
 
     @Test
+    fun givingUpOnTheNextEpisodeReturnsToTheOutgoingOneAsItWasLeft() = runTest {
+        val controller = PlaybackSessionController(this)
+        val request = PlaybackRequest(
+            identity = PlaybackIdentity("profile", "series", "show", "s1e1"),
+            url = "https://example.test/one.mp4",
+            title = "Episode 1",
+            mediaName = "Show",
+        )
+        val callbacks = PlaybackSessionCallbacks(
+            persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {},
+        )
+        val playing = PlaybackState(
+            loading = false, playing = true, positionMs = 60_000, durationMs = 600_000, videoWidth = 1920, videoHeight = 1080,
+        )
+        val next = request.identity.copy(videoId = "s1e2")
+        fun giveUpOnNext() {
+            // Next covers the player first and names the episode when its sources are requested.
+            controller.beginTransition("Episode 2", "Show", null)
+            controller.updatePlayback(controller.state.playback.copy(playing = false))
+            controller.beginTransition("Episode 2", "Show", null, identity = next)
+            controller.attachTransition(next, callbacks, owner = "replacement")
+            assertEquals(request, controller.returnToOutgoing())
+            assertNull(controller.state.transition)
+            assertFalse(controller.hasLiveOwner, "The replacement's screen must not drive the outgoing video")
+        }
+        controller.start(request, callbacks)
+        val sessionId = controller.state.sessionId
+
+        controller.updatePlayback(playing)
+        giveUpOnNext()
+        assertEquals(PlaybackCommand.Play, controller.state.command?.command)
+        assertEquals(PlaybackPresentation.FullScreen, controller.state.presentation)
+
+        controller.updatePlayback(playing.copy(playing = false))
+        giveUpOnNext()
+        assertEquals(PlaybackCommand.Pause, controller.state.command?.command)
+
+        controller.updatePlayback(playing)
+        controller.minimize()
+        giveUpOnNext()
+        assertEquals(PlaybackCommand.Play, controller.state.command?.command)
+        assertEquals(PlaybackPresentation.Mini, controller.state.presentation)
+        assertEquals(sessionId, controller.state.sessionId, "The outgoing video must not load again")
+    }
+
+    @Test
+    fun givingUpWithNoVideoToReturnToClosesThePlayer() = runTest {
+        val controller = PlaybackSessionController(this)
+        assertNull(controller.returnToOutgoing())
+        controller.start(
+            PlaybackRequest(
+                identity = PlaybackIdentity("profile", "series", "show", "s1e1"),
+                url = "https://example.test/one.mp4",
+                title = "Episode 1",
+                mediaName = "Show",
+            ),
+            PlaybackSessionCallbacks(persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {}),
+        )
+        controller.beginTransition("Episode 2", "Show", null)
+
+        assertNull(controller.returnToOutgoing())
+        assertNull(controller.state.request)
+        assertEquals(PlaybackPresentation.Closed, controller.state.presentation)
+    }
+
+    @Test
+    fun errorTitleSaysWhetherTheVideoHadStarted() {
+        val neverStarted = PlaybackSessionState().withPlayback(PlaybackState(loading = false, error = "Source died"))
+        assertEquals("Couldn't start this video", neverStarted.errorTitle)
+
+        val died = PlaybackSessionState()
+            .withPlayback(PlaybackState(loading = false, playing = true, durationMs = 600_000, videoWidth = 1920, videoHeight = 1080))
+            .withPlayback(PlaybackState(loading = false, error = "Source died"))
+        assertEquals("Playback stopped", died.errorTitle)
+        // The next episode failing to load is not the old one stopping.
+        assertEquals("Couldn't start this video", died.copy(transition = PlaybackTransition("Episode 2", "Show", null)).errorTitle)
+    }
+
+    @Test
     fun transitionSourcePickerKeepsTheHorizontalPlayerVisible() = runTest {
         val controller = PlaybackSessionController(this)
         val request = PlaybackRequest(

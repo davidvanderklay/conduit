@@ -13,6 +13,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,8 @@ internal fun ReadAheadDialog(seconds: Int?, onSave: (Int?) -> Unit, onDismiss: (
 @Composable
 internal fun PlaybackResumeDialog(positionMs: Long, onResume: () -> Unit, onRestart: () -> Unit, onDismiss: () -> Unit) {
     val focus = remember { FocusRequester() }
+    // The iOS edge swipe would otherwise reach the player under the prompt, which closes on Back.
+    CompositionLocalProvider(LocalPlatformBackEnabled provides true) { PlatformBackHandler(onBack = onDismiss) }
     AlertDialog(
         containerColor = Color.Black,
         onDismissRequest = onDismiss,
