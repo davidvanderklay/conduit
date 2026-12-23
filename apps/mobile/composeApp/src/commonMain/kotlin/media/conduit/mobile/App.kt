@@ -60,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -1053,7 +1054,7 @@ private fun AppShell(
     var browseQuery by remember(activeProfile?.id) { mutableStateOf("") }
     var focusSearchOnOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     var discoverSelection by remember(activeProfile?.id) { mutableStateOf(DiscoverSelection()) }
-    var adaptiveScrolledDown by remember { mutableStateOf(false) }
+    val adaptiveNavigation = remember { AdaptiveNavigationState() }
     var profileLaunchRequest by remember { mutableStateOf<ProfileLaunchRequest?>(null) }
     var profileLaunchSequence by remember { mutableIntStateOf(0) }
     val closeSelectedMedia: () -> Unit = {
@@ -1090,38 +1091,8 @@ private fun AppShell(
     }
     val refreshProfileData: () -> Unit = { requestRefresh(true) }
     rememberAppRecoveryTriggers(retryDelayMs = 30_000L * (1L shl refreshFailures)) { requestRefresh(false) }
-    LaunchedEffect(
-        state.destination,
-        browseQuery,
-        homeListState,
-        searchListState,
-        discoverGridState,
-        libraryGridState,
-        continueWatchingGridState,
-        settingsListState,
-    ) {
-        fun position(): Long = when (state.destination) {
-            AppDestination.Home -> (homeListState.firstVisibleItemIndex.toLong() shl 32) or homeListState.firstVisibleItemScrollOffset.toLong()
-            AppDestination.Search -> if (browseQuery.isBlank()) {
-                (discoverGridState.firstVisibleItemIndex.toLong() shl 32) or discoverGridState.firstVisibleItemScrollOffset.toLong()
-            } else {
-                (searchListState.firstVisibleItemIndex.toLong() shl 32) or searchListState.firstVisibleItemScrollOffset.toLong()
-            }
-            AppDestination.Library -> (libraryGridState.firstVisibleItemIndex.toLong() shl 32) or libraryGridState.firstVisibleItemScrollOffset.toLong()
-            AppDestination.Calendar -> 0L
-            AppDestination.Profile -> (settingsListState.firstVisibleItemIndex.toLong() shl 32) or settingsListState.firstVisibleItemScrollOffset.toLong()
-            AppDestination.ContinueWatching -> (continueWatchingGridState.firstVisibleItemIndex.toLong() shl 32) or continueWatchingGridState.firstVisibleItemScrollOffset.toLong()
-        }
-        var previous = position()
-        adaptiveScrolledDown = previous != 0L
-        snapshotFlow { position() }
-            .collect { current ->
-                if (current == 0L) adaptiveScrolledDown = false
-                else if (current > previous) adaptiveScrolledDown = true
-                else if (current < previous) adaptiveScrolledDown = false
-                previous = current
-            }
-    }
+    // Changing pages and starting a new search or catalog bring the bar back.
+    LaunchedEffect(state.destination, browseQuery, discoverSelection) { adaptiveNavigation.reset() }
     val selectMedia: (CatalogItem, String?) -> Unit = { item, videoId ->
         selectedMedia = item
         selectedVideoId = videoId
@@ -1450,7 +1421,8 @@ private fun AppShell(
                             selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
                             openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem, restorePlayer,
                             closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
-                            { profileFlowActive = it },
+                            // Called for every settings page that opens, so each one starts with the bar showing.
+                            { profileFlowActive = it; adaptiveNavigation.reset() },
                             refreshProfileData,
                             progressOutbox,
                             onPlaybackProgressChanged,
@@ -1461,6 +1433,7 @@ private fun AppShell(
                             homeCache,
                             profileLaunchRequest,
                             playbackSession,
+                            adaptiveNavigation,
                             Modifier.fillMaxSize(),
                         )
                     }
@@ -1495,7 +1468,12 @@ private fun AppShell(
         }
         val isIpad = platform.isIpad()
         val isTablet = platform.isTablet
-        val keyboardVisible = isIpad && PlatformKeyboard.visible
+        val imeInsets = WindowInsets.ime
+        val imeDensity = LocalDensity.current
+        // Derived so the keyboard's animation does not recompose the app on every frame.
+        val imeVisible by remember(imeInsets, imeDensity) { derivedStateOf { imeInsets.getBottom(imeDensity) > 0 } }
+        // Compose's iOS inset can stay above zero after the keyboard closes on iPad, so iOS uses UIKit's own report.
+        val keyboardVisible = if (platform.name.isIosPlatformName()) PlatformKeyboard.visible else imeVisible
         val appBottomNavigationVisible = !initialLoading && !expanded && bottomChromeVisible &&
             (!profileFlowActive || state.destination == AppDestination.Profile) &&
             !keyboardVisible
@@ -1506,7 +1484,7 @@ private fun AppShell(
             val ipadUsesClassicBar = isIpad && preferences.navigationStyle != NavigationStyle.Expanded
             val classic = ipadUsesClassicBar || preferences.navigationStyle == NavigationStyle.Classic
             val compact = !isIpad && (preferences.navigationStyle == NavigationStyle.Compact ||
-                (preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveScrolledDown))
+                (preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveNavigation.scrolledDown))
             val destinations = AppDestination.entries.filter(AppDestination::showInNavigation)
             // Keep the originating tab highlighted on contextual screens such as
             // watch history: Library when opened from the library header,
@@ -1526,7 +1504,7 @@ private fun AppShell(
                 compact = compact,
                 classic = classic,
                 adaptive = !isIpad && preferences.navigationStyle == NavigationStyle.Adaptive,
-                adaptiveHidden = !isIpad && preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveScrolledDown,
+                adaptiveHidden = !isIpad && preferences.navigationStyle == NavigationStyle.Adaptive && adaptiveNavigation.scrolledDown,
                 visible = appBottomNavigationVisible,
                 onSelect = navigateMain,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -1725,6 +1703,7 @@ private fun DestinationContent(
     homeCache: HomeScreenCache,
     profileLaunchRequest: ProfileLaunchRequest?,
     playbackSession: PlaybackSessionController,
+    adaptiveNavigation: AdaptiveNavigationState,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(state.destination) {
@@ -1740,7 +1719,8 @@ private fun DestinationContent(
         AppDestination.entries.forEach { destination ->
             val active = selectedMedia == null && state.destination == destination
             val tabModifier = when {
-                active -> with(fade) { Modifier.zIndex(1f).fillMaxSize().staying(destination, background) }
+                // Only the active page moves the bar, so a page left mid-fling cannot hide it again.
+                active -> with(fade) { Modifier.zIndex(1f).fillMaxSize().staying(destination, background) }.nestedScroll(adaptiveNavigation)
                 // The page being left stays below the new one until that has faded in.
                 destination == fade.last -> with(fade) { Modifier.fillMaxSize().clearAndSetSemantics {}.staying(destination, background) }
                 else -> Modifier.size(0.dp).clearAndSetSemantics {}
