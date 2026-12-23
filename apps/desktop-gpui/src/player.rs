@@ -54,7 +54,8 @@ actions!(
 
 pub fn bind_keys(cx: &mut App) {
     // The same shortcuts as apps/web/src/lib/player-shortcuts.ts.
-    let context = Some("Player");
+    // Typing in the drawer is not a shortcut.
+    let context = Some("Player && !TextField");
     cx.bind_keys([
         KeyBinding::new("space", TogglePlayback, context),
         KeyBinding::new("k", TogglePlayback, context),
@@ -72,7 +73,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("[", Slower, context),
         KeyBinding::new("]", Faster, context),
         KeyBinding::new("shift-n", PlayNext, context),
-        KeyBinding::new("escape", Back, context),
+        KeyBinding::new("escape", Back, Some("Player")),
     ]);
 }
 
@@ -1720,8 +1721,14 @@ impl Render for PlayerView {
             )
             .on_action(cx.listener(|this, _: &AudioMenu, _, cx| this.toggle_menu(Menu::Audio, cx)))
             .on_action(cx.listener(|this, _: &Back, window, cx| {
+                let episodes = this
+                    .drawer
+                    .as_ref()
+                    .and_then(|drawer| drawer.episodes.clone());
                 if this.menus.close() {
                     cx.notify();
+                } else if episodes.is_some_and(|list| EpisodeList::escape(&list, window, cx)) {
+                    // It cleared the search.
                 } else if this.drawer_open() {
                     this.set_drawer(DrawerOpen::Closed, cx);
                 } else if window.is_fullscreen() {

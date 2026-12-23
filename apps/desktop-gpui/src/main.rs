@@ -739,7 +739,7 @@ impl Conduit {
             return;
         };
         let (library, queue) = (account.library.clone(), account.queue.clone());
-        let details = cx.new(|cx| Details::new(library, open, queue, cx));
+        let details = cx.new(|cx| Details::new(library, open, queue, window, cx));
         // A player on top keeps the keyboard.
         if self.player.is_none() {
             window.focus(&details.focus_handle(cx), cx);
@@ -750,6 +750,10 @@ impl Conduit {
                 cx.notify();
             }
             DetailsEvent::Browse(target) => this.browse(target, cx),
+            DetailsEvent::ManageAddons => {
+                this.details = None;
+                this.navigate(ADDONS, window, cx);
+            }
             DetailsEvent::PickSource => {
                 if let Some(player) = this.player.clone() {
                     player.update(cx, |player, cx| player.close(window, cx));

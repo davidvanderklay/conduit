@@ -9,8 +9,9 @@ use crate::{
     home::progress_line,
     images::{self, artwork},
     library::{self, Library},
-    meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
+    meta::{Meta, Video, display_date, is_released, next_episode, now_ms, today},
     opening::{self, Artwork},
+    page,
     player::format_time,
     posters::{OpenTitle, Start},
     preferences::{self, ResumeBehavior},
@@ -49,6 +50,7 @@ pub enum DetailsEvent {
     Play(Box<Playback>),
     /// A link to another page.
     Browse(BrowseTarget),
+    ManageAddons,
     /// Automatic playback found nothing, so a source has to be picked by hand.
     PickSource,
     Closed,
@@ -149,9 +151,18 @@ impl Details {
         library: Entity<Library>,
         open: OpenTitle,
         queue: Entity<Queue>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        // The search among the episodes may close or be left. A player on top
+        // has its own place for the keyboard.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if this.playing.is_none() {
+                window.focus(&this.focus, cx);
+            }
+        })
+        .detach();
         let resume = if open.start == Start::Saved && preferences::get().auto_select_saved_streams {
             Resume::Finding {
                 failed: None,
@@ -206,10 +217,10 @@ impl Details {
                 this.loading = false;
                 this.meta = meta;
                 this.update_progress(cx);
-                let season = this.next_season();
+                let next = this.next_to_watch();
                 let (item, videos) = (this.item(), this.videos());
                 this.episodes
-                    .update(cx, |list, _| list.set_series(item, videos, season));
+                    .update(cx, |list, cx| list.set_series(item, videos, next, cx));
                 let videos = this.videos();
                 let mut videos = videos.iter();
                 this.episode = this
@@ -505,13 +516,10 @@ impl Details {
         self.open.item.media_type == "series"
     }
 
-    /// The season of the episode to watch next. Rows arrive newest first.
-    fn next_season(&self) -> i32 {
-        let Some(meta) = &self.meta else { return 1 };
-        let first = seasons(&meta.videos).first().copied().unwrap_or(1);
-        let Some(latest) = self.progress.first() else {
-            return first;
-        };
+    /// The episode to watch next, if any was watched. Rows arrive newest first.
+    fn next_to_watch(&self) -> Option<usize> {
+        let meta = self.meta.as_ref()?;
+        let latest = self.progress.first()?;
         let watched: HashSet<String> = self
             .progress
             .iter()
@@ -526,7 +534,15 @@ impl Details {
             &watched,
         );
         next.video_index
-            .map_or(first, |index| meta.videos[index].season())
+    }
+
+    /// The add-ons that may have sources for this video.
+    fn stream_addons(&self) -> Vec<&Addon> {
+        let (media_type, video_id) = (&self.open.item.media_type, self.video_id());
+        let addons = self.addons.iter();
+        addons
+            .filter(|addon| addon.manifest.supports("stream", media_type, video_id))
+            .collect()
     }
 
     /// The movie's id, or the chosen episode's.
@@ -1094,7 +1110,43 @@ impl Details {
                             .child(title),
                     ),
             );
-        let message = |text: &'static str| {
+        let addons = self.stream_addons();
+        let remembered = preferences::get().last_stream_addon_id;
+        let only = chosen_addon(&addons, remembered.as_deref());
+        let refresh = self.refresh_button(cx);
+        let header = if addons.is_empty() {
+            header.child(refresh)
+        } else {
+            let all = std::iter::once((None, "All"));
+            let each = addons
+                .iter()
+                .map(|addon| (Some(addon.id.clone()), addon.manifest.name.as_str()));
+            let pills = all.chain(each).enumerate().map(|(index, (id, name))| {
+                let selected = id.as_deref() == only.map(|addon| addon.id.as_str());
+                addon_pill(index, name, selected).on_click(cx.listener(move |this, _, _, cx| {
+                    this.sources_scroll = ScrollHandle::new();
+                    let id = id.clone();
+                    preferences::update(|preferences| preferences.last_stream_addon_id = id);
+                    cx.background_executor()
+                        .spawn(async { preferences::save() })
+                        .detach();
+                    cx.notify();
+                }))
+            });
+            div().child(header).child(
+                div()
+                    .id("source-addons")
+                    .px(px(16.))
+                    .py(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .overflow_x_scroll()
+                    .child(refresh)
+                    .children(pills),
+            )
+        };
+        let message = |text: String| {
             div()
                 .p(px(24.))
                 .text_size(px(14.))
@@ -1121,23 +1173,70 @@ impl Details {
         let last_used = self.suggested().filter(|(_, saved)| *saved);
         let last_used = last_used.map(|(source, _)| source);
         let body = match &self.streams {
-            None => body.child(message("Finding sources…")),
-            Some(streams) if streams.is_empty() => body.child(message("No sources found.")),
-            Some(streams) => body.children(streams.iter().enumerate().map(|(index, candidate)| {
-                self.source_row(index, candidate, last_used == Some(candidate), cx)
-                    .when(torrent::playback_url(&candidate.stream).is_some(), |row| {
-                        let candidate = candidate.clone();
-                        row.hover(|row| row.bg(alpha(theme::white(), 0.065)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.play(&candidate, StartedBy::Click, cx);
-                            }))
+            None => body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .pl(px(16.))
+                    .child(theme::spinner(16., theme::zinc_400()))
+                    .child(message("Asking installed add-ons…".into()).pl(px(8.))),
+            ),
+            Some(streams) if streams.is_empty() => body.child(
+                page::message(
+                    "circle-play",
+                    "No streams found",
+                    "None of your add-ons returned a source for this title.",
+                )
+                .child(
+                    theme::button("manage-addons", "Manage add-ons")
+                        .mt(px(20.))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DetailsEvent::ManageAddons))),
+                ),
+            ),
+            Some(streams) => {
+                let listed = |source: &&StreamCandidate| {
+                    only.is_none_or(|addon| addon.id == source.addon_id)
+                };
+                let rows = streams.iter().filter(listed).enumerate();
+                let rows: Vec<_> = rows
+                    .map(|(index, source)| {
+                        self.source_row(index, source, last_used == Some(source), cx)
                     })
-            })),
+                    .collect();
+                match only.filter(|_| rows.is_empty()) {
+                    Some(addon) => {
+                        body.child(message(format!("No sources from {}.", addon.manifest.name)))
+                    }
+                    None => body.children(rows),
+                }
+            }
         };
         // The scrolling element must not shrink its rows to fit.
         let body = div().child(body);
         rail("sources", header, body, &self.sources_scroll, window, cx)
+    }
+
+    /// Asks the add-ons again.
+    fn refresh_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let loading = self.streams.is_none();
+        let glyph = if loading {
+            theme::spinner(15., theme::zinc_300()).into_any_element()
+        } else {
+            icon("refresh-cw", px(15.))
+                .text_color(theme::zinc_300())
+                .into_any_element()
+        };
+        theme::icon_button("refresh-sources", glyph, !loading)
+            .size(px(32.))
+            .rounded_full()
+            .tooltip(theme::tip("Refresh sources"))
+            .when(!loading, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| {
+                    this.message = None;
+                    this.load_streams(cx);
+                    cx.notify();
+                }))
+            })
     }
 
     fn source_row(
@@ -1151,10 +1250,12 @@ impl Details {
         let playable = torrent::playback_url(stream).is_some();
         let url = stream.url.clone();
         let external = url.filter(|url| is_playable_stream_url(Some(url)));
-        let external = external.map(|url| {
-            let glyph = icon("monitor-play", px(16.)).text_color(theme::zinc_100());
+        // Some sources are only a page on the web.
+        let link = stream.external_url.clone();
+        let link = link.filter(|url| !playable && is_playable_stream_url(Some(url)));
+        let side_button = |id: &'static str, name: &'static str| {
             div()
-                .id(("open-externally", index))
+                .id((id, index))
                 .size(px(36.))
                 .flex_none()
                 .flex()
@@ -1163,8 +1264,11 @@ impl Details {
                 .rounded(px(8.))
                 .bg(theme::zinc_800())
                 .hover(|button| button.bg(theme::zinc_700()))
+                .child(icon(name, px(16.)).text_color(theme::zinc_100()))
+        };
+        let external = external.map(|url| {
+            side_button("open-externally", "monitor-play")
                 .tooltip(theme::tip("Open in external player"))
-                .child(glyph)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_externally(&url, cx);
@@ -1184,14 +1288,34 @@ impl Details {
                     .rounded(px(8.))
                     .bg(theme::amber_400())
                     .child(icon("play", px(16.)).text_color(theme::zinc_950()))
+                    .into_any_element()
+            } else if link.is_some() {
+                // The whole row takes the click.
+                side_button("open-link", "external-link")
+                    .tooltip(theme::tip("Open in browser"))
+                    .into_any_element()
             } else {
                 div()
                     .text_size(px(11.))
                     .text_color(theme::zinc_500())
                     .child("Not supported yet")
+                    .into_any_element()
             });
         let badge = last_used.then_some("Last used");
-        sources::row(index, candidate, badge, Some(buttons)).when(last_used, sources::highlight)
+        let row = sources::row(index, candidate, badge, Some(buttons))
+            .when(last_used, sources::highlight)
+            .when(playable || link.is_some(), |row| {
+                row.hover(|row| row.bg(alpha(theme::white(), 0.065)))
+                    .cursor_pointer()
+            });
+        let candidate = candidate.clone();
+        match link {
+            Some(link) => row.on_click(move |_, _, cx| cx.open_url(&link)),
+            None if playable => row.on_click(cx.listener(move |this, _, _, cx| {
+                this.play(&candidate, StartedBy::Click, cx);
+            })),
+            None => row,
+        }
     }
 }
 
@@ -1239,54 +1363,81 @@ impl Render for Details {
         } else {
             self.sources(window, cx)
         };
-        page.on_action(cx.listener(|this, _: &Back, _, cx| this.back(cx)))
-            .overflow_hidden()
-            .bg(theme::zinc_950())
-            .children(backdrop.map(|url| {
-                artwork(url, (width, height))
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-            }))
-            .child(shade(90., 0.85, 0.85))
-            .child(shade(0., 0.9, 0.85))
-            .child(
-                div()
-                    .size_full()
-                    .p(px(20.))
-                    .flex()
-                    .gap(px(20.))
-                    .child(
-                        div()
-                            .id("summary")
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .px(px(20.))
-                            // Below the back button.
-                            .pt(px(64.))
-                            .child(self.summary(self.actions(cx), window, cx)),
-                    )
-                    .child(
-                        div()
-                            .w(px((width * 0.36).max(390.)))
-                            .flex_none()
-                            .overflow_hidden()
-                            .rounded(px(16.))
-                            .border_1()
-                            .border_color(alpha(theme::white(), 0.1))
-                            .bg(alpha(theme::zinc_950(), 0.95))
-                            .child(rail),
-                    ),
-            )
-            .child(
-                icon_button("close-details", "chevron-left")
-                    .absolute()
-                    .top(px(20.))
-                    .left(px(20.))
-                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-            )
+        page.on_action(cx.listener(|this, _: &Back, window, cx| {
+            if !EpisodeList::escape(&this.episodes, window, cx) {
+                this.back(cx);
+            }
+        }))
+        .overflow_hidden()
+        .bg(theme::zinc_950())
+        .children(backdrop.map(|url| {
+            artwork(url, (width, height))
+                .absolute()
+                .inset_0()
+                .size_full()
+        }))
+        .child(shade(90., 0.85, 0.85))
+        .child(shade(0., 0.9, 0.85))
+        .child(
+            div()
+                .size_full()
+                .p(px(20.))
+                .flex()
+                .gap(px(20.))
+                .child(
+                    div()
+                        .id("summary")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .px(px(20.))
+                        // Below the back button.
+                        .pt(px(64.))
+                        .child(self.summary(self.actions(cx), window, cx)),
+                )
+                .child(
+                    div()
+                        .w(px((width * 0.36).max(390.)))
+                        .flex_none()
+                        .overflow_hidden()
+                        .rounded(px(16.))
+                        .border_1()
+                        .border_color(alpha(theme::white(), 0.1))
+                        .bg(alpha(theme::zinc_950(), 0.95))
+                        .child(rail),
+                ),
+        )
+        .child(
+            icon_button("close-details", "chevron-left")
+                .absolute()
+                .top(px(20.))
+                .left(px(20.))
+                .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+        )
     }
+}
+
+/// The add-on whose sources are listed, if not everyone's. The remembered one may
+/// be gone, or have nothing for this kind of title.
+fn chosen_addon<'a>(addons: &[&'a Addon], remembered: Option<&str>) -> Option<&'a Addon> {
+    let mut choices = addons.iter().filter(|_| addons.len() > 1);
+    choices
+        .find(|addon| Some(addon.id.as_str()) == remembered)
+        .copied()
+}
+
+fn addon_pill(index: usize, name: &str, selected: bool) -> Stateful<Div> {
+    let id = ("source-addon", index);
+    let name = name.to_owned();
+    if selected {
+        theme::button(id, name)
+    } else {
+        theme::secondary_button(id, name)
+    }
+    .h(px(32.))
+    .px(px(12.))
+    .rounded_full()
+    .text_size(px(12.))
 }
 
 const NOT_STARTED: &str = "The source could not be started. Choose another source below.";
@@ -1486,6 +1637,27 @@ mod tests {
             stream: serde_json::from_value(json!({ "url": format!("https://a.test/{name}") }))
                 .unwrap(),
         }
+    }
+
+    #[test]
+    fn a_remembered_add_on_counts_only_among_others() {
+        let addon = |id: &str| -> Addon {
+            let manifest = json!({ "id": id, "name": id, "version": "1.0.0", "description": "",
+                "resources": ["stream"], "types": ["movie"], "catalogs": [] });
+            Addon {
+                id: id.into(),
+                manifest_id: id.into(),
+                manifest_url: String::new(),
+                manifest: serde_json::from_value(manifest).unwrap(),
+                enabled: true,
+            }
+        };
+        let (a, b) = (addon("a"), addon("b"));
+        let chosen = |addons: &[&Addon], id| chosen_addon(addons, id).map(|addon| addon.id.clone());
+        assert_eq!(chosen(&[&a, &b], Some("b")), Some("b".into()));
+        assert_eq!(chosen(&[&a, &b], Some("gone")), None);
+        assert_eq!(chosen(&[&a, &b], None), None);
+        assert_eq!(chosen(&[&a], Some("a")), None);
     }
 
     #[test]

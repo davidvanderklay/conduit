@@ -54,6 +54,8 @@ pub struct Preferences {
     pub read_ahead_seconds: u32,
     pub remember_last_profile: bool,
     pub amoled_black: bool,
+    /// Whose sources a title's page lists. `None` lists everyone's.
+    pub last_stream_addon_id: Option<String>,
 }
 
 impl Default for Preferences {
@@ -79,6 +81,7 @@ impl Default for Preferences {
             read_ahead_seconds: 120,
             remember_last_profile: true,
             amoled_black: false,
+            last_stream_addon_id: None,
         }
     }
 }
