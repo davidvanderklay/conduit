@@ -3,26 +3,61 @@
 //! GPUI's own image cache keeps every image at full size until its view goes
 //! away. A poster wall needs downscaling and a memory limit.
 
-use crate::api;
+use crate::{api, memory};
 use anyhow::Result;
 use gpui::{
-    App, Global, ImageCacheError, ImageSource, Img, ObjectFit, RenderImage, SharedString,
-    Styled as _, StyledImage as _, Window, img,
+    App, Bounds, Element, ElementId, Global, GlobalElementId, ImageCacheError, ImageSource, Img,
+    InspectorElementId, LayoutId, ObjectFit, Pixels, Point, Refineable as _, RenderImage,
+    SharedString, Style, StyleRefinement, Styled, StyledImage as _, Window, img, px,
 };
 use image::{Frame, RgbaImage, imageops::FilterType};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-/// Decoded pixels to keep. A 4K window full of posters needs about 40 MB.
-const MEMORY_LIMIT: usize = 192 << 20;
+/// Decoded pixels to keep besides those on screen. A 4K window full of posters
+/// needs about 40 MB.
+const MEMORY_LIMIT: usize = 96 << 20;
 
-#[derive(Default)]
+/// How far outside the window artwork loads, so that it is there when scrolled
+/// to. Browsers use the same distance for lazy images.
+const LOAD_AHEAD: Pixels = px(1250.);
+
+/// How long a picture's size must hold before it loads again at that size.
+const RESIZE_PAUSE: Duration = Duration::from_millis(150);
+
+/// Pictures of one frame are asked for within this time.
+const ONE_FRAME: Duration = Duration::from_millis(50);
+
 pub struct Images {
     entries: HashMap<Key, Entry>,
     bytes: usize,
-    clock: u64,
+    loading: usize,
+    /// When any picture was last asked for.
+    last_used: Instant,
+}
+
+impl Default for Images {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            bytes: 0,
+            loading: 0,
+            last_used: Instant::now(),
+        }
+    }
 }
 
 impl Global for Images {}
+
+impl Images {
+    /// Whether the last frame asked for this entry.
+    fn in_use(&self, entry: &Entry) -> bool {
+        self.last_used.duration_since(entry.last_used) < ONE_FRAME
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
@@ -34,25 +69,41 @@ struct Key {
 
 struct Entry {
     image: State,
-    last_used: u64,
+    last_used: Instant,
 }
 
 #[derive(Clone)]
 enum State {
-    Loading,
+    /// With the same picture at another size, to show meanwhile.
+    Loading(Option<Arc<RenderImage>>),
     Failed,
     Ready(Arc<RenderImage>),
 }
 
-/// An image that fills `width` by `height` logical pixels, cropped to fit.
-pub fn artwork(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
-    image(url.into(), size, true).object_fit(ObjectFit::Cover)
+/// An image that fills `width` by `height` logical pixels, cropped to fit. It
+/// loads once it is near the window.
+pub fn artwork(url: impl Into<SharedString>, size: (f32, f32)) -> Artwork {
+    Artwork {
+        url: url.into(),
+        size,
+        style: StyleRefinement::default(),
+    }
 }
 
 /// An image of at most `width` by `height` logical pixels, never cropped.
 pub fn logo(url: impl Into<SharedString>, size: (f32, f32)) -> Img {
+    let url = url.into();
+    let source = move |window: &mut Window, cx: &mut App| match load(
+        Key::new(url.clone(), size, false, window),
+        window,
+        cx,
+    ) {
+        State::Loading(other_size) => other_size.map(Ok),
+        State::Failed => Some(Err(ImageCacheError::Asset("not available".into()))),
+        State::Ready(image) => Some(Ok(image)),
+    };
     // Without a ratio of its own, a tall image grows past the height it is given.
-    image(url.into(), size, false)
+    img(ImageSource::Custom(Arc::new(source)))
         .object_fit(ObjectFit::Contain)
         .aspect_ratio(size.0 / size.1)
 }
@@ -65,77 +116,178 @@ pub fn failed(url: &str, cx: &App) -> bool {
     })
 }
 
-fn image(url: SharedString, (width, height): (f32, f32), crop: bool) -> Img {
-    let source = move |window: &mut Window, cx: &mut App| {
-        let scale = window.scale_factor();
-        let size = (
-            (width * scale).round() as u32,
-            (height * scale).round() as u32,
-        );
-        let url = url.clone();
-        match load(Key { url, size, crop }, window, cx) {
-            State::Loading => None,
-            State::Failed => Some(Err(ImageCacheError::Asset("not available".into()))),
-            State::Ready(image) => Some(Ok(image)),
+/// GPUI's own image element loads and keeps every picture of a page, however
+/// far away it is.
+pub struct Artwork {
+    url: SharedString,
+    size: (f32, f32),
+    style: StyleRefinement,
+}
+
+impl Styled for Artwork {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl Element for Artwork {
+    type RequestLayoutState = Style;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Style) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        (window.request_layout(style.clone(), [], cx), style)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Style,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        style: &mut Style,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let near = Bounds::new(Point::default(), window.viewport_size()).dilate(LOAD_AHEAD);
+        if !bounds.intersects(&near) {
+            return;
         }
-    };
-    img(ImageSource::Custom(Arc::new(source)))
+        let key = Key::new(self.url.clone(), self.size, true, window);
+        let (State::Ready(image) | State::Loading(Some(image))) = load(key, window, cx) else {
+            return;
+        };
+        // Painting puts it in graphics memory.
+        if !bounds.intersects(&window.content_mask().bounds) {
+            return;
+        }
+        style.paint(bounds, window, cx, |window, _| {
+            let corners = style.corner_radii.to_pixels(window.rem_size());
+            let picture = ObjectFit::Cover.get_bounds(bounds, image.size(0));
+            if let Err(error) = window.paint_image(bounds, picture, corners, image, 0, false) {
+                eprintln!("could not paint {}: {error:#}", self.url);
+            }
+        });
+    }
+}
+
+impl Key {
+    fn new(url: SharedString, size: (f32, f32), crop: bool, window: &Window) -> Self {
+        let pixels = |length: f32| (length * window.scale_factor()).round() as u32;
+        Self {
+            url,
+            size: (pixels(size.0), pixels(size.1)),
+            crop,
+        }
+    }
 }
 
 fn load(key: Key, window: &mut Window, cx: &mut App) -> State {
     let images = cx.default_global::<Images>();
-    images.clock += 1;
-    let clock = images.clock;
+    let now = Instant::now();
+    images.last_used = now;
     if let Some(entry) = images.entries.get_mut(&key) {
-        entry.last_used = clock;
+        entry.last_used = now;
         return entry.image.clone();
     }
-    images.entries.insert(
-        key.clone(),
-        Entry {
-            image: State::Loading,
-            last_used: clock,
-        },
-    );
+    let other_size = images.entries.iter().find_map(|(other, entry)| {
+        let State::Ready(image) = &entry.image else {
+            return None;
+        };
+        (other.url == key.url && other.crop == key.crop).then(|| image.clone())
+    });
+    let resizing = other_size.is_some();
+    let state = State::Loading(other_size);
+    let entry = Entry {
+        image: state.clone(),
+        last_used: now,
+    };
+    images.entries.insert(key.clone(), entry);
 
     let view = window.current_view();
     window
         .spawn(cx, async move |cx| {
+            if resizing {
+                cx.background_executor().timer(RESIZE_PAUSE).await;
+            }
+            let wanted = cx.update(|_, cx| {
+                let images = cx.global_mut::<Images>();
+                let wanted = !resizing || images.in_use(&images.entries[&key]);
+                if wanted {
+                    images.loading += 1;
+                } else {
+                    images.entries.remove(&key);
+                }
+                wanted
+            });
+            if !wanted.unwrap_or(false) {
+                return;
+            }
             let result = async {
                 let bytes = api::image(key.url.to_string()).await?;
                 cx.background_executor()
-                    .spawn(async move { decode(&bytes, key.size, key.crop) })
+                    .spawn({
+                        let key = key.clone();
+                        async move { decode(&bytes, key.size, key.crop) }
+                    })
                     .await
             };
-            match result.await {
-                Ok(image) => {
-                    let _ = cx.update(|window, cx| {
-                        store(key, image, window, cx);
-                        cx.notify(view);
-                    });
-                }
-                // The placeholder stays. Retrying waits for a restart.
-                Err(error) => {
-                    eprintln!("could not load {}: {error:#}", key.url);
-                    let _ = cx.update(|_, cx| {
-                        let images = cx.global_mut::<Images>();
-                        if let Some(entry) = images.entries.get_mut(&key) {
-                            entry.image = State::Failed;
-                        }
-                        cx.notify(view);
-                    });
-                }
-            }
+            let result = result.await;
+            let _ = cx.update(|window, cx| {
+                store(key, result, window, cx);
+                cx.notify(view);
+            });
         })
         .detach();
-    State::Loading
+    state
 }
 
-fn store(key: Key, image: RgbaImage, window: &mut Window, cx: &mut App) {
+fn store(key: Key, result: Result<RgbaImage>, window: &mut Window, cx: &mut App) {
     let images = cx.global_mut::<Images>();
-    images.bytes += image.len();
+    images.loading -= 1;
+    if images.loading == 0 {
+        // Each picture was decoded at its full size first.
+        memory::give_back();
+    }
+    let state = match result {
+        Ok(image) => {
+            images.bytes += image.len();
+            State::Ready(Arc::new(RenderImage::new(vec![Frame::new(image)])))
+        }
+        // The placeholder stays. Retrying waits for a restart.
+        Err(error) => {
+            eprintln!("could not load {}: {error:#}", key.url);
+            State::Failed
+        }
+    };
     if let Some(entry) = images.entries.get_mut(&key) {
-        entry.image = State::Ready(Arc::new(RenderImage::new(vec![Frame::new(image)])));
+        entry.image = state;
     }
 
     let mut dropped = Vec::new();
@@ -143,7 +295,7 @@ fn store(key: Key, image: RgbaImage, window: &mut Window, cx: &mut App) {
         let oldest = images
             .entries
             .iter()
-            .filter(|(_, entry)| matches!(entry.image, State::Ready(_)))
+            .filter(|(_, entry)| matches!(entry.image, State::Ready(_)) && !images.in_use(entry))
             .min_by_key(|(_, entry)| entry.last_used)
             .map(|(key, _)| key.clone());
         let Some(oldest) = oldest else { break };
