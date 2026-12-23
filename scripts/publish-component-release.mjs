@@ -24,9 +24,13 @@ const allReleases = gh(
   .map((line) => JSON.parse(line))
 const releases = allReleases.filter((release) => !release.draft && release.tag_name !== tag)
 const ancestors = new Set(git("tag", "--merged", "HEAD").split("\n"))
+// A stable release follows the last stable one, a nightly whatever came before it.
 const prior = releases
   .filter(
-    (release) => ancestors.has(release.tag_name) && release.tag_name.startsWith(`${component}/v`),
+    (release) =>
+      ancestors.has(release.tag_name) &&
+      release.tag_name.startsWith(`${component}/v`) &&
+      (prerelease || !release.tag_name.includes("-")),
   )
   .sort((a, b) => b.published_at.localeCompare(a.published_at))[0]
 // First component release starts at the last shipped legacy release, not another component's tag.

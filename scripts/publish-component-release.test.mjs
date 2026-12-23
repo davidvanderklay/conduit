@@ -28,6 +28,7 @@ test("release notes use the component's previous release and include only its in
     commit("apps/mobile/composeApp/src/androidMain/player.kt", "Previous Android update")
     git("tag", "android/v0.2.0")
     commit("apps/mobile/composeApp/src/androidMain/player.kt", "Fix Android playback")
+    git("tag", "android/v0.2.1-nightly.20261004.1")
     commit("apps/mobile/composeApp/src/iosMain/player.kt", "Unrelated iOS fix")
     git("tag", "ios/v0.9.0")
     commit("packages/core/src/media.rs", "Fix shared engine")
@@ -51,8 +52,9 @@ test("release notes use the component's previous release and include only its in
       { tag_name: "v0.1.4", published_at: "2026-10-01T00:00:00Z" },
       { tag_name: "android/v0.2.0", published_at: "2026-10-02T00:00:00Z" },
       { tag_name: "ios/v0.9.0", published_at: "2026-10-03T00:00:00Z" },
+      { tag_name: "android/v0.2.1-nightly.20261004.1", published_at: "2026-10-04T00:00:00Z" },
     ]
-    const preview = (previousReleases) =>
+    const preview = (previousReleases, tag = "android/v0.2.1") =>
       execFileSync(process.execPath, [script, "--dry-run"], {
         cwd: directory,
         encoding: "utf8",
@@ -60,7 +62,7 @@ test("release notes use the component's previous release and include only its in
           ...process.env,
           PATH: `${bin}${path.delimiter}${process.env.PATH}`,
           COMPONENT: "android",
-          RELEASE_TAG: "android/v0.2.1",
+          RELEASE_TAG: tag,
           GITHUB_REPOSITORY: "test/conduit",
           TEST_RELEASES: previousReleases.map((release) => JSON.stringify(release)).join("\n"),
         },
@@ -72,6 +74,9 @@ test("release notes use the component's previous release and include only its in
     assert.match(notes, /One universal APK for Android phones, tablets, Android TV, and Google TV/)
     assert.match(notes, /television sign-in endpoints/)
     assert.doesNotMatch(notes, /Unrelated iOS fix|Previous Android update/)
+    const nightly = preview(releases, "android/v0.2.1-nightly.20261005.2")
+    assert.match(nightly, /Changes since `android\/v0.2.1-nightly.20261004.1`/)
+    assert.doesNotMatch(nightly, /Fix Android playback/)
     const firstRelease = preview(
       releases.filter((release) => !release.tag_name.startsWith("android/")),
     )
