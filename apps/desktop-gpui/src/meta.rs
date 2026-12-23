@@ -24,9 +24,16 @@ pub struct Meta {
     pub released: Option<String>,
     pub runtime: Option<String>,
     pub rating: Option<String>,
+    /// Who may watch it, such as "PG-13".
+    pub content_rating: Option<String>,
     pub genres: Vec<String>,
     pub cast: Vec<String>,
     pub director: Vec<String>,
+    pub writer: Vec<String>,
+    pub country: Option<String>,
+    pub awards: Option<String>,
+    /// Its address.
+    pub trailer: Option<String>,
     pub videos: Arc<[Video]>,
 }
 
@@ -117,9 +124,14 @@ pub fn normalize_meta(raw: &Value, fallback: &CatalogItem) -> Meta {
         released: first(&["released"]),
         runtime: first(&["runtime"]),
         rating: first(&["imdbRating", "rating"]),
+        content_rating: first(&["contentRating", "certification", "ageRating"]),
         genres: list(&["genres"]).unwrap_or_default(),
         cast: list(&["cast"]).unwrap_or_default(),
         director: list(&["director", "directors"]).unwrap_or_default(),
+        writer: list(&["writer", "writers"]).unwrap_or_default(),
+        country: first(&["country"]),
+        awards: first(&["awards"]),
+        trailer: trailer(raw),
         videos: videos
             .filter_map(|(index, video)| normalize_video(video, index))
             .collect(),
@@ -144,6 +156,24 @@ fn normalize_video(raw: &Value, index: usize) -> Option<Video> {
         overview: first(&["overview", "description"]),
         runtime: first(&["runtime"]),
     })
+}
+
+/// The first trailer. Add-ons send either a YouTube id or an address.
+fn trailer(raw: &Value) -> Option<String> {
+    let entries = |list: &str| raw[list].as_array().cloned().unwrap_or_default();
+    let is_id = |id: &String| {
+        let mut letters = id.chars();
+        letters.all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_'))
+    };
+    let mut streams = entries("trailerStreams").into_iter();
+    let stream =
+        streams.find_map(|entry| text(&entry["youtubeId"]).filter(|id| id.len() >= 6 && is_id(id)));
+    let mut trailers = entries("trailers").into_iter();
+    let source = stream.or_else(|| trailers.find_map(|entry| text(&entry["source"])))?;
+    if is_web_url(&source) {
+        return Some(source);
+    }
+    is_id(&source).then(|| format!("https://www.youtube.com/watch?v={source}"))
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -310,6 +340,24 @@ mod tests {
         assert_eq!(meta.videos[0].title, "Episode 2");
         assert_eq!(meta.videos[0].label(), "S1 E2");
         assert_eq!(seasons(&meta.videos), [1, 0]);
+    }
+
+    #[test]
+    fn trailers_open_on_youtube_or_at_their_address() {
+        let trailer = |raw| normalize_meta(&raw, &item()).trailer;
+        let video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_owned();
+        assert_eq!(
+            trailer(json!({
+                "trailers": [{ "source": "other_one" }],
+                "trailerStreams": [{ "youtubeId": "a b" }, { "youtubeId": "dQw4w9WgXcQ" }]
+            })),
+            Some(video.clone())
+        );
+        let source = |source| trailer(json!({ "trailers": [{ "source": source }] }));
+        assert_eq!(source("dQw4w9WgXcQ"), Some(video));
+        assert_eq!(source("https://a.test/t"), Some("https://a.test/t".into()));
+        assert_eq!(source("javascript:alert(1)"), None);
+        assert_eq!(trailer(json!({})), None);
     }
 
     #[test]

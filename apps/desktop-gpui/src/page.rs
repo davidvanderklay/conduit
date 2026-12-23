@@ -8,7 +8,7 @@ use gpui::{
     App, Div, IntoElement, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px,
     relative,
 };
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 pub const PADDING: f32 = 24.;
 /// The space above a page's title.
@@ -48,6 +48,40 @@ pub fn turn_button(id: &'static str, name: &'static str, disabled: bool) -> Stat
                 .hover(|button| button.border_color(theme::zinc_700()).bg(theme::zinc_900()))
         })
         .child(icon(name, px(18.)).text_color(theme::zinc_300()))
+}
+
+/// The buttons below a list with several pages. `turn` gets the page to show.
+pub fn turner(
+    page: usize,
+    pages: usize,
+    turn: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Option<Div> {
+    let turn = Rc::new(turn);
+    let button = |id, name, page: Option<usize>| {
+        turn_button(id, name, page.is_none()).when_some(page, |button, page| {
+            let turn = turn.clone();
+            button.on_click(move |_, window, cx| turn(&page, window, cx))
+        })
+    };
+    let next = Some(page + 1).filter(|page| *page < pages);
+    (pages > 1).then(|| {
+        div()
+            .mt(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(16.))
+            .child(button("previous-page", "chevron-left", page.checked_sub(1)))
+            .child(
+                div()
+                    .min_w(px(112.))
+                    .text_center()
+                    .text_size(px(14.))
+                    .text_color(theme::zinc_400())
+                    .child(format!("Page {} of {pages}", page + 1)),
+            )
+            .child(button("next-page", "chevron-right", next))
+    })
 }
 
 /// A page's title and a line about it, with `actions` on the right.

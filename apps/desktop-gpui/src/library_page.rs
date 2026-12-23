@@ -196,35 +196,10 @@ impl Render for LibraryPage {
                     posters.grid(shown, Place::Library, width, view, cx)
                 });
                 let pages = items.len().div_ceil(PAGE);
-                let turn = |id, name, page: Option<usize>| {
-                    page::turn_button(id, name, page.is_none()).when_some(page, |button, page| {
-                        button.on_click(cx.listener(move |this, _, _, cx| this.turn_to(page, cx)))
-                    })
-                };
-                let controls = (pages > 1).then(|| {
-                    let next = Some(self.page + 1).filter(|page| *page < pages);
-                    div()
-                        .mt(px(40.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(16.))
-                        .child(turn(
-                            "previous-page",
-                            "chevron-left",
-                            self.page.checked_sub(1),
-                        ))
-                        .child(
-                            div()
-                                .min_w(px(112.))
-                                .text_center()
-                                .text_size(px(14.))
-                                .text_color(theme::zinc_400())
-                                .child(format!("Page {} of {pages}", self.page + 1)),
-                        )
-                        .child(turn("next-page", "chevron-right", next))
-                });
-                div().child(grid).children(controls)
+                let turn = cx.listener(|this, page: &usize, _, cx| this.turn_to(*page, cx));
+                div()
+                    .child(grid)
+                    .children(page::turner(self.page, pages, turn))
             }
         };
         let page = div()
