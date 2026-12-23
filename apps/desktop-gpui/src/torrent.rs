@@ -110,6 +110,7 @@ fn source(magnet: &str) -> Result<Value> {
 fn message(code: &str) -> &'static str {
     match code {
         "invalid_p2p_source" => "This torrent source is invalid.",
+        "p2p_no_peers" => "No peers were found for this torrent. Try another source.",
         "p2p_file_selection" => "This torrent has no playable video file.",
         "p2p_storage_limit" => "There is not enough free disk space to stream this torrent.",
         _ => "Unable to stream this torrent. Try another source.",

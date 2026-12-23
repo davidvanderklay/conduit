@@ -1,9 +1,10 @@
 use std::{
     collections::VecDeque,
     io::SeekFrom,
+    ops::Range,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     task::{Poll, Waker},
     time::Instant,
@@ -41,20 +42,41 @@ impl StreamState {
         lengths.compute_current_piece(self.position, self.file_abs_offset)
     }
 
-    fn queue<'a>(&self, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+    // The pieces from the position to the end of the lookahead.
+    fn window(&self, lengths: &Lengths, lookahead: u64) -> Range<u32> {
         let start = self.file_abs_offset + self.position;
-        let end = (start + PER_STREAM_BUF_DEFAULT).min(self.file_abs_offset + self.file_len);
+        let end = (start + lookahead).min(self.file_abs_offset + self.file_len);
         let dpl = lengths.default_piece_length();
         let start_id = (start / dpl as u64).try_into().unwrap();
         let end_id = end.div_ceil(dpl as u64).try_into().unwrap();
-        (start_id..end_id).filter_map(|i| lengths.validate_piece_index(i))
+        start_id..end_id
+    }
+
+    fn queue<'a>(
+        &self,
+        lengths: &'a Lengths,
+        lookahead: u64,
+    ) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+        self.window(lengths, lookahead)
+            .filter_map(|i| lengths.validate_piece_index(i))
     }
 }
 
-#[derive(Default)]
 pub(crate) struct TorrentStreams {
     next_stream_id: AtomicUsize,
     streams: DashMap<StreamId, StreamState>,
+    // Conduit patch: adjustable, upstream always uses the default.
+    lookahead: AtomicU64,
+}
+
+impl Default for TorrentStreams {
+    fn default() -> Self {
+        Self {
+            next_stream_id: Default::default(),
+            streams: Default::default(),
+            lookahead: AtomicU64::new(PER_STREAM_BUF_DEFAULT),
+        }
+    }
 }
 
 impl TorrentStreams {
@@ -92,13 +114,26 @@ impl TorrentStreams {
             }
         }
 
-        let mut all: Vec<_> = self.streams.iter().map(|s| s.queue(lengths)).collect();
+        let lookahead = self.lookahead.load(Ordering::Relaxed);
+        let mut all: Vec<_> = self
+            .streams
+            .iter()
+            .map(|s| s.queue(lengths, lookahead))
+            .collect();
 
         // Shuffle to decrease determinism and make queueing fairer.
         use rand::seq::SliceRandom;
         all.shuffle(&mut rand::rng());
 
         Interleave { all: all.into() }
+    }
+
+    /// Conduit patch: whether the piece is in the window of a stream.
+    pub(crate) fn wants(&self, piece: ValidPieceIndex, lengths: &Lengths) -> bool {
+        let lookahead = self.lookahead.load(Ordering::Relaxed);
+        self.streams
+            .iter()
+            .any(|s| s.window(lengths, lookahead).contains(&piece.get()))
     }
 
     pub(crate) fn wake_streams_on_piece_completed(
@@ -262,7 +297,15 @@ impl AsyncSeek for FileStream {
             ));
         }
 
-        self.as_mut().set_position(map_io_err!(new_pos.try_into())?);
+        let new_pos = map_io_err!(new_pos.try_into())?;
+        if new_pos != self.position {
+            self.as_mut().set_position(new_pos);
+            self.torrent.with_state(|state| {
+                if let crate::ManagedTorrentState::Live(l) = state {
+                    l.on_stream_moved();
+                }
+            });
+        }
         debug!(stream_id = self.stream_id, position = self.position, "seek");
         Ok(())
     }
@@ -332,6 +375,27 @@ impl ManagedTorrent {
         // TODO: would be nice to remove locking
         self.with_chunk_tracker(|ct| ct.is_file_finished(&metadata.file_infos[file_id]))
             .unwrap_or(false)
+    }
+
+    /// Conduit patch: how far ahead of each stream to download, in bytes.
+    pub fn set_stream_lookahead(&self, bytes: u64) -> anyhow::Result<()> {
+        self.streams()?.lookahead.store(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Conduit patch: forget a piece and delete its data with `delete`, so that it is
+    /// downloaded again when a stream needs it. Returns false, and deletes nothing, while
+    /// the piece is in the window of a stream, a peer is sending it, or the torrent is
+    /// not live.
+    pub fn forget_piece(
+        &self,
+        piece: u32,
+        delete: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<bool> {
+        match self.live() {
+            Some(live) => live.forget_piece(piece, delete),
+            None => Ok(false),
+        }
     }
 
     pub async fn stream(self: Arc<Self>, file_id: usize) -> anyhow::Result<FileStream> {

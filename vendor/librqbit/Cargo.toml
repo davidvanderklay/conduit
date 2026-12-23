@@ -73,24 +73,6 @@ webui = []
 name = "librqbit"
 path = "src/lib.rs"
 
-[[example]]
-name = "custom_storage"
-path = "examples/custom_storage.rs"
-
-[[example]]
-name = "simulate_traffic"
-path = "examples/simulate_traffic.rs"
-required-features = [
-    "http-api",
-    "webui",
-    "tracing-subscriber-utils",
-    "prometheus",
-]
-
-[[example]]
-name = "ubuntu"
-path = "examples/ubuntu.rs"
-
 [dependencies.anyhow]
 version = "1"
 
@@ -358,23 +340,6 @@ features = ["v4"]
 
 [dependencies.walkdir]
 version = "2"
-
-[dev-dependencies.pollster]
-version = "1"
-
-[dev-dependencies.tempfile]
-version = "3"
-
-[dev-dependencies.tokio-test]
-version = "0.4"
-
-[dev-dependencies.tracing-subscriber]
-version = "0.3"
-features = [
-    "fmt",
-    "std",
-]
-default-features = false
 
 [build-dependencies.anyhow]
 version = "1"

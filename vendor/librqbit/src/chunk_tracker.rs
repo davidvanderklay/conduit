@@ -286,6 +286,34 @@ impl ChunkTracker {
         }
     }
 
+    /// Conduit patch: drop a piece whose data is about to be deleted, so that it can be
+    /// downloaded again later. Refuses a piece that is still being hashed.
+    pub(crate) fn forget_piece(&mut self, idx: ValidPieceIndex, file_infos: &FileInfos) -> bool {
+        let id = idx.get() as usize;
+        let chunks = &mut self.chunk_status[self.lengths.chunk_range(idx)];
+        if !self.have.as_slice()[id] {
+            return !chunks.all();
+        }
+        chunks.fill(false);
+        self.have.as_slice_mut().set(id, false);
+        let len = self.lengths.piece_length(idx) as u64;
+        self.hns.have_bytes -= len;
+        if self.selected[id] {
+            self.hns.needed_bytes += len;
+            self.queue_pieces.set(id, true);
+        }
+        for (bytes, file) in self.per_file_bytes.iter_mut().zip(file_infos) {
+            if file.piece_range.contains(&idx.get()) {
+                *bytes = bytes.saturating_sub(self.lengths.size_of_piece_in_file(
+                    idx.get(),
+                    file.offset_in_torrent,
+                    file.len,
+                ));
+            }
+        }
+        true
+    }
+
     pub fn is_chunk_ready_to_upload(&self, chunk: &ChunkInfo) -> bool {
         self.have
             .as_slice()
@@ -712,5 +740,32 @@ mod tests {
             !ct.queue_pieces[0],
             "a piece we have is still queued, so a second peer will download it again"
         );
+    }
+
+    #[test]
+    fn a_forgotten_piece_is_needed_again() {
+        let piece_len = CHUNK_SIZE * 2;
+        let l = Lengths::new(piece_len as u64 * 2, piece_len).unwrap();
+        let files = vec![FileInfo {
+            relative_filename: "0".into(),
+            offset_in_torrent: 0,
+            piece_range: 0..2,
+            len: piece_len as u64 * 2,
+            attrs: Default::default(),
+        }];
+        let have = BF::from_boxed_slice(vec![0b1100_0000].into_boxed_slice());
+        let mut ct = ChunkTracker::new(have.clone().into_dyn(), have, l, &files).unwrap();
+        let p0 = l.validate_piece_index(0).unwrap();
+        assert!(ct.is_finished());
+
+        assert!(ct.forget_piece(p0, &files));
+        assert!(!ct.is_piece_have(p0));
+        assert!(ct.queue_pieces[0]);
+        assert_eq!(ct.per_file_have_bytes(), [piece_len as u64]);
+        assert_eq!(*ct.get_hns(), ct.calc_hns());
+
+        // All its chunks arrived again, but the hash is not checked yet.
+        ct.chunk_status[0..2].fill(true);
+        assert!(!ct.forget_piece(p0, &files));
     }
 }

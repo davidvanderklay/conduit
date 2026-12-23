@@ -239,6 +239,11 @@ impl PieceTracker {
         self.chunks.mark_piece_broken_if_not_have(piece);
     }
 
+    /// Conduit patch: see [`ChunkTracker::forget_piece`]. Refuses a piece in flight.
+    pub(crate) fn forget_piece(&mut self, piece: ValidPieceIndex, file_infos: &FileInfos) -> bool {
+        !self.inflight.contains_key(&piece) && self.chunks.forget_piece(piece, file_infos)
+    }
+
     /// Release all pieces owned by a peer (on peer death).
     ///
     /// Moves all pieces owned by the peer from IN_FLIGHT back to QUEUED.

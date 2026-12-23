@@ -2106,7 +2106,7 @@ internal fun MediaDetailsScreen(
             autoRecoverySavedSourceVideoIds = autoRecoverySavedSourceVideoIds - videoId
             if (videoId == effectiveInitialVideoId) autoResumeAttemptedKey = autoResumeAttemptKey(selectedSource)
             streamPageOpen = false
-            streams = null
+            // The sources stay loaded, so another one can be picked if this one fails.
             streamsError = null
             openingPlayback = true
             playing = source.stream
@@ -3843,11 +3843,17 @@ private fun StreamSelectionScreen(
                 }
             }
             streams.isEmpty() -> item(key = if (error != null) "error" else "empty") {
-                Box(Modifier.fillParentMaxHeight(.65f).fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(error ?: "No streams were returned.", color = error?.let { MaterialTheme.colorScheme.error } ?: MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (error != null) Button(onClick = onRetry) { Text("Try again") }
-                    }
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        error ?: "No streams were returned.",
+                        color = error?.let { MaterialTheme.colorScheme.error } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (error != null) Button(onClick = onRetry) { Text("Try again") }
                 }
             }
             else -> {

@@ -823,6 +823,47 @@ impl TorrentStateLive {
         Ok(())
     }
 
+    /// Conduit patch: see [`ManagedTorrent::forget_piece`](crate::ManagedTorrent::forget_piece).
+    pub(crate) fn forget_piece(
+        &self,
+        piece: u32,
+        delete: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<bool> {
+        let id = self
+            .lengths
+            .validate_piece_index(piece)
+            .context("invalid piece")?;
+        // Streams check that they have a piece under this lock, after moving to it. So a
+        // stream either is seen here, or waits for the piece to be downloaded again.
+        let mut g = self.lock_write("forget_piece");
+        if self.streams.wants(id, &self.lengths) {
+            return Ok(false);
+        }
+        let Some(_not_writing) = self.per_piece_locks[id.get_usize()].try_write() else {
+            return Ok(false);
+        };
+        let had = g.get_chunks()?.is_piece_have(id);
+        if !g
+            .get_pieces_mut()?
+            .forget_piece(id, &self.metadata.file_infos)
+        {
+            return Ok(false);
+        }
+        if had {
+            self.stats
+                .have_bytes
+                .fetch_sub(self.lengths.piece_length(id) as u64, Ordering::Relaxed);
+        }
+        delete()?;
+        Ok(true)
+    }
+
+    /// Conduit patch: peers wait up to 5 seconds when there is nothing to request. Wake
+    /// them when a stream moves.
+    pub(crate) fn on_stream_moved(&self) {
+        self.new_pieces_notify.notify_waiters();
+    }
+
     // If we have all selected pieces but not necessarily all pieces.
     pub(crate) fn is_finished(&self) -> bool {
         self.get_hns().map(|h| h.finished()).unwrap_or_default()

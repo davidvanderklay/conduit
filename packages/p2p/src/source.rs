@@ -1,4 +1,4 @@
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -20,10 +20,11 @@ pub struct MediaFile {
     pub size: u64,
 }
 
+const MAX_TRACKERS: usize = 32;
+
 impl Source {
     /// Normalize discovery hints before they enter the engine. Never log the result.
     pub fn magnet_url(&self) -> Result<String> {
-        ensure!(self.sources.len() <= 32, "too many discovery sources");
         let mut url = if let Some(magnet) = &self.magnet {
             ensure!(magnet.len() <= 16 * 1024, "magnet exceeds input limit");
             let url = Url::parse(magnet).context("invalid magnet")?;
@@ -41,8 +42,8 @@ impl Source {
             .query_pairs()
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect::<Vec<_>>();
-        ensure!(pairs.len() <= 64, "too many magnet parameters");
         let mut found_hash = false;
+        let mut trackers = Vec::new();
         url.set_query(None);
         for (key, value) in pairs {
             match key.as_str() {
@@ -62,22 +63,15 @@ impl Source {
                     url.query_pairs_mut()
                         .append_pair("xt", &format!("urn:btih:{}", hash.to_lowercase()));
                 }
-                "tr" => {
-                    validate_tracker(&value)?;
-                    url.query_pairs_mut().append_pair("tr", &value);
-                }
-                "dn" => {
-                    ensure!(value.len() <= 512, "torrent name exceeds input limit");
-                }
+                "tr" => trackers.push(value),
                 // Do not let magnets choose files, inject peers, or fetch arbitrary URLs.
-                _ => bail!("unsupported magnet parameter"),
+                _ => {}
             }
         }
         ensure!(found_hash, "missing info hash");
         for source in &self.sources {
             if let Some(tracker) = source.strip_prefix("tracker:") {
-                validate_tracker(tracker)?;
-                url.query_pairs_mut().append_pair("tr", tracker);
+                trackers.push(tracker.to_owned());
             } else if let Some(hash) = source.strip_prefix("dht:") {
                 ensure!(valid_hash(hash), "invalid discovery hash");
                 let expected = url
@@ -90,9 +84,12 @@ impl Source {
                     expected[9..].eq_ignore_ascii_case(hash),
                     "conflicting discovery hash"
                 );
-            } else {
-                bail!("unsupported discovery source");
             }
+        }
+        // One bad tracker, such as a browser-only wss:// one, must not stop the torrent.
+        trackers.retain(|tracker| validate_tracker(tracker).is_ok());
+        for tracker in trackers.iter().take(MAX_TRACKERS) {
+            url.query_pairs_mut().append_pair("tr", tracker);
         }
         Ok(url.to_string())
     }
@@ -161,10 +158,26 @@ mod tests {
             "magnet:?xt=urn:btih:{}&x.pe=127.0.0.1:80",
             "a".repeat(40)
         ));
-        assert!(source.magnet_url().is_err());
+        assert!(!source.magnet_url().unwrap().contains("x.pe"));
         source.magnet = None;
         source.sources = vec![format!("dht:{}", "b".repeat(40))];
         assert!(source.magnet_url().is_err());
+    }
+    #[test]
+    fn unusable_trackers_and_parameters_are_left_out() {
+        let hash = "a".repeat(40);
+        let source = Source {
+            info_hash: None,
+            magnet: Some(format!(
+                "magnet:?xt=urn:btih:{hash}&dn=Movie&ws=https%3A%2F%2Fa.example&tr=wss%3A%2F%2Fa.example&tr=udp%3A%2F%2Fb.example%3A1"
+            )),
+            file_index: None,
+            sources: vec!["tracker:".into(), "other:hint".into()],
+        };
+        assert_eq!(
+            source.magnet_url().unwrap(),
+            format!("magnet:?xt=urn%3Abtih%3A{hash}&tr=udp%3A%2F%2Fb.example%3A1")
+        );
     }
     #[test]
     fn largest_default_does_not_silently_pick_another_file() {

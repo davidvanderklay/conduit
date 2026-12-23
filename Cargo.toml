@@ -6,7 +6,8 @@ members = [
   "apps/desktop/electron-native",
 ]
 resolver = "2"
-exclude = ["vendor/librqbit-dualstack-sockets"]
+exclude = ["vendor/librqbit", "vendor/librqbit-dualstack-sockets"]
 
 [patch.crates-io]
+librqbit = { path = "vendor/librqbit" }
 librqbit-dualstack-sockets = { path = "vendor/librqbit-dualstack-sockets" }

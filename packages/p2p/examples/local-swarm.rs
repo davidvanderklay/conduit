@@ -10,7 +10,13 @@ async fn main() -> anyhow::Result<()> {
     let ip = std::env::var("CONDUIT_FIXTURE_HOST")
         .unwrap_or_else(|_| "127.0.0.1".into())
         .parse()?;
-    let swarm = support::swarm(std::path::Path::new(&path), ip, 18847).await?;
+    let swarm = support::swarm(
+        std::path::Path::new(&path),
+        ip,
+        18847,
+        std::num::NonZeroU32::new(256 * 1024),
+    )
+    .await?;
     assert!(!swarm.magnet.is_empty());
     println!("Fixture source: http://{ip}:18847/source.json");
     tokio::signal::ctrl_c().await?;
