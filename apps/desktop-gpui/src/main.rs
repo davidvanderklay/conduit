@@ -1488,8 +1488,13 @@ fn main() {
             queue_panel::bind_keys(cx);
             menu::bind_keys(cx);
             prompt::install(cx);
-            cx.intercept_keystrokes(|_, _, _| up_next::note_input())
-                .detach();
+            cx.intercept_keystrokes(|event, _, _| {
+                // The player sends an empty key to hide the mouse cursor.
+                if !event.keystroke.key.is_empty() {
+                    up_next::note_input();
+                }
+            })
+            .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()
