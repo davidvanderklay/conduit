@@ -70,12 +70,7 @@ impl SourceList {
     /// What the source being played is called.
     pub fn current_name(&self, cx: &App) -> Option<String> {
         let source = self.details.read(cx).playing()?;
-        Some(
-            name(source)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        )
+        Some(name(source))
     }
 
     /// Lists the sources of the current video, from the one being played.
@@ -197,13 +192,10 @@ impl SourceList {
             .enumerate()
             .map(|(index, source)| {
                 let picked = source.clone();
-                row(index, source)
+                row(index, source, None, None)
                     .flex_none()
                     .cursor_pointer()
-                    .when(playing == Some(source), |row| {
-                        row.bg(alpha(theme::amber_400(), 0.1))
-                            .border_color(alpha(theme::amber_400(), 0.35))
-                    })
+                    .when(playing == Some(source), highlight)
                     .hover(|row| row.bg(alpha(theme::white(), 0.07)))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
             })
@@ -253,54 +245,81 @@ impl Render for SourceList {
     }
 }
 
-/// Add-ons that name no source are named themselves.
-fn name(source: &StreamCandidate) -> &str {
+/// On one line. Add-ons that name no source are named themselves.
+pub fn name(source: &StreamCandidate) -> String {
     let stream = &source.stream;
     let title = stream.name.as_ref().or(stream.title.as_ref());
-    title.unwrap_or(&source.addon_name)
+    let words = title.unwrap_or(&source.addon_name).split_whitespace();
+    words.collect::<Vec<_>>().join(" ")
 }
 
-/// The card of a source, with room for buttons after the text.
-pub fn row(index: usize, source: &StreamCandidate) -> Stateful<Div> {
+/// Marks a source among the others.
+pub fn highlight(row: Stateful<Div>) -> Stateful<Div> {
+    row.bg(alpha(theme::amber_400(), 0.1))
+        .border_color(alpha(theme::amber_400(), 0.35))
+}
+
+/// The card of a source. `buttons` are beside its name. Add-ons write many short
+/// lines, which share a line here where they fit.
+pub fn row(
+    index: usize,
+    source: &StreamCandidate,
+    badge: Option<&'static str>,
+    buttons: Option<Div>,
+) -> Stateful<Div> {
     let stream = &source.stream;
-    let addon = &source.addon_name;
     let detail = stream.description.as_ref().or(stream.title.as_ref());
+    let lines = detail.into_iter().flat_map(|detail| detail.lines());
+    let lines = lines.chain([source.addon_name.as_str()]);
+    let lines = lines.map(str::trim).filter(|line| !line.is_empty());
     div()
         .id(("source", index))
         .p(px(14.))
-        .flex()
-        .items_start()
-        .gap(px(12.))
         .rounded(px(12.))
         .border_1()
         .border_color(alpha(theme::white(), 0.08))
         .bg(alpha(theme::white(), 0.035))
         .child(
             div()
-                .min_w_0()
-                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(8.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(12.))
                         .line_height(px(20.))
-                        .font_weight(theme::SEMIBOLD)
-                        .child(name(source).to_owned()),
+                        .child(
+                            div()
+                                .max_w_full()
+                                .text_size(px(14.))
+                                .font_weight(theme::SEMIBOLD)
+                                .child(name(source)),
+                        )
+                        .children(badge.map(|badge| {
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(theme::MEDIUM)
+                                .text_color(theme::amber_300())
+                                .child(badge)
+                        })),
                 )
-                .children(detail.cloned().map(|detail| {
-                    div()
-                        .mt(px(4.))
-                        .text_size(px(12.))
-                        .line_height(px(20.))
-                        .text_color(theme::zinc_400())
-                        .child(detail)
-                }))
-                .child(
-                    div()
-                        .mt(px(6.))
-                        .text_size(px(11.))
-                        .font_weight(theme::MEDIUM)
-                        .text_color(theme::zinc_400())
-                        .child(addon.clone()),
-                ),
+                .children(buttons),
+        )
+        .child(
+            div()
+                .mt(px(4.))
+                .flex()
+                .flex_wrap()
+                .gap_x(px(12.))
+                .text_size(px(12.))
+                .line_height(px(20.))
+                .text_color(theme::zinc_400())
+                // Long file names wrap too.
+                .children(lines.map(|line| div().max_w_full().child(line.to_owned()))),
         )
 }
