@@ -18,7 +18,8 @@ API keys or other credentials. A user can explicitly include those URLs while
 exporting to make the add-ons transferable. Such an export should be handled
 like a password backup. Server encryption keys, account records, password
 hashes, sessions, household memberships, and data from other profiles are never
-part of this format.
+part of this format. Home row changes, links to another profile's add-ons, and
+Trakt, Simkl, or MDBList connections are not exported either.
 
 Imports are limited to 10 MiB and 10,000 entries per section. Conduit validates
 the complete document, identifiers, timestamps, URLs, duplicates, and field
@@ -34,8 +35,8 @@ household membership are always retained.
 
 ## Migrating from Stremio or Nuvio
 
-Settings > Your data > Migrate reads a Stremio account or a Nuvio profile and
-imports it with `additive`. The server endpoints are:
+**Settings > Your data > Migrate** in the web and desktop apps reads a Stremio
+account or a Nuvio profile and imports it with `additive`. The server endpoints are:
 
 - `POST /v1/migrations/connect` signs in with Stremio email and password,
   a Stremio auth key, or Nuvio email and password. Nuvio defaults to

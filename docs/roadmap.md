@@ -4,12 +4,19 @@ This roadmap communicates direction, not release guarantees. Security,
 portability, reliable playback, and a coherent film/television experience take
 priority over feature count.
 
+## Recently finished
+
+- A native desktop app that replaces the Electron one
+- An Android TV interface with remote navigation, phone sign-in, and profiles
+- Trakt, Simkl, and MDBList sync
+- Watch parties
+- Home row customization, and add-ons shared between profiles
+- Separate Stable and Nightly releases for each component
+
 ## Current: mobile release hardening
 
-### iOS and Android
-
-The shared iOS and Android clients now provide the first mobile product
-surface. The near-term work is release hardening rather than a new foundation:
+The shared iOS and Android clients are in use, and the near-term work is
+[release hardening](https://github.com/davidvanderklay/conduit/issues/9):
 
 - Device-matrix testing across real Android hardware, emulators, and supported
   iOS versions
@@ -35,16 +42,22 @@ playback, and watch-party QR handoff. See [TV setup](installation.md#android-tv-
 Physical-device validation for hardware decoding, HDR, audio passthrough, and
 real remotes is still needed.
 
-## Next: tvOS and TV hardening
+## Next: tvOS
 
-tvOS remains a planned target. TV hardening priorities include:
+tvOS remains a planned target. It would follow the Android TV interface, whose
+remaining work is large-screen accessibility and reliable long-form playback on
+real devices.
 
-- Remote/focus-driven navigation
-- Large-screen layouts and accessibility
-- Profile selection
-- Reliable long-form playback
-- Continue-watching synchronization
-- Pairing or device-code authentication that avoids typing passwords on a TV
+## Open requests
+
+These are open for discussion and have no order or date:
+
+- [Notify about new episodes](https://github.com/davidvanderklay/conduit/issues/335)
+- [Cloudstream plugins](https://github.com/davidvanderklay/conduit/issues/330)
+- [Offline downloads](https://github.com/davidvanderklay/conduit/issues/328)
+- [More themes and layout options](https://github.com/davidvanderklay/conduit/issues/326)
+- [Profile PINs and content rating limits](https://github.com/davidvanderklay/conduit/issues/324)
+- [Collections](https://github.com/davidvanderklay/conduit/issues/323)
 
 ## Public access
 
@@ -89,7 +102,7 @@ than as an unrelated file browser.
 - Multiple carefully scoped instance administrators
 - Improved linked-account and OAuth-rotation controls
 - Passkeys
-- Better deployment images and release automation
+- [Signed and notarized macOS releases](https://github.com/davidvanderklay/conduit/issues/25)
 - Backup/restore tooling and audit events
 - Performance and accessibility work across clients
 

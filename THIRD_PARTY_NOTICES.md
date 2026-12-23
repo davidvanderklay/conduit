@@ -4,7 +4,8 @@
 
 The macOS libmpv rendering structure in
 `apps/desktop/electron-native/src/render_macos.rs` is adapted from Harbor:
-<https://github.com/harborstremio/harbor>.
+<https://github.com/harborstremio/harbor>. The desktop app's
+`apps/desktop-gpui/src/video/macos.rs` follows that file.
 
 Copyright (c) 2026 Harbor
 

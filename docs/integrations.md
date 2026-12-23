@@ -15,7 +15,7 @@ Credentials are encrypted with `ADDON_ENCRYPTION_KEY` and never returned to clie
 
 ## Server setup
 
-MDBList works without server configuration. Trakt and Simkl only talk to registered apps, so whoever runs the server registers one app per service and gives conduit its client id. Every profile on the server signs in through that app with its own account. A service without its client id is listed as unavailable.
+Integrations need server `0.1.6` or newer. MDBList works without server configuration. Trakt and Simkl only talk to registered apps, so whoever runs the server registers one app per service and gives conduit its client id. Every profile on the server signs in through that app with its own account. A service without its client id is listed as unavailable.
 
 ### Trakt
 
@@ -39,4 +39,4 @@ TRAKT_CLIENT_SECRET=   # only for older Trakt apps
 SIMKL_CLIENT_ID=...
 ```
 
-The client ids identify the app, not anyone's account. Each profile still signs in from **Settings > Integrations** and gets its own tokens. Upgrading applies migration `0022_integration_connections.sql` with the normal migration command.
+The client ids identify the app, not anyone's account. Each profile still signs in from **Settings > Integrations** and gets its own tokens.

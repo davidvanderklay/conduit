@@ -6,18 +6,21 @@ origin. PostgreSQL is the only application data volume.
 
 ## Docker Compose quick start
 
-Select a server or web component release from the GitHub releases page and
-replace `YOUR_VERSION` below with its version. Download its Compose file and
-environment template into any empty directory. The files have no source checkout or repository-relative paths:
+Choose a server release from the GitHub releases page and replace `YOUR_VERSION`
+below with its version, without the `v`. Download its Compose file and
+environment template into any empty directory. No source checkout is needed:
 
 ```sh
 mkdir conduit && cd conduit
 release=server/vYOUR_VERSION
 curl --fail --location --remote-name "https://github.com/davidvanderklay/conduit/releases/download/${release}/compose.yaml"
-curl --fail --location --remote-name "https://github.com/davidvanderklay/conduit/releases/download/${release}/.env.docker.example"
-cp .env.docker.example .env
-# Keep the server/web pins from the attached template, which records the tested pair.
+curl --fail --location --remote-name "https://github.com/davidvanderklay/conduit/releases/download/${release}/default.env.docker.example"
+cp default.env.docker.example .env
 ```
+
+The template pins the release's own image and the counterpart it was tested with,
+which can be several versions older. Compare `CONDUIT_WEB_VERSION` with the newest
+web release, and raise it if you want the features added since.
 
 Edit `.env` before starting. Generate stable values once and keep them backed
 up:
@@ -54,8 +57,9 @@ does not select the latest server or web component.
 
 Server and web have independent Stable and Nightly release tracks. The source
 `.env.docker.example` defaults both image pins to `latest`, which follows Stable.
-A release's attached template instead records exact versions for the new image
-and its tested counterpart. Prefer those exact pins for repeatable deployments.
+A release's attached template, `default.env.docker.example`, instead records exact
+versions for the new image and its tested counterpart. Prefer exact pins for
+repeatable deployments.
 
 To follow the moving Stable images, set these values in your existing `.env`:
 
@@ -111,6 +115,7 @@ The deployment template exposes the settings most operators need:
 | `CONDUIT_PORT`            | Host web port. Defaults to `8321`.                                                         |
 | `CONDUIT_BOOTSTRAP_MODE`  | `setup-token` for Docker, `manual` for CLI setup, or `first-user` for compatibility.       |
 | `CONDUIT_BOOTSTRAP_TOKEN` | Required only for `setup-token`; never exposed by `/v1/auth/config`.                       |
+| `TRUST_PROXY`             | `true` by default. The bundled nginx sets the client IP headers the server then trusts.    |
 | `POSTGRES_PASSWORD`       | Database password. Keep it stable for `conduit-postgres`.                                  |
 | `BETTER_AUTH_SECRET`      | Session and recovery signing secret. Keep it stable.                                       |
 | `ADDON_ENCRYPTION_KEY`    | Exactly 64 hexadecimal characters. Keep it stable for encrypted add-ons and OAuth secrets. |
@@ -234,17 +239,17 @@ VITE_API_URL=https://api.conduit.example
 ```
 
 `VITE_API_URL` is compiled into a client as its **default server** when set. If
-it is omitted, a browser build uses its own origin and a packaged desktop build
-falls back to `http://localhost:3000`. Users can choose **Change server** on the
-sign-in screen. That selection is stored only on their device and takes effect
-after reload.
+it is omitted, a browser build uses its own origin and a desktop build uses
+`http://localhost:3000`. Users can choose **Change server** on the sign-in screen.
+That selection is stored only on their device.
 
 Custom servers must:
 
 - expose `GET /health` and the Conduit API over a URL reachable by the client;
 - use HTTPS outside local development;
 - set `BETTER_AUTH_URL` to that externally reachable API URL; and
-- allow the distributed client's origin with `WEB_ORIGIN`.
+- set `WEB_ORIGIN` to the web client's origin. The desktop and mobile apps are not
+  browsers and need no entry.
 
 For the browser client, normal CORS, mixed-content, cookie, and third-party
 cookie rules still apply. The most reliable web deployment serves the web
@@ -334,9 +339,10 @@ openssl rand -base64 32
 openssl rand -hex 32
 ```
 
-The committed `render.yaml` Blueprint defines a Free Ohio service, `/health`
-checks, deploys only after GitHub checks pass, and prompts for values that must
-not be committed. In Render, choose **New > Blueprint**, connect this repository,
+In your copy of `render.yaml`, change `WEB_ORIGIN` to the Pages origin from the
+previous step. It is set to this repository's demo. The Blueprint defines a Free
+Ohio service, `/health` checks, deploys only after GitHub checks pass, and prompts
+for values that must not be committed. In Render, choose **New > Blueprint**, connect this repository,
 and enter:
 
 - `DATABASE_URL`: the pooled Neon URL, including `sslmode=require`;
@@ -405,9 +411,9 @@ so role authorization is the primary control on this stack.
 Use a strong owner password, store recovery codes offline, and test
 `pnpm admin:recover` from a trusted checkout before relying on OAuth alone.
 
-CORS and Better Auth trust exactly `WEB_ORIGIN` plus the packaged desktop
-origin, `conduit://localhost`.
-Credentials are allowed only for those origins. If OAuth is enabled, register:
+CORS and Better Auth trust exactly `WEB_ORIGIN`, plus `conduit://localhost` for
+installations of the earlier Electron app. Credentials are allowed only for those
+origins. If OAuth is enabled, register:
 
 ```text
 https://<api-host>/api/auth/callback/google
@@ -471,13 +477,19 @@ provide user-controlled portability.
 
 ## Machine-local recovery
 
-From the checked-out deployment:
+For the Docker Compose stack:
+
+```sh
+docker compose exec server node dist/cli.js admin recover
+```
+
+From a source checkout:
 
 ```sh
 pnpm admin:recover
 ```
 
-For a built deployment:
+For a source build without pnpm:
 
 ```sh
 node apps/server/dist/cli.js admin recover
@@ -498,7 +510,9 @@ Monitor API availability, PostgreSQL health, migration failures, OAuth callback
 errors, disk capacity, and backup age. Avoid collecting authentication query
 parameters or recovery URLs in long-lived proxy logs.
 
-## Upgrade procedure
+## Upgrading a source deployment
+
+For Docker, follow [Upgrade and rollback](#upgrade-and-rollback) instead.
 
 1. Back up PostgreSQL and secrets.
 2. Fetch the intended release.

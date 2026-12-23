@@ -18,22 +18,22 @@ it does not identify the latest release of each component.
   automatically Nightly builds.
 
 Stable and Nightly are release tracks, not separate source branches. The
-scheduled Nightly workflow builds changed server, web, and desktop components
-from a CI-passing revision of `main`, daily at 07:00 UTC. A component with no
-changes does not get a new build. Android and iOS are not included in this
-schedule; use their published component releases when available.
+scheduled Nightly workflow builds every component that changed, including
+Android and iOS, from a CI-passing revision of `main`, daily at 07:00 UTC. A
+component with no changes does not get a new build.
 
 ## Windows and macOS
 
-Download an installer from the selected `desktop/v<version>` release:
+See [Desktop app](index.md#desktop-app) for what it can do. Download an installer
+from the selected `desktop/v<version>` release:
 
 - Windows: the NSIS `.exe` installer.
 - macOS: the `.dmg` matching your Mac, Apple Silicon ARM64 or Intel x64.
 
-Run the installer, open Conduit, and select your server on the sign-in screen.
-The packaged app's fallback server is `http://localhost:3000`; for the default
-Docker stack on the same machine, use `http://localhost:8321` instead. A remote
-client needs the server's reachable HTTPS URL.
+Run the installer and open Conduit. Release builds start with the project's
+hosted server selected. To use your own, choose **Change server** on the sign-in
+screen and enter its address: `http://localhost:8321` for the default Docker
+stack on the same machine, or the server's HTTPS URL from another device.
 
 macOS builds are not notarized, so the first launch is blocked. Open
 **System Settings > Privacy & Security**, choose **Open Anyway** next to the
@@ -47,8 +47,8 @@ them on restart. See [Updates](updates.md) for compatibility limits.
 
 ### Coming from the Electron app
 
-Older releases were built on Electron. The new app replaces it under the same
-name, and asks you to sign in once more. On Windows the old app updates to it by
+Stable versions up to `0.1.6` were built on Electron. The new app replaces them
+under the same name, and asks you to sign in once more. On Windows the old app updates to it by
 itself, and Flatpak updates as usual. On macOS and with the AppImage, download
 the new version once and replace the old one; later updates install from the app.
 
@@ -96,9 +96,8 @@ needs an x86-64 system with glibc 2.35 or newer.
 ## Docker server and web
 
 Follow [Deployment](deployment.md#docker-compose-quick-start) to download
-`compose.yaml` and `.env.docker.example` from a server or web release, set
-secrets, and start the stack. Keep the attached template's exact server/web
-pins for a repeatable installation with a tested counterpart.
+`compose.yaml` and the environment template from a server release, set secrets,
+and start the stack. Exact version pins keep the installation repeatable.
 
 For moving Stable or Nightly image tags and switching tracks, see
 [Docker release tracks](deployment.md#stable-and-nightly). The server's update
@@ -121,15 +120,14 @@ The APK includes ARM64, 32-bit ARM (armeabi-v7a), and x86_64 libraries.
 Google Play distribution is not available yet.
 
 Install later APKs over the existing app to retain its data. Android updates
-require the same app ID, signing key, and an acceptable build counter. There is
-no mobile in-app Stable/Nightly switch or scheduled mobile Nightly stream.
-Switching to an older APK may be rejected by Android; uninstalling removes
-local app data.
+require the same app ID, signing key, and an acceptable build counter. To move
+between Stable and Nightly, install the APK of the other track; the app has no
+switch for it and does not announce updates. Android may reject an older APK, and
+uninstalling removes local app data.
 
 ## Android TV and Google TV
 
-Use the same signed universal APK as Android phones. Choose an Android release
-whose notes include TV support; older releases do not gain it automatically.
+Use the same signed universal APK as Android phones, version `0.1.5` or newer.
 Sideload using a TV file manager or, with Android debugging enabled and ADB
 connected to your TV:
 
@@ -139,9 +137,8 @@ adb install -r conduit-<version>-android-universal.apk
 
 Open Conduit from the TV launcher. The app selects the TV interface automatically.
 Enter a server URL reachable by both the TV and your phone. `localhost` on a TV
-refers to the TV itself. A self-hosted server must include the TV authentication
-and watch-party handoff endpoints; the old `0.1.4` server does not have them.
-Check the Android release notes for its minimum server version.
+refers to the TV itself. Phone sign-in and watch-party handoff need server
+`0.1.5` or newer. Check the Android release notes for later requirements.
 
 Choose **Sign in with your phone**, scan the QR code, sign in on the phone, and
 approve only when the confirmation code matches your TV. Local-password users

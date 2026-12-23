@@ -57,7 +57,9 @@ The following are deliberately outside the current mobile release scope:
 - media downloads or durable offline playback;
 - casting and remote-control integrations;
 - PiP validation across the physical-device matrix;
-- third-party integrations such as Trakt, debrid providers, Jellyfin, or Plex;
+- connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,
+  and the server then syncs mobile playback too;
+- debrid provider, Jellyfin, or Plex integrations;
 - push notifications and background catalog refresh; and
 - store distribution, automated store submission, and production signing for
   iOS.
@@ -70,7 +72,8 @@ The following are deliberately outside the current mobile release scope:
 - `packages/mobile-bridge`: the Rust C ABI used by live domain calls, the
   retained local architecture fixture, and native bridge tests;
 - `packages/core`: shared Rust add-on, stream selection, progress, episode,
-  library, calendar, and track policy; and
+  library, calendar, and track policy;
+- `packages/p2p`: the torrent engine for P2P sources; and
 - `apps/mobile/scripts`: native Rust library and iOS IPA packaging helpers.
 
 The iOS host directory and target retain the historical `ConduitMobileSpike`
@@ -327,8 +330,7 @@ git push origin android/v0.2.0
 The very experimental TV implementation uses the same Android module, app ID,
 signing key, and universal APK as phones. `android/v*` releases cover both
 phone and TV support. There is no separate TV flavor to
-package. Publish its server pairing endpoints first and document the required
-server version before shipping the first TV-capable Android release.
+package.
 
 Each component workflow publishes its artifact with its own GitHub release:
 
@@ -449,7 +451,8 @@ Enabled builds accept add-on info hashes, magnets, file indices, and tracker
 hints. They resolve one torrent, use its largest file when it is supported video, or
 present file selection when necessary, and feed a token-protected loopback URL to the
 existing native player. Add-on HTTP headers are not forwarded to that endpoint.
-Direct URLs retain the existing playback path. Web and desktop remain HTTP-only.
+Direct URLs retain the existing playback path. The desktop app runs the same
+engine in a separate helper program. The web app plays HTTP sources only.
 
 Transfers require an unmetered connection and normal power/thermal conditions.
 The engine disables uploads, inbound listening, LAN discovery, and UPnP. It

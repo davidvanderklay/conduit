@@ -4,6 +4,9 @@
 - Date: 2026-07-31
 - Scope: issue #41 only
 
+The Electron desktop shell mentioned below was replaced by the native app in
+`apps/desktop-gpui` in December 2026.
+
 ## Context
 
 Conduit already uses Rust for Stremio-compatible manifest validation and

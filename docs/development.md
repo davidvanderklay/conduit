@@ -14,6 +14,10 @@
   mobile libraries
 - `packages/mobile-bridge`: Rust C ABI for stateless domain calls and the
   retained mobile architecture fixture
+- `packages/p2p`: torrent engine, linked into the mobile apps and run by the
+  desktop app as the `conduit-p2p` helper
+- `packages/updates`: TypeScript update-feed parsing and version checks shared by
+  web and server
 - `docs`: user, operator, format, and roadmap documentation
 
 ## Prerequisites
@@ -238,8 +242,8 @@ more than once.
 
 ### Playback buffering policy
 
-The device-level **Network read-ahead** preference defaults to 30 seconds and
-can be set from 10 to 120 seconds. Desktop network playback enables mpv's
+The device-level **Network read-ahead** preference defaults to 120 seconds on
+desktop and 30 seconds on web, and can be set from 10 to 120 seconds. Desktop network playback enables mpv's
 packet cache, targets three buffered seconds before starting or resuming, keeps up
 to 150 MiB forward and 75 MiB backward, retries supported FFmpeg-backed streams,
 and uses a 30-second network timeout. The seek timeline shows the currently
