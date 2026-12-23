@@ -1,6 +1,9 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppTheme.Base" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <!-- The app does not open with a white flash. Android 12 and newer have their own launch screen, in values-v31. -->
+        <item name="android:windowBackground">#09090B</item>
         <item name="android:colorAccent">#7165E3</item>
     </style>
+    <style name="AppTheme" parent="AppTheme.Base" />
 </resources>

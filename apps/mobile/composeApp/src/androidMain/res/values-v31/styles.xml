@@ -1,0 +1,5 @@
+<resources>
+    <style name="AppTheme" parent="AppTheme.Base">
+        <item name="android:windowSplashScreenBackground">#09090B</item>
+    </style>
+</resources>
