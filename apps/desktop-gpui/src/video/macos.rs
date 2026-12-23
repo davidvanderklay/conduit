@@ -13,6 +13,7 @@
 #![allow(deprecated)]
 
 use super::Ready;
+use crate::store;
 use anyhow::{Context as _, Result, anyhow, bail};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use gpui::{App, Bounds, Pixels, Window};
@@ -42,6 +43,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     ffi::{CStr, CString, c_char, c_void},
+    fs,
     ptr::{self, NonNull},
     sync::{
         Arc,
@@ -59,6 +61,21 @@ pub const MPV_OPTIONS: &[(&str, &str)] = &[("vo", "libmpv"), ("video-timing-offs
 const SDR_WHITE_NITS: f64 = 203.;
 /// Every change of the brightness makes mpv rebuild its shaders.
 const CHECK_SCREEN_EVERY: Duration = Duration::from_millis(250);
+
+/// mpv's tone mapping divides zero by zero where HDR video is darker than black,
+/// which compression noise beside black bars often is. Linear output keeps the
+/// NaN, and macOS shows it as white.
+const NAN_TO_BLACK: &str = "\
+//!HOOK OUTPUT
+//!BIND HOOKED
+//!DESC NaN to black
+vec4 hook() {
+    vec4 color = HOOKED_texOff(0);
+    if (any(isnan(color)))
+        color = vec4(0.0, 0.0, 0.0, 1.0);
+    return color;
+}
+";
 
 const GL_DRAW_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
 #[link(name = "OpenGL", kind = "framework")]
@@ -263,6 +280,8 @@ struct Renderer {
     window: Retained<NSWindow>,
     /// Float surfaces can hold values above SDR white. 8-bit ones cannot.
     float: bool,
+    /// Path of the `NAN_TO_BLACK` shader. Empty when it could not be written.
+    nan_to_black: String,
     hdr_video: Cell<bool>,
     output: Cell<Output>,
     checked: Cell<Option<Instant>>,
@@ -325,6 +344,10 @@ impl Renderer {
             _mpv: mpv,
             window,
             float,
+            nan_to_black: write_nan_to_black().unwrap_or_else(|error| {
+                eprintln!("could not write a shader for HDR video: {error:#}");
+                String::new()
+            }),
             hdr_video: Cell::new(false),
             output: Cell::new(Output::Sdr),
             checked: Cell::new(None),
@@ -377,14 +400,15 @@ impl Renderer {
         if self.output.replace(output) == output {
             return;
         }
-        let (space, transfer, primaries, peak) = match output {
+        let (space, transfer, primaries, peak, shaders) = match output {
             Output::Hdr { peak_nits } => (
                 CGColorSpace::with_name(Some(unsafe { kCGColorSpaceExtendedLinearDisplayP3 })),
                 "linear",
                 "display-p3",
                 peak_nits.to_string(),
+                self.nan_to_black.as_str(),
             ),
-            Output::Sdr => (None, "auto", "auto", "auto".to_owned()),
+            Output::Sdr => (None, "auto", "auto", "auto".to_owned(), ""),
         };
         layer.setWantsExtendedDynamicRangeContent(output != Output::Sdr);
         layer.setColorspace(space.as_deref());
@@ -392,6 +416,7 @@ impl Renderer {
             ("target-trc", transfer),
             ("target-prim", primaries),
             ("target-peak", &peak),
+            ("glsl-shaders", shaders),
         ] {
             super::send(&self.client, 0, "set", &[name, value]);
         }
@@ -418,6 +443,16 @@ impl Renderer {
             }
         }
     }
+}
+
+/// mpv only reads shaders from files.
+fn write_nan_to_black() -> Result<String> {
+    let folder = store::cache().context("no cache folder")?;
+    fs::create_dir_all(&folder)?;
+    let path = folder.join("nan-to-black.glsl");
+    fs::write(&path, NAN_TO_BLACK)?;
+    let path = path.into_os_string().into_string();
+    path.map_err(|path| anyhow!("{path:?} is not UTF-8"))
 }
 
 /// An OpenGL context and its format.
