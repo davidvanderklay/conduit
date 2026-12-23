@@ -1426,7 +1426,7 @@ impl PlayerView {
         let zoom = zoom(window);
         let size = |length: f32| px(length * zoom);
         let up_next = self.prompt.read(cx).up_next().map(UpNext::label);
-        let position = self.seek_target.unwrap_or(self.snapshot.position);
+        let position = self.seek_target.unwrap_or_else(|| self.reached());
         let part = |seconds: f64| {
             if duration > 0. {
                 (seconds / duration) as f32
