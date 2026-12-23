@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,9 +29,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,9 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +60,6 @@ import media.conduit.mobile.LibrarySort
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
 import media.conduit.mobile.MediaActionTarget
-import media.conduit.mobile.MobileCalendarScreen
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.RichPosterCard
 import media.conduit.mobile.RichProgressCard
@@ -70,7 +70,6 @@ import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.asCatalogItem
 import media.conduit.mobile.completionEpisodeIds
-import media.conduit.mobile.focusRing
 import media.conduit.mobile.foundation.AppAction
 import media.conduit.mobile.foundation.AppDestination
 import media.conduit.mobile.latestProgress
@@ -85,14 +84,13 @@ import media.conduit.mobile.typeLabel
 
 private const val PosterColumns = 7
 
-/** Focus ring, focus memory, and the Menu key for a shared poster or progress card. */
+/** Focus memory and the Menu key for a shared poster or progress card, which draws its own focus ring. */
 internal fun Modifier.tvTile(
     memory: TvFocusMemory,
     key: String,
     onMenu: () -> Unit,
-    shape: Shape = RoundedCornerShape(12.dp),
     onFocused: () -> Unit = {},
-): Modifier = tvRememberFocus(memory, key).tvMenuKey(onMenu).focusRing(shape, onFocused = onFocused)
+): Modifier = tvRememberFocus(memory, key).tvMenuKey(onMenu).onFocusChanged { if (it.hasFocus) onFocused() }
 
 /** A rail destination's page: a title row with its controls, then the content. */
 @Composable
@@ -200,19 +198,16 @@ internal fun TvOptionDialog(
     }
 }
 
-/** Catalog browsing with type, catalog, and genre filters, plus search across installed add-ons. */
+/** Catalog browsing with type, catalog, and genre filters. */
 @Composable
 internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     val snapshot = model.sync.snapshot
     val addons = snapshot?.addons.orEmpty()
     val api = model.api
-    val query = model.browseQuery
     val catalogs = remember(addons) { discoverCatalogs(addons) }
     val resolved = remember(catalogs, model.discoverSelection) { resolveDiscoverSelection(catalogs, model.discoverSelection) }
     val selected = resolved.catalog
     val genre = resolved.genre
-    var results by remember(addons) { mutableStateOf<List<HomeCatalog>>(emptyList()) }
-    var searchLoading by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -220,24 +215,12 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     var hasMore by remember { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
-    val shownItems = if (query.isBlank()) items else remember(results) { results.flatMap { it.items } }
-    val posterWatches = rememberPosterWatches(shownItems, snapshot, metadataCache)
+    val posterWatches = rememberPosterWatches(items, snapshot, metadataCache)
+    var focusedItem by remember(items.firstOrNull()) { mutableStateOf(items.firstOrNull()) }
     val gridState = rememberLazyGridState()
-    val tileSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
 
     LaunchedEffect(resolved.selection) {
         if (model.discoverSelection != resolved.selection) model.onDiscoverSelectionChange(resolved.selection)
-    }
-    LaunchedEffect(query, addons) {
-        if (query.isBlank()) {
-            results = emptyList()
-            searchLoading = false
-            return@LaunchedEffect
-        }
-        delay(350)
-        searchLoading = true
-        results = runCatching { api.searchCatalogs(addons, query.trim()) }.getOrDefault(emptyList())
-        searchLoading = false
     }
     LaunchedEffect(selected, genre) {
         items = emptyList()
@@ -254,76 +237,47 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     }
 
     TvPage("Discover", controls = {
-        if (query.isBlank()) {
-            resolved.types.forEach { type ->
-                TvChip(
-                    typeLabel(type),
-                    selected = type == resolved.type,
-                    onClick = { model.onDiscoverSelectionChange(DiscoverSelection(type = type)) },
-                    modifier = Modifier.tvRememberFocus(memory, "type:$type"),
-                )
-            }
-            TvPicker(
-                label = "Catalog",
-                value = selected?.name ?: "None",
-                options = resolved.typeCatalogs.map { catalog ->
-                    "${catalog.addonId}:${catalog.id}" to
-                        if (resolved.typeCatalogs.count { it.name == catalog.name } > 1) "${catalog.name} · ${catalog.addonName}" else catalog.name
-                },
-                selectedKey = selected?.let { "${it.addonId}:${it.id}" },
-                onSelect = { key ->
-                    resolved.typeCatalogs.firstOrNull { "${it.addonId}:${it.id}" == key }?.let { next ->
-                        model.onDiscoverSelectionChange(DiscoverSelection(next.addonId, resolved.type, next.id))
-                    }
-                },
-                modifier = Modifier.tvRememberFocus(memory, "catalog"),
-            )
-            TvPicker(
-                label = "Genre",
-                value = genre ?: "All",
-                options = buildList {
-                    if (selected?.genreRequired != true) add("" to "All genres")
-                    selected?.genres.orEmpty().forEach { add(it to it) }
-                },
-                selectedKey = genre.orEmpty(),
-                enabled = selected?.supportsGenre == true,
-                onSelect = { model.onDiscoverSelectionChange(resolved.selection.copy(genre = it.ifBlank { null })) },
-                modifier = Modifier.tvRememberFocus(memory, "genre"),
+        resolved.types.forEach { type ->
+            TvChip(
+                typeLabel(type),
+                selected = type == resolved.type,
+                onClick = { model.onDiscoverSelectionChange(DiscoverSelection(type = type)) },
+                modifier = Modifier.tvRememberFocus(memory, "type:$type"),
             )
         }
-        TvTextField(
-            value = query,
-            onValueChange = model.onBrowseQueryChange,
-            label = "Search",
-            placeholder = "Movies and series",
-            imeAction = ImeAction.Search,
-            modifier = Modifier.width(240.dp).tvRememberFocus(memory, "search"),
+        TvPicker(
+            label = "Catalog",
+            value = selected?.name ?: "None",
+            options = resolved.typeCatalogs.map { catalog ->
+                "${catalog.addonId}:${catalog.id}" to
+                    if (resolved.typeCatalogs.count { it.name == catalog.name } > 1) "${catalog.name} · ${catalog.addonName}" else catalog.name
+            },
+            selectedKey = selected?.let { "${it.addonId}:${it.id}" },
+            onSelect = { key ->
+                resolved.typeCatalogs.firstOrNull { "${it.addonId}:${it.id}" == key }?.let { next ->
+                    model.onDiscoverSelectionChange(DiscoverSelection(next.addonId, resolved.type, next.id))
+                }
+            },
+            modifier = Modifier.tvRememberFocus(memory, "catalog"),
+        )
+        TvPicker(
+            label = "Genre",
+            value = genre ?: "All",
+            options = buildList {
+                if (selected?.genreRequired != true) add("" to "All genres")
+                selected?.genres.orEmpty().forEach { add(it to it) }
+            },
+            selectedKey = genre.orEmpty(),
+            enabled = selected?.supportsGenre == true,
+            onSelect = { model.onDiscoverSelectionChange(resolved.selection.copy(genre = it.ifBlank { null })) },
+            modifier = Modifier.tvRememberFocus(memory, "genre"),
         )
     }) {
         val openActions = { item: CatalogItem ->
             actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(snapshot, item))
         }
-        if (query.isNotBlank()) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
-                if (searchLoading && results.isEmpty()) item { TvEmptyState("Searching…") }
-                if (!searchLoading && results.isEmpty()) item { TvEmptyState("No results for “$query”.") }
-                results.forEach { catalog ->
-                    item(key = "search:${catalog.key}:$query") {
-                        TvRow(listOfNotNull(catalog.title, catalog.source).joinToString(" · "), tileSpec) {
-                            items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
-                                RichPosterCard(
-                                    item, item.releaseInfo ?: item.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
-                                    onClick = { model.onOpenMedia(item, null) },
-                                    onActions = { openActions(item) },
-                                    modifier = Modifier.width(104.dp)
-                                        .tvTile(memory, "search:${catalog.key}:${item.type}:${item.id}", onMenu = { openActions(item) }),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else when {
+        TvFocusedTitle(focusedItem)
+        when {
             loading -> TvEmptyState("Loading…")
             selected == null -> TvEmptyState("No discover catalogs available.")
             error != null -> TvEmptyState(error.orEmpty())
@@ -340,7 +294,7 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                         item, item.releaseInfo ?: typeLabel(item.type), posterWatches[titleKey(item.type, item.id)], metadataCache,
                         onClick = { model.onOpenMedia(item, null) },
                         onActions = { openActions(item) },
-                        modifier = Modifier.tvTile(memory, "grid:${item.type}:${item.id}", onMenu = { openActions(item) }),
+                        modifier = Modifier.tvTile(memory, "grid:${item.type}:${item.id}", onMenu = { openActions(item) }, onFocused = { focusedItem = item }),
                         showLabels = false,
                     )
                 }
@@ -376,20 +330,94 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     )
 }
 
+/** Search across installed add-ons, with the results of each catalog in its own row. */
+@Composable
+internal fun TvSearch(model: TvShellModel, memory: TvFocusMemory) {
+    val snapshot = model.sync.snapshot
+    val addons = snapshot?.addons.orEmpty()
+    val api = model.api
+    val query = model.browseQuery
+    var results by remember(addons) { mutableStateOf<List<HomeCatalog>>(emptyList()) }
+    var searched by remember(addons) { mutableStateOf<String?>(null) }
+    var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
+    val metadataCache = rememberWatchMetadataCache(api, addons)
+    val posterWatches = rememberPosterWatches(remember(results) { results.flatMap { it.items } }, snapshot, metadataCache)
+    val tileSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val firstResult = remember { FocusRequester() }
+    LaunchedEffect(query, addons) {
+        if (query.isBlank()) {
+            results = emptyList()
+            searched = null
+            return@LaunchedEffect
+        }
+        delay(350)
+        results = runCatching { api.searchCatalogs(addons, query.trim()) }.getOrDefault(emptyList())
+        searched = query
+    }
+    TvPage("Search") {
+        TvTextField(
+            value = query,
+            onValueChange = model.onBrowseQueryChange,
+            label = "Movies and series",
+            placeholder = "Press Select to type",
+            imeAction = ImeAction.Search,
+            // Down goes to the best match, not to whichever poster is under the middle of the field.
+            modifier = Modifier.width(460.dp)
+                .focusProperties { if (results.isNotEmpty()) down = firstResult }
+                .tvRememberFocus(memory, "search"),
+        )
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
+            if (results.isEmpty() && query.isNotBlank()) {
+                item { TvEmptyState(if (searched == query) "No results for “$query”." else "Searching…") }
+            }
+            results.forEach { catalog ->
+                item(key = "search:${catalog.key}:$query") {
+                    TvRow(listOfNotNull(catalog.title, catalog.source).joinToString(" · "), tileSpec) {
+                        items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
+                            val openActions = {
+                                actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(snapshot, item))
+                            }
+                            RichPosterCard(
+                                item, item.releaseInfo ?: item.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
+                                onClick = { model.onOpenMedia(item, null) },
+                                onActions = openActions,
+                                modifier = Modifier.width(104.dp)
+                                    .then(if (catalog === results.first() && item === catalog.items.first()) Modifier.focusRequester(firstResult) else Modifier)
+                                    .tvTile(memory, "search:${catalog.key}:${item.type}:${item.id}", onMenu = openActions),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    MediaActionSheet(
+        target = actionTarget,
+        snapshot = snapshot,
+        metadataCache = metadataCache,
+        onDismiss = { actionTarget = null },
+        onPlay = { model.onOpenMedia(it.item, null) },
+        onDetails = { model.onOpenMedia(it.item, null) },
+        onMutation = model.onMutation,
+    )
+}
+
+/** Names the poster the remote is on, for grids whose posters have no caption. */
+@Composable
+private fun TvFocusedTitle(item: CatalogItem?) {
+    Row(Modifier.height(24.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (item == null) return@Row
+        Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(listOfNotNull(typeLabel(item.type), item.releaseInfo).joinToString("  ·  "), color = TvColors.Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+    }
+}
+
 /** Saved titles with type and sort filters, plus the watch history and release calendar. */
 @Composable
-internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boolean) {
+internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boolean, onQueue: () -> Unit) {
     val snapshot = model.sync.snapshot
     if (model.state.destination == AppDestination.Calendar) {
-        Box(Modifier.fillMaxSize().padding(start = TvSpacing.Rail, top = 8.dp, end = 14.dp)) {
-            MobileCalendarScreen(
-                snapshot = snapshot,
-                api = model.api,
-                active = active,
-                onBack = { model.dispatch(AppAction.Navigate(AppDestination.Library)) },
-                onSelect = model.onOpenMedia,
-            )
-        }
+        TvCalendar(model, memory, active)
         return
     }
     var filter by remember { mutableStateOf("all") }
@@ -471,14 +499,19 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
                 onSelect = { key -> LibrarySort.entries.firstOrNull { it.name == key }?.let { sort = it } },
                 modifier = Modifier.tvRememberFocus(memory, "sort"),
             )
-            TvButton("History", onClick = { historyOpen = true }, icon = Icons.Rounded.History, modifier = Modifier.tvRememberFocus(memory, "history"))
-            TvButton(
+            Spacer(Modifier.weight(1f))
+            val queued = snapshot?.queue?.size ?: 0
+            if (queued > 0) TvChip("Queue · $queued", selected = false, onClick = onQueue, modifier = Modifier.tvRememberFocus(memory, "queue"))
+            TvChip("History", selected = false, onClick = { historyOpen = true }, modifier = Modifier.tvRememberFocus(memory, "history"))
+            TvChip(
                 "Calendar",
+                selected = false,
                 onClick = { model.dispatch(AppAction.Navigate(AppDestination.Calendar)) },
-                icon = Icons.Rounded.CalendarMonth,
                 modifier = Modifier.tvRememberFocus(memory, "calendar"),
             )
         }) {
+            var focusedItem by remember(ordered.firstOrNull()?.id) { mutableStateOf(ordered.firstOrNull()?.asCatalogItem()) }
+            TvFocusedTitle(focusedItem)
             when {
                 snapshot == null -> TvEmptyState("Loading…")
                 loadingStatus -> TvEmptyState("Loading…")
@@ -496,7 +529,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
                             item, saved.type, posterWatches[titleKey(item.type, item.id)], metadataCache,
                             onClick = { model.onResume(item, latestUnfinishedProgress(snapshot.progress, item)?.videoId) },
                             onActions = openActions,
-                            modifier = Modifier.tvTile(memory, "library:${item.type}:${item.id}", onMenu = openActions),
+                            modifier = Modifier.tvTile(memory, "library:${item.type}:${item.id}", onMenu = openActions, onFocused = { focusedItem = item }),
                             showLabels = false,
                         )
                     }

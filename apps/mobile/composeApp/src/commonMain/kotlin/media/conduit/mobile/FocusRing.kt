@@ -24,11 +24,15 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal val FocusRingColor = Color(0xFFFBBF24)
+
+/** On a TV, amber marks what is selected or in progress, so focus is white. */
+private val TvFocusRingColor = Color.White
 
 /**
  * Draws a ring while the focus target that follows in the chain (or sits inside)
@@ -36,15 +40,16 @@ internal val FocusRingColor = Color(0xFFFBBF24)
  */
 internal fun Modifier.focusRing(
     shape: Shape = RoundedCornerShape(12.dp),
-    color: Color = FocusRingColor,
+    color: Color = Color.Unspecified,
     width: Dp = 2.dp,
     onFocused: () -> Unit = {},
 ): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
+    val ringColor = color.takeOrElse { if (LocalTvPresentation.current != null) TvFocusRingColor else FocusRingColor }
     onFocusChanged { state ->
         if (state.hasFocus && !focused) onFocused()
         focused = state.hasFocus
-    }.then(if (focused) Modifier.border(width, color, shape) else Modifier)
+    }.then(if (focused) Modifier.border(width, ringColor, shape) else Modifier)
 }
 
 /** Where a panel wants D-pad focus to start. Unset on touch devices. */

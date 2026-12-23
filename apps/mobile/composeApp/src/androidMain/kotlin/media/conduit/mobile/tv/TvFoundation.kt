@@ -69,6 +69,8 @@ internal fun Context.isTelevision(): Boolean =
         Configuration.UI_MODE_TYPE_TELEVISION
 
 internal object TvColors {
+    /** Where the remote is. Amber is for what is selected, on, or in progress. */
+    val Focus = Color.White
     val Amber = Color(0xFFFBBF24)
     val AmberSoft = Color(0xFFFCD34D)
     val OnAmber = Color(0xFF09090B)
@@ -135,7 +137,7 @@ internal fun TvFocusable(
             }
             .tvMenuKey(onLongClick)
             .background(container(focused), shape)
-            .then(if (focused) Modifier.border(2.dp, TvColors.Amber, shape) else Modifier)
+            .then(if (focused) Modifier.border(2.dp, TvColors.Focus, shape) else Modifier)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -211,18 +213,19 @@ internal fun TvIconButton(
             tint = if (selected) TvColors.AmberSoft else Color.White,
             modifier = Modifier.align(Alignment.Center).size(size * .5f),
         )
-        badge?.let {
-            Text(
-                it,
-                color = TvColors.OnAmber,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopEnd)
-                    .background(TvColors.Amber, RoundedCornerShape(50))
-                    .padding(horizontal = 5.dp),
-            )
-        }
+        badge?.let { TvBadge(it, Modifier.align(Alignment.TopEnd)) }
     }
+}
+
+@Composable
+internal fun TvBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        color = TvColors.OnAmber,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        modifier = modifier.background(TvColors.Amber, RoundedCornerShape(50)).padding(horizontal = 5.dp),
+    )
 }
 
 /**
@@ -263,7 +266,7 @@ internal fun TvTextField(
             }
             .focusable(!editing)
             .background(if (focused) TvColors.ControlFocused else TvColors.Control, shape)
-            .border(if (focused) 2.dp else 1.dp, if (focused) TvColors.Amber else TvColors.Hairline, shape)
+            .border(if (focused) 2.dp else 1.dp, if (focused) TvColors.Focus else TvColors.Hairline, shape)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         androidx.compose.foundation.layout.Column {
@@ -302,6 +305,20 @@ internal fun TvTextField(
             }
         }
     }
+}
+
+/** A short message over the page or the video. */
+@Composable
+internal fun TvNotice(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        color = Color.White,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = modifier
+            .background(Color(0xF018181B), RoundedCornerShape(10.dp))
+            .border(1.dp, TvColors.Hairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
 }
 
 /** Small uppercase section label used across TV panels, matching the desktop app. */

@@ -75,8 +75,7 @@ class TvFocusReturnTest {
         waitForFocus(hasText("Tester"))
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitUntil(5_000) { exists(hasText("Who is watching?")) }
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        waitForFocus(hasText("Queue"))
+        waitForFocus(hasText("Tester"))
 
         press(KeyEvent.KEYCODE_BACK)
 
@@ -161,5 +160,5 @@ class TvFocusReturnTest {
 
     private fun exists(matcher: SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
 
-    private val railEntries = listOf("Home", "Discover", "Library", "Settings", "Tester")
+    private val railEntries = listOf("Home", "Search", "Discover", "Library", "Settings", "Tester")
 }

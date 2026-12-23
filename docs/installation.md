@@ -140,17 +140,27 @@ Enter a server URL reachable by both the TV and your phone. `localhost` on a TV
 refers to the TV itself. Phone sign-in and watch-party handoff need server
 `0.1.5` or newer. Check the Android release notes for later requirements.
 
-Choose **Sign in with your phone**, scan the QR code, sign in on the phone, and
+The sign-in screen opens on a QR code. Scan it, sign in on the phone, and
 approve only when the confirmation code matches your TV. Local-password users
 may need to sign in to the web app in that phone browser first, then scan again.
-Email/password sign-in is also available on the TV. See
+Use **Server** below the code to change servers, or **Use email and password** to
+sign in with the remote. See
 [Television sign-in](authentication.md#television-sign-in).
 
 Use the D-pad to move focus, Select to activate, and Back to close the current
-layer. Long-press Select or use Menu for title actions. During playback with
-controls hidden, Left/Right seek, Select toggles playback, and Up/Down shows
-controls. Watch-party invitations use
-[QR handoff](watch-parties.md#joining-from-a-tv).
+layer. On a page, Back opens the side menu; from Home's side menu, press it twice
+to leave the app. Long-press Select or use Menu for title actions. During playback
+with controls hidden, Left/Right seek, Select toggles playback, and Up/Down shows
+controls. The `>` button at the end of the controls holds playback speed and video
+scale.
+
+On TV, resuming a title or choosing an episode plays the source you last used for
+it, and shows the source list only when that source is gone. Turn this off under
+**Settings > Playback > Auto-select saved streams**. To change source during
+playback, use the Sources button.
+
+Watch parties are in the player controls and under **Settings > Watch together**.
+Invitations use [QR handoff](watch-parties.md#joining-from-a-tv).
 
 This support is very experimental. Hardware decoding, HDR, audio passthrough,
 and real remotes still need physical-device validation. TV omits touch gestures

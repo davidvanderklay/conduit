@@ -14,6 +14,7 @@ import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.ConduitApi
 import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.PlaybackQueueItem
+import media.conduit.mobile.account.PlaybackSource
 import media.conduit.mobile.account.ProfileMutation
 import media.conduit.mobile.account.ProfileSnapshot
 import media.conduit.mobile.account.ProfileSummary
@@ -113,6 +114,8 @@ internal class TvStreamsModel(
     val resumeFrom: String?,
     val loading: Boolean,
     val error: String?,
+    /** The source this title last played from, or is playing from now. */
+    val lastSource: PlaybackSource?,
     val onSelectAddon: (String?) -> Unit,
     val onRetry: () -> Unit,
     val onSelect: (StreamSource) -> Unit,
@@ -168,6 +171,7 @@ internal class TvPlayerModel(
     val skip: SkipSegment?,
     val engine: PlayerEngineBridge,
     val onWatchParty: (() -> Unit)?,
+    val inWatchParty: Boolean,
     /** True while the watch party panel covers the player and holds focus. */
     val overlayOpen: Boolean,
     val onControlsVisibilityChanged: (Boolean) -> Unit,
@@ -188,6 +192,8 @@ internal class PlayerEngineBridge {
     var scaleLabel by mutableStateOf("Fit")
     /** True while the audio or subtitle panel is open and holds focus. */
     var panelOpen by mutableStateOf(false)
+    /** Set by the host while its controls cover the bottom of the video, so subtitles move above them. */
+    var controlsShown by mutableStateOf(false)
 }
 
 internal val LocalPlayerEngineBridge = staticCompositionLocalOf<PlayerEngineBridge?> { null }

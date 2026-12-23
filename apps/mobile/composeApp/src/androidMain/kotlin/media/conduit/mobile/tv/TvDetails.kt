@@ -67,6 +67,7 @@ import media.conduit.mobile.account.ProfileSnapshot
 import media.conduit.mobile.displayTitle
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.account.selectSavedStream
 import media.conduit.mobile.effectiveStreamAddonId
 import media.conduit.mobile.episodeProgressFraction
 import media.conduit.mobile.episodeReleaseDateLabel
@@ -123,7 +124,8 @@ internal fun TvDetails(model: TvDetailsModel) {
             horizontalArrangement = Arrangement.spacedBy(32.dp),
         ) {
             Column(
-                Modifier.weight(1f).fillMaxHeight().tvFocusBlocked(streamsOpen),
+                // A movie keeps the panel's space free, so opening its sources does not move the page.
+                Modifier.weight(1f).fillMaxHeight().padding(end = if (showPanel) 0.dp else 402.dp).tvFocusBlocked(streamsOpen),
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
             ) {
                 val logo = meta?.logo?.takeIf(String::isNotBlank)
@@ -346,9 +348,13 @@ internal fun TvEpisodeList(
 /** The stream list for one movie or episode, grouped by an add-on filter. */
 @Composable
 internal fun TvStreamsPanel(model: TvStreamsModel, title: String, onBack: () -> Unit, focus: FocusRequester) {
-    val firstStream = remember { FocusRequester() }
+    val startStream = remember { FocusRequester() }
+    val lastIndex = remember(model.streams, model.lastSource) {
+        if (model.lastSource == null) -1 else model.streams.indexOf(selectSavedStream(model.streams, model.lastSource))
+    }
+    val startIndex = lastIndex.coerceAtLeast(0)
     LaunchedEffect(model.loading, model.streams.isNotEmpty()) {
-        if (!model.loading && model.streams.isNotEmpty()) firstStream.requestFocusWhenReady()
+        if (!model.loading && model.streams.isNotEmpty()) startStream.requestFocusWhenReady()
     }
     TvFocusable(onClick = onBack, modifier = Modifier.fillMaxWidth().focusRequester(focus)) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -388,12 +394,17 @@ internal fun TvStreamsPanel(model: TvStreamsModel, title: String, onBack: () -> 
         }
     }
     if (!model.loading) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+        LazyColumn(
+            state = rememberLazyListState(startIndex),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
             items(model.streams.size) { index ->
                 TvStreamCard(
                     model.streams[index],
                     onClick = { model.onSelect(model.streams[index]) },
-                    modifier = if (index == 0) Modifier.focusRequester(firstStream) else Modifier,
+                    lastPlayed = index == lastIndex,
+                    modifier = if (index == startIndex) Modifier.focusRequester(startStream) else Modifier,
                 )
             }
         }
@@ -401,7 +412,7 @@ internal fun TvStreamsPanel(model: TvStreamsModel, title: String, onBack: () -> 
 }
 
 @Composable
-internal fun TvStreamCard(source: StreamSource, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun TvStreamCard(source: StreamSource, onClick: () -> Unit, lastPlayed: Boolean, modifier: Modifier = Modifier) {
     val copy = remember(source) { source.stream.streamCardCopy() }
     val playable = media.conduit.mobile.account.isPlayableStream(source.stream)
     TvFocusable(
@@ -423,8 +434,12 @@ internal fun TvStreamCard(source: StreamSource, onClick: () -> Unit, modifier: M
                 Text(line, color = TvColors.Muted, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                if (playable) source.addonName else "${source.addonName} · not playable on this device",
-                color = TvColors.Dim,
+                when {
+                    !playable -> "${source.addonName} · not playable on this device"
+                    lastPlayed -> "${source.addonName} · last played"
+                    else -> source.addonName
+                },
+                color = if (lastPlayed) TvColors.AmberSoft else TvColors.Dim,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
             )

@@ -215,6 +215,9 @@ forking the shared logic.
 Every control must work with a remote:
 
 - D-pad moves focus, Select activates, Back closes the top layer first.
+- White marks focus and nothing else. Amber marks what is selected, on, or in
+  progress.
+- Closing a panel returns focus to the control that opened it.
 - A long press of Select, or the Menu key, opens the action menu for a title.
 - In the player, with controls hidden, Left and Right seek, Select toggles
   playback, and Up or Down shows the controls.

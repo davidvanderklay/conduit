@@ -84,6 +84,18 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun televisionsReuseTheLastSourceUntilItIsTurnedOffThere() {
+        val store = MemorySettingsStore()
+        // An older TV app stored the phone default along with every other setting.
+        DevicePreferencesRepository(store).let { it.save(it.load()) }
+        val television = DevicePreferencesRepository(store, television = true)
+
+        assertEquals(true, television.load().autoSelectSavedStreams)
+        television.save(television.load().copy(autoSelectSavedStreams = false))
+        assertEquals(false, television.load().autoSelectSavedStreams)
+    }
+
+    @Test
     fun nextStreamSelectionDefaultsToEnabledAndRoundTrips() {
         val store = MemorySettingsStore()
         val repository = DevicePreferencesRepository(store)
