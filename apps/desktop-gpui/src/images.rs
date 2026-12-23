@@ -30,8 +30,9 @@ const LOAD_AHEAD: Pixels = px(1250.);
 /// How long a picture's size must hold before it loads again at that size.
 const RESIZE_PAUSE: Duration = Duration::from_millis(150);
 
-/// How long a picture takes to appear once it has loaded.
-const FADE: Duration = Duration::from_millis(220);
+/// How long a picture takes to appear once it has loaded. The player's controls
+/// take as long.
+pub const FADE: Duration = Duration::from_millis(220);
 
 /// Pictures of one frame are asked for within this time.
 const ONE_FRAME: Duration = Duration::from_millis(50);
