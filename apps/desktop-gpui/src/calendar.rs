@@ -2,6 +2,7 @@
 //! `apps/web/src/components/calendar-view.tsx` and `lib/calendar.ts`.
 
 use crate::{
+    focus::Press as _,
     images::artwork,
     library::{Library, key},
     meta::{Meta, today},
@@ -121,7 +122,7 @@ impl Calendar {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::zinc_800()))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.show(shift_month(this.month, months), cx);
                 }))
                 .child(icon(name, px(18.)).text_color(theme::zinc_400()))
@@ -159,7 +160,7 @@ impl Calendar {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::zinc_800()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(current, cx)))
+                    .on_press(cx.listener(move |this, _, _, cx| this.show(current, cx)))
                     .text_size(px(12.))
                     .font_weight(theme::SEMIBOLD)
                     .text_color(theme::zinc_400())
@@ -274,7 +275,7 @@ impl Calendar {
             .overflow_hidden()
             .rounded(px(8.))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.open(&open, cx)))
+            .on_press(cx.listener(move |this, _, _, cx| this.open(&open, cx)))
             .child(picture(release, POSTER).size_full().rounded(px(8.)))
             .child(
                 div()
@@ -359,7 +360,7 @@ impl Calendar {
                     row.bg(theme::zinc_800())
                         .border_color(alpha(theme::amber_400(), 0.4))
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.open(&open, cx)))
+                .on_press(cx.listener(move |this, _, _, cx| this.open(&open, cx)))
                 .child(
                     picture(release, (40., 56.))
                         .flex_none()

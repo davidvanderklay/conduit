@@ -1,6 +1,7 @@
 //! The queue as a list, for the drawer over Home and the one in the player.
 
 use crate::{
+    focus::{self, Press as _},
     images::artwork,
     queue::{Action, Queue, QueueItem, moved},
     scrollbar::scrollbar,
@@ -139,7 +140,7 @@ impl QueuePanel {
                     .items_center()
                     .gap(px(4.))
                     .when(count > 0 && !self.confirming, |buttons| {
-                        buttons.child(button("clear", "Clear").on_click(cx.listener(
+                        buttons.child(button("clear", "Clear").on_press(cx.listener(
                             |this, _, _, cx| {
                                 this.confirming = true;
                                 cx.notify();
@@ -152,11 +153,11 @@ impl QueuePanel {
                                 button("clear-all", "Clear all")
                                     .font_weight(theme::MEDIUM)
                                     .text_color(theme::red_300())
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_press(cx.listener(|this, _, _, cx| {
                                         this.queue.update(cx, |queue, cx| queue.clear(cx))
                                     })),
                             )
-                            .child(button("keep", "Keep").on_click(cx.listener(
+                            .child(button("keep", "Keep").on_press(cx.listener(
                                 |this, _, _, cx| {
                                     this.confirming = false;
                                     cx.notify();
@@ -174,7 +175,7 @@ impl QueuePanel {
                                 .rounded(px(8.))
                                 .cursor_pointer()
                                 .hover(|button| button.bg(alpha(theme::white(), 0.1)))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(QueueEvent::Close)))
+                                .on_press(cx.listener(|_, _, _, cx| cx.emit(QueueEvent::Close)))
                                 .child(icon("x", px(17.)).text_color(theme::zinc_400())),
                         )
                     }),
@@ -227,7 +228,7 @@ impl QueuePanel {
             .flex_1()
             .flex()
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(QueueEvent::Play(play.clone()))))
+            .on_press(cx.listener(move |_, _, _, cx| cx.emit(QueueEvent::Play(play.clone()))))
             .map(|body| {
                 if compact {
                     body.flex_col().gap(px(6.)).p(px(4.))
@@ -279,23 +280,25 @@ impl QueuePanel {
             .justify_center()
             .rounded(px(6.))
             .cursor_pointer()
-            .opacity(0.)
-            .group_hover("queue-row", |button| button.opacity(1.))
             .hover(|button| button.bg(theme::zinc_700()))
-            .map(|button| {
-                if compact {
-                    button.top(px(4.)).bg(alpha(theme::black(), 0.7))
-                } else {
-                    button.top(px((height - 28.) / 2.))
-                }
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.queue.update(cx, |queue, cx| {
-                    queue.apply(Action::Remove, removed.clone(), cx)
-                });
-            }))
-            .child(icon("x", px(15.)).text_color(theme::zinc_300()));
+            .top(px(if compact { 4. } else { (height - 28.) / 2. }))
+            .on_press_hidden(
+                "queue-row",
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .when(compact, |cross| cross.bg(alpha(theme::black(), 0.7)))
+                    .child(icon("x", px(15.)).text_color(theme::zinc_300())),
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.queue.update(cx, |queue, cx| {
+                        queue.apply(Action::Remove, removed.clone(), cx)
+                    });
+                }),
+            );
         div()
             .group("queue-row")
             .relative()
@@ -358,6 +361,7 @@ impl Focusable for QueuePanel {
 
 impl Render for QueuePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let items = self.queue.read(cx).items();
         let items = match self.drag {
             Some(drag) => moved(items, drag.from, drag.to),

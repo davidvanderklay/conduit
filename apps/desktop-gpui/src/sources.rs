@@ -3,6 +3,7 @@
 use crate::{
     details::Details,
     episodes::rail,
+    focus::Press as _,
     scrollbar::{scrollbar, scrolls},
     theme::{self, alpha, icon},
     torrent,
@@ -145,7 +146,7 @@ impl SourceList {
                     )
                     .bg(theme::zinc_800())
                     .tooltip(theme::tip("Episodes"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SourceEvent::Back))),
+                    .on_press(cx.listener(|_, _, _, cx| cx.emit(SourceEvent::Back))),
                 )
             })
             .child(
@@ -197,7 +198,7 @@ impl SourceList {
                     .cursor_pointer()
                     .when(playing == Some(source), highlight)
                     .hover(|row| row.bg(alpha(theme::white(), 0.07)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
+                    .on_press(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
             })
             .collect();
         if rows.is_empty() {

@@ -4,6 +4,7 @@
 //! and from `apps/web/src/lib/still-watching.ts`.
 
 use crate::{
+    focus::Press as _,
     images::artwork,
     preferences,
     queue::UpNext,
@@ -177,7 +178,7 @@ impl Render for Prompt {
             .cursor_pointer()
             .bg(alpha(theme::black(), 0.65))
             .hover(|button| button.bg(theme::zinc_800()))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_press(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.dismiss(cx);
             }))
@@ -195,7 +196,7 @@ impl Render for Prompt {
                     .font_weight(theme::MEDIUM)
                     .text_color(theme::zinc_400())
                     .hover(|button| button.text_color(theme::white()))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.dismiss(cx);
                     }))
@@ -208,7 +209,7 @@ impl Render for Prompt {
                 )
                 .font_weight(theme::SEMIBOLD)
                 .child(watch)
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_press(cx.listener(|_, _, _, cx| {
                     cx.stop_propagation();
                     cx.emit(PromptEvent::WatchNow);
                 })),

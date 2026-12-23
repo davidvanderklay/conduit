@@ -2,6 +2,7 @@
 
 use crate::{
     api::{self, normalize_server_url},
+    focus::{self, Press as _},
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
     scrollbar::scrollbar,
@@ -161,7 +162,7 @@ impl ServerSelector {
                         .hover(|choice| choice.border_color(theme::zinc_700()))
                 }
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.select(custom, window, cx)))
+            .on_press(cx.listener(move |this, _, window, cx| this.select(custom, window, cx)))
             .child(
                 div()
                     .size(px(20.))
@@ -216,6 +217,7 @@ impl Focusable for ServerSelector {
 
 impl Render for ServerSelector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let busy = self.check.is_some();
         let back = div().mb(px(24.)).flex().child(
             div()
@@ -230,7 +232,7 @@ impl Render for ServerSelector {
                 .font_weight(theme::MEDIUM)
                 .text_color(theme::zinc_400())
                 .hover(|back| back.text_color(theme::zinc_200()))
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                .on_press(cx.listener(|this, _, _, cx| this.close(cx)))
                 .child(
                     icon("arrow-left", px(14.))
                         .text_color(theme::zinc_400())
@@ -327,7 +329,7 @@ impl Render for ServerSelector {
                             .h(px(44.))
                             .w_full()
                             .when(busy, |button| button.opacity(0.5).cursor_default())
-                            .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
+                            .on_press(cx.listener(|this, _, _, cx| this.connect(cx))),
                     ),
             );
         // Scrolls when the window is shorter than the dialog.

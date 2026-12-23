@@ -4,6 +4,7 @@
 
 use crate::{
     api::{Accounts, Api, Profile},
+    focus::{self, Press as _},
     menu::Dismiss,
     profiles::avatar,
     theme::{self, alpha, icon},
@@ -190,7 +191,7 @@ impl Subject {
         Some(
             theme::small(theme::secondary_button("addon-source", label))
                 .flex_none()
-                .on_click(move |_, window, cx| open(self.clone(), done.clone(), window, cx)),
+                .on_press(move |_, window, cx| open(self.clone(), done.clone(), window, cx)),
         )
     }
 
@@ -473,7 +474,7 @@ impl Dialog {
                         return pill.opacity(0.45);
                     }
                     pill.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             if !this.pending {
                                 this.source = Some(id.clone());
                                 this.count(id.clone(), cx);
@@ -521,7 +522,7 @@ impl Dialog {
                     option.border_color(theme::zinc_800())
                 })
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     if !this.pending {
                         this.picked = action;
                         cx.notify();
@@ -608,10 +609,10 @@ impl Dialog {
                     .when(self.pending, |buttons| buttons.opacity(0.5))
                     .child(
                         theme::ghost_button("cancel", "Cancel")
-                            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
+                            .on_press(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
                     )
                     .child(
-                        theme::destructive_button("replace", label).on_click(cx.listener(
+                        theme::destructive_button("replace", label).on_press(cx.listener(
                             move |this, _, window, cx| {
                                 this.apply(Some(choice.clone()), window, cx);
                             },
@@ -639,7 +640,7 @@ impl Dialog {
             };
             theme::ghost_button("undo", label)
                 .when(self.pending, |button| button.opacity(0.5))
-                .on_click(cx.listener(|this, _, window, cx| this.apply(None, window, cx)))
+                .on_press(cx.listener(|this, _, window, cx| this.apply(None, window, cx)))
         });
         let close = theme::icon_button(
             "close",
@@ -647,7 +648,7 @@ impl Dialog {
             !self.pending,
         )
         .size(px(32.))
-        .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)));
+        .on_press(cx.listener(|this, _, window, cx| this.dismiss(window, cx)));
         div()
             .child(
                 div()
@@ -683,7 +684,7 @@ impl Dialog {
                         theme::button("apply", label)
                             .when(!ready, |button| button.opacity(0.5).cursor_default())
                             .when(ready, |button| {
-                                button.on_click(cx.listener(move |this, _, window, cx| {
+                                button.on_press(cx.listener(move |this, _, window, cx| {
                                     if matches!(&choice, Some(c) if c.action == Action::Replace) {
                                         this.confirming = true;
                                         cx.notify();
@@ -735,6 +736,7 @@ fn counted(count: usize) -> String {
 
 impl Render for Dialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        focus::modal(&self.focus, cx);
         let content = match self.source().filter(|_| self.confirming) {
             Some(source) => self.confirmation(source, cx),
             None => self.choices(cx),

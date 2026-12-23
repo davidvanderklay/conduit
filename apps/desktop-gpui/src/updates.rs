@@ -4,6 +4,7 @@
 use crate::{
     api::Api,
     app_update::{AppUpdate, Installation, Phase, Track},
+    focus::Press as _,
     page::{self, PADDING, card, section},
     party::Party,
     scrollbar::scrollbar,
@@ -242,7 +243,7 @@ impl Updates {
                 }
                 automatic
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.app
                             .update(cx, |app, cx| app.configure(track, !enabled, cx));
                     }))
@@ -326,7 +327,7 @@ impl Updates {
                 if !allowed {
                     return button.opacity(0.5).cursor_default();
                 }
-                button.on_click(cx.listener(move |this, _, _, cx| act(this, cx)))
+                button.on_press(cx.listener(move |this, _, _, cx| act(this, cx)))
             };
         let mut buttons = Vec::new();
         let label = if phase == Phase::Checking {
@@ -483,7 +484,7 @@ impl Updates {
                 if disabled {
                     return button.opacity(0.5).cursor_default();
                 }
-                button.on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+                button.on_press(cx.listener(|this, _, _, cx| this.check(cx)))
             });
             add(div().mt(px(4.)).flex().child(button).into_any_element());
         }
@@ -511,7 +512,7 @@ impl Updates {
             .gap(px(16.))
             .child(notes_link("release-notes", release.notes_url.clone()))
             .child(
-                small_button("instructions", "Update instructions").on_click(cx.listener(
+                small_button("instructions", "Update instructions").on_press(cx.listener(
                     |this, _, _, cx| {
                         this.instructions = !this.instructions;
                         cx.notify();
@@ -536,7 +537,7 @@ fn notes_link(id: &'static str, url: String) -> Stateful<Div> {
         .text_color(theme::amber_300())
         .hover(|link| link.underline())
         .child("Release notes")
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             if url.starts_with("https://") {
                 cx.open_url(&url);
             }
@@ -563,9 +564,9 @@ fn nightly_prompt(cx: &mut Context<Updates>) -> Div {
                 .gap(px(12.))
                 .child(
                     theme::small(theme::button("use-nightly", "Use Nightly"))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_track(Track::Nightly, cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.set_track(Track::Nightly, cx))),
                 )
-                .child(small_button("keep-stable", "Cancel").on_click(cx.listener(
+                .child(small_button("keep-stable", "Cancel").on_press(cx.listener(
                     |this, _, _, cx| {
                         this.nightly_prompt = false;
                         cx.notify();
@@ -664,7 +665,7 @@ impl Render for Updates {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dismiss = (self.count(cx) > 0).then(|| {
             theme::small(theme::ghost_button("dismiss-updates", "Dismiss notice"))
-                .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))
+                .on_press(cx.listener(|this, _, _, cx| this.dismiss(cx)))
         });
         // The web app's `lg`.
         let wide = window.viewport_size().width >= px(1024.);

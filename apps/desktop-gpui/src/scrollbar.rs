@@ -3,7 +3,7 @@
 //! macOS has no arrows, and by default a thumb that lies over the content and
 //! shows only while it scrolls.
 
-use crate::theme;
+use crate::{focus, theme};
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, ElementId, HitboxBehavior, IntoElement, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Rgba,
@@ -27,6 +27,8 @@ pub trait Scroll: Clone + 'static {
     fn offset(&self) -> Pixels;
     fn max(&self) -> Pixels;
     fn scroll_to(&self, offset: Pixels);
+    /// Where it is in the window.
+    fn view(&self) -> Bounds<Pixels>;
     fn set_dragging(&self, _: bool) {}
 }
 
@@ -40,6 +42,9 @@ impl Scroll for ScrollHandle {
     fn scroll_to(&self, offset: Pixels) {
         self.set_offset(point(self.offset().x, -offset));
     }
+    fn view(&self) -> Bounds<Pixels> {
+        self.bounds()
+    }
 }
 
 impl Scroll for ListState {
@@ -51,6 +56,9 @@ impl Scroll for ListState {
     }
     fn scroll_to(&self, offset: Pixels) {
         self.set_offset_from_scrollbar(point(px(0.), -offset));
+    }
+    fn view(&self) -> Bounds<Pixels> {
+        self.viewport_bounds()
     }
     fn set_dragging(&self, dragging: bool) {
         if dragging {
@@ -102,6 +110,7 @@ pub fn scrollbar<S: Scroll>(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    focus::scrolls_down(handle, cx);
     let state = window.use_keyed_state(id, cx, |_, _| State::default());
     let overlaid = overlaid(cx);
     let State {

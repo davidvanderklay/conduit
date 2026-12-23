@@ -2,6 +2,7 @@
 
 use crate::{
     details,
+    focus::Press as _,
     home::progress_line,
     images::artwork,
     library::{self, Key, Library},
@@ -154,8 +155,10 @@ impl Posters {
             place == Place::Library && library.looked_up(&key) && library.meta(&key).is_none();
         let for_menu = open.clone();
         let ahead = open.clone();
-        let dots = menu_button("menu", "poster").on_click(cx.listener(
-            move |this, event: &ClickEvent, window, cx| {
+        let dots = menu_button(
+            "menu",
+            "poster",
+            cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 let posters = cx.entity();
                 let item = QueueItem::new(&details.item, None);
@@ -179,8 +182,8 @@ impl Posters {
                     items.push(details);
                 }
                 menu::open(event.position(), Anchor::BottomRight, items, window, cx);
-            },
-        ));
+            }),
+        );
         let state = self
             .library
             .update(cx, |library, cx| library.watch_state(item, cx));
@@ -214,7 +217,10 @@ impl Posters {
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 this.hover(&ahead, *hovered, window, cx);
             }))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(open.clone())))
+            .on_press_picture(
+                width * 1.5,
+                cx.listener(move |_, _, _, cx| cx.emit(open.clone())),
+            )
             .child(with_progress(
                 poster(item, (width, width * 1.5), state),
                 fraction,
@@ -260,8 +266,9 @@ pub fn lay_out(
     let row_height = poster_width * 1.5 + 8. + TITLE_LINE * 2. + extra + ROW_GAP;
     let rows = count.div_ceil(columns);
     let height = (rows as f32 * row_height - ROW_GAP).max(0.);
-    let first = (view.start / row_height).floor().max(0.) as usize * columns;
-    let last = (view.end / row_height).ceil().max(0.) as usize * columns;
+    // One more on each side, for Tab to go to.
+    let first = ((view.start / row_height).floor() - 1.).max(0.) as usize * columns;
+    let last = ((view.end / row_height).ceil() + 1.).max(0.) as usize * columns;
     let last = last.min(count);
     let cards = (first.min(last)..last).map(|index| {
         let (row, column) = (index / columns, index % columns);
@@ -470,7 +477,12 @@ fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui
 }
 
 /// The dots that open a card's menu. They show while the card's group is hovered.
-pub fn menu_button(id: impl Into<gpui::ElementId>, group: &'static str) -> Stateful<gpui::Div> {
+pub fn menu_button(
+    id: impl Into<gpui::ElementId>,
+    group: &'static str,
+    listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<gpui::Div> {
+    let dots = icon("ellipsis-vertical", px(16.)).text_color(theme::zinc_300());
     div()
         .id(id)
         .flex_none()
@@ -480,10 +492,8 @@ pub fn menu_button(id: impl Into<gpui::ElementId>, group: &'static str) -> State
         .justify_center()
         .rounded(px(6.))
         .cursor_pointer()
-        .opacity(0.)
-        .group_hover(group, |button| button.opacity(1.))
         .hover(|button| button.bg(theme::zinc_800()))
-        .child(icon("ellipsis-vertical", px(16.)).text_color(theme::zinc_300()))
+        .on_press_hidden(group, dots, listener)
 }
 
 /// The breakpoints of `apps/web/src/lib/poster-layout.ts`.

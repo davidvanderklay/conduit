@@ -4,6 +4,7 @@
 use crate::{
     api::{self, Api, AuthConfig, Session},
     browser_sign_in::BrowserSignIn,
+    focus::Press as _,
     input::{Kind, Submitted, TextField},
     scrollbar::scrollbar,
     server::{self, ServerEvent, ServerSelector},
@@ -283,7 +284,7 @@ impl SignIn {
                 button.child(theme::google_mark(px(18.)))
             })
             .child(label)
-            .on_click(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx)));
+            .on_press(cx.listener(|this, _, _, cx| this.sign_in_with_browser(cx)));
         Some(
             div().child(button).child(
                 div()
@@ -325,7 +326,7 @@ impl SignIn {
                             .font_weight(theme::MEDIUM)
                             .text_color(theme::zinc_400())
                             .hover(|link| link.text_color(theme::amber_300()))
-                            .on_click(cx.listener(|this, _, _, cx| this.switch(Mode::Recover, cx)))
+                            .on_press(cx.listener(|this, _, _, cx| this.switch(Mode::Recover, cx)))
                             .child("Use recovery code"),
                     )
                 })
@@ -356,7 +357,7 @@ impl SignIn {
             .when(busy || !ready, |button| {
                 button.opacity(0.5).cursor_default()
             })
-            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+            .on_press(cx.listener(|this, _, window, cx| this.submit(window, cx)));
         let back = recovering.then(|| {
             div().flex().justify_center().child(
                 div()
@@ -367,7 +368,7 @@ impl SignIn {
                     .font_weight(theme::MEDIUM)
                     .text_color(theme::zinc_400())
                     .hover(|link| link.text_color(theme::white()))
-                    .on_click(cx.listener(|this, _, _, cx| this.switch(Mode::SignIn, cx)))
+                    .on_press(cx.listener(|this, _, _, cx| this.switch(Mode::SignIn, cx)))
                     .child("Back to sign in"),
             )
         });
@@ -478,7 +479,7 @@ impl SignIn {
                                 .font_weight(theme::MEDIUM)
                                 .text_color(theme::amber_300())
                                 .hover(|button| button.bg(alpha(theme::red_950(), 0.4)))
-                                .on_click(cx.listener(|this, _, _, cx| this.load_config(cx)))
+                                .on_press(cx.listener(|this, _, _, cx| this.load_config(cx)))
                                 .child("Retry"),
                         ),
                 ];
@@ -518,7 +519,7 @@ impl SignIn {
                         .font_weight(theme::MEDIUM)
                         .text_color(theme::zinc_200())
                         .hover(|link| link.text_color(theme::amber_300()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             let mode = if registering {
                                 Mode::SignIn
                             } else {
@@ -567,7 +568,7 @@ impl SignIn {
             .text_size(px(12.))
             .line_height(px(16.))
             .text_color(theme::zinc_400())
-            .on_click(cx.listener(|this, _, window, cx| this.select_server(window, cx)))
+            .on_press(cx.listener(|this, _, window, cx| this.select_server(window, cx)))
             .child(dot(color).shadow(vec![glow]))
             .child(
                 div()
@@ -683,7 +684,7 @@ fn recovery_codes(session: Session, codes: &[String], cx: &mut Context<SignIn>) 
             theme::secondary_button("copy-codes", "Copy codes")
                 .mt(px(16.))
                 .w_full()
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                 }),
         )
@@ -691,7 +692,7 @@ fn recovery_codes(session: Session, codes: &[String], cx: &mut Context<SignIn>) 
             theme::button("codes-saved", "I saved them")
                 .mt(px(12.))
                 .w_full()
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(session.clone()))),
+                .on_press(cx.listener(move |_, _, _, cx| cx.emit(session.clone()))),
         )
 }
 

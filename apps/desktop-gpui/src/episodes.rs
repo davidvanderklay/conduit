@@ -2,6 +2,7 @@
 
 use crate::{
     api::WatchProgress,
+    focus::Press as _,
     home::progress_line,
     images::artwork,
     input::{Kind, TextField},
@@ -252,14 +253,15 @@ impl EpisodeList {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .opacity(0.)
-            .group_hover("episode", |button| button.opacity(1.))
             .hover(|button| button.bg(alpha(theme::white(), 0.1)))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.open_menu(index, event.position(), window, cx);
-            }))
-            .child(icon("ellipsis", px(17.)).text_color(theme::zinc_300()));
+            .on_press_hidden(
+                "episode",
+                icon("ellipsis", px(17.)).text_color(theme::zinc_300()),
+                cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_menu(index, event.position(), window, cx);
+                }),
+            );
         div()
             .id(("episode", index))
             .group("episode")
@@ -279,7 +281,7 @@ impl EpisodeList {
                     .border_color(alpha(theme::amber_400(), 0.35))
             })
             .hover(|row| row.bg(alpha(theme::white(), 0.07)))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Picked(index))))
+            .on_press(cx.listener(move |_, _, _, cx| cx.emit(Picked(index))))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -357,7 +359,7 @@ impl EpisodeList {
                     Some(season) => button
                         .cursor_pointer()
                         .hover(|button| button.text_color(theme::white()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_season(season, cx))),
+                        .on_press(cx.listener(move |this, _, _, cx| this.set_season(season, cx))),
                     None => button.opacity(0.35),
                 })
         };

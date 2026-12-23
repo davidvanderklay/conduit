@@ -10,6 +10,7 @@ mod profile;
 
 use crate::{
     api::{Accounts, Addon, Api, Profile},
+    focus::Press as _,
     input::{Kind, TextField},
     page::{self, PADDING, card, section},
     preferences::{
@@ -331,7 +332,7 @@ impl SettingsPage {
             .cursor_pointer()
             .child(labeled(label, description, 4.))
             .child(theme::switch(on))
-            .on_click(cx.listener(move |this, _, _, cx| this.change(|p| change(p, !on), cx)))
+            .on_press(cx.listener(move |this, _, _, cx| this.change(|p| change(p, !on), cx)))
     }
 
     /// A row with a dropdown. `change` gets the place of the new choice.
@@ -459,7 +460,7 @@ impl SettingsPage {
         .cursor_pointer()
         .hover(|row| row.bg(alpha(theme::white(), 0.035)))
         .rounded(px(15.))
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddOns)))
+        .on_press(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddOns)))
         .child(icon("chevron-right", px(17.)).text_color(theme::zinc_500()));
         let sources = titled("Sources", [addons]);
         columns(wide, sources, div().child(rows.clone()))
@@ -691,7 +692,7 @@ impl SettingsPage {
             let page = entry.page;
             list = list.child(
                 navigation_entry(entry, self.page == page)
-                    .on_click(cx.listener(move |this, _, window, cx| this.open(page, window, cx))),
+                    .on_press(cx.listener(move |this, _, window, cx| this.open(page, window, cx))),
             );
         }
         div()
@@ -835,7 +836,7 @@ fn link(
         .id(label)
         .cursor_pointer()
         .hover(|row| row.bg(alpha(theme::white(), 0.025)))
-        .on_click(move |_, _, cx: &mut App| cx.open_url(&format!("{REPOSITORY}{path}")))
+        .on_press(move |_, _, cx: &mut App| cx.open_url(&format!("{REPOSITORY}{path}")))
         .child(icon("external-link", px(16.)).text_color(theme::zinc_500()))
 }
 

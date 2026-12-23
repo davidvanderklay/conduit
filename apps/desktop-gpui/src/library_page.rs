@@ -1,6 +1,7 @@
 //! The titles a profile saved, as in `apps/web/src/components/library-view.tsx`.
 
 use crate::{
+    focus::Press as _,
     library::{self, Library, series_videos},
     page::{self, PADDING},
     posters::{Place, Posters},
@@ -192,11 +193,11 @@ impl Render for LibraryPage {
                     .gap(px(8.))
                     .child(
                         theme::button("browse-titles", "Browse titles")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Browse))),
+                            .on_press(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Browse))),
                     )
                     .child(
                         theme::secondary_button("import-titles", "Import from Stremio or Nuvio")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Import))),
+                            .on_press(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Import))),
                     ),
             ),
             Some(items) => {

@@ -1,6 +1,7 @@
 //! Skips intros, recaps and outros, as `apps/web/src/lib/skip-segments.ts` and
 //! `components/player-skip-prompt.tsx` do.
 
+use crate::focus::Press as _;
 use crate::theme::{self, alpha};
 use gpui::{Context, EventEmitter, IntoElement, Render, Task, Window, div, prelude::*, px};
 use serde_json::Value;
@@ -139,7 +140,7 @@ impl Render for SkipButton {
             .text_size(px(14.))
             .font_weight(theme::SEMIBOLD)
             .text_color(theme::white())
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.skipped = true;
                 this.visible = false;
