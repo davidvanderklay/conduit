@@ -29,12 +29,14 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
-      - name: Download desktop updater metadata
+      - name: Download the packages the desktop feed lists
         if: inputs.component == 'desktop'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: gh release download "$RELEASE_TAG" --pattern '*.yml' --dir artifacts
+        run: |
+          gh release download "$RELEASE_TAG" --dir artifacts \
+            --pattern '*.exe' --pattern '*.zip' --pattern '*.AppImage'
       - name: Advance component feeds
         env:
           GH_TOKEN: ${{ github.token }}

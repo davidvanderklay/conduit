@@ -1,0 +1,10 @@
+6dc64d7fc16837a693a51cfdb2e568db538bfdc9f457d4656285bb9594ef11ac  https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.21.0/downloads/wayland-1.21.0.tar.xz
+5fd4349bcbc9bab9a46f8cf77d1f434296a7a052c87440a094f63fcf62a58e20  https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.47/downloads/wayland-protocols-1.47.tar.xz
+0b4a3649ee8d683b9cce2ef094df4fb039d276c0cef7e49337c43d3b297b9f42  https://github.com/intel/libva/archive/refs/tags/2.24.1.tar.gz
+5a2f002a16f42dd3540c8846f80a90b8f4bdcd067a94b9d2087bc2feae974176  https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.2.0/downloads/libdisplay-info-0.2.0.tar.xz
+aeb951964c2f7ecc08174cb5517962d157595e9e3f38fc4a130b91dc2f9fec18  https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-1.13.1.tar.gz
+ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e  https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc  https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+13da39edb3a40ed9713ae390ca89faa2f1202c9dda869ef306a8d4383e242bee  https://github.com/FFmpeg/nv-codec-headers/releases/download/n13.0.19.0/nv-codec-headers-13.0.19.0.tar.gz
+accaca88bdcfa2ee534ab8fbd49c8d6ec204067f203e4113e02dc9c8cb8446b0  https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n8.1.4.tar.gz
+ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209  https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz

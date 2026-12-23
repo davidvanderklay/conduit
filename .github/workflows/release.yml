@@ -2,6 +2,7 @@ name: Desktop release
 
 env:
   VITE_API_URL: ${{ vars.PRODUCTION_API_URL }}
+  UPDATE_FEED: https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop
 
 on:
   push:
@@ -50,114 +51,55 @@ jobs:
   windows:
     needs: [prepare, production-config]
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
-    name: Windows NSIS
-    env:
-      CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+    name: Windows installer
     runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10.14.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
-        with:
-          tool: wasm-pack
-      - run: pnpm install --frozen-lockfile
-      - name: Set desktop version
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          RELEASE_DATE="$(git show -s --format=%cs HEAD)" \
-            node scripts/set-release-version.mjs "$RELEASE_VERSION"
-      - run: pnpm --filter @conduit/desktop setup:windows
-      - name: Build Electron NSIS installer
-        shell: bash
-        run: |
-          if [ -z "$CSC_LINK" ]; then
-            unset CSC_LINK CSC_KEY_PASSWORD
-          fi
-          pnpm --filter @conduit/desktop dist:win --config.forceCodeSigning=${{ env.CSC_LINK != '' }}
-      - name: Verify Windows release signature
-        if: env.CSC_LINK != ''
+      - name: Prepare pinned libmpv
+        shell: pwsh
+        run: apps/desktop/scripts/setup-windows.ps1
+      - name: Install NSIS
         shell: pwsh
         run: |
-          Get-ChildItem apps/desktop/dist/*.exe | ForEach-Object {
-            if ((Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid') {
-              throw 'Windows installer signature is invalid'
-            }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
           }
-      - name: Verify installer
-        shell: bash
-        run: ls -lh apps/desktop/dist/*.exe
+      - name: Build the installer
+        shell: pwsh
+        run: apps/desktop-gpui/packaging/windows/build.ps1 -Version $env:VERSION -Feed $env:UPDATE_FEED
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conduit-windows
-          path: |
-            apps/desktop/dist/*.exe
-            apps/desktop/dist/*.blockmap
-            apps/desktop/dist/*.yml
+          path: dist/*.exe
           if-no-files-found: error
 
   linux-appimage:
     needs: [prepare, production-config]
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
     name: Linux AppImage
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10.14.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
-        with:
-          tool: wasm-pack
-      - name: Install Linux packaging dependencies
+      - name: Build the AppImage
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libmpv-dev \
-            libegl1-mesa-dev \
-            libx11-dev \
-            xvfb
-      - run: pnpm install --frozen-lockfile
-      - name: Set desktop version
-        shell: bash
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          RELEASE_DATE="$(git show -s --format=%cs HEAD)" \
-            node scripts/set-release-version.mjs "$RELEASE_VERSION"
-      - name: Build Electron AppImage
-        run: xvfb-run --auto-servernum pnpm --filter @conduit/desktop dist:linux
-      - name: Verify AppImage
-        run: |
-          test -x apps/desktop/dist/linux-unpacked/resources/native/conduit-electron-native
-          test -x apps/desktop/dist/linux-unpacked/resources/native/conduit-p2p
-          ls -lh apps/desktop/dist/*.AppImage
+          docker build --file apps/desktop-gpui/packaging/linux/Dockerfile --output dist \
+            --build-arg VITE_API_URL \
+            --build-arg "CONDUIT_VERSION=$VERSION" \
+            --build-arg "CONDUIT_UPDATE_FEED=$UPDATE_FEED" .
+          mv dist/conduit-linux-x86_64.AppImage "dist/conduit-$VERSION-linux-x86_64.AppImage"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conduit-linux-appimage
-          path: apps/desktop/dist/*.AppImage
+          path: dist/*.AppImage
           if-no-files-found: error
 
   linux-flatpak:
@@ -177,7 +119,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .flatpak-builder
-          key: flatpak-modules-${{ hashFiles('flatpak/media.conduit.desktop.yml', 'flatpak/wasm-*') }}
+          key: flatpak-modules-${{ hashFiles('flatpak/media.conduit.desktop.yml') }}
           restore-keys: flatpak-modules-
       - name: Install Flatpak tooling
         run: |
@@ -187,42 +129,17 @@ jobs:
             flatpak \
             flatpak-builder \
             ostree
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Generate Node and Cargo sources
-        env:
-          FLATPAK_BUILDER_TOOLS: 74697c75b630d7330e77250fc13cb5ea688d9479
-        run: |
-          python -m pip install \
-            "git+https://github.com/flatpak/flatpak-builder-tools.git@${FLATPAK_BUILDER_TOOLS}#subdirectory=node" \
-            "aiohttp>=3.9.5,<4" "PyYAML>=6.0.2,<7" "tomlkit>=0.13.3,<1"
-          flatpak-node-generator pnpm pnpm-lock.yaml -o flatpak/node-sources.json
-          curl -fsSL -o "$RUNNER_TEMP/flatpak-cargo-generator.py" \
-            "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/${FLATPAK_BUILDER_TOOLS}/cargo/flatpak-cargo-generator.py"
-          python "$RUNNER_TEMP/flatpak-cargo-generator.py" Cargo.lock -o flatpak/cargo-sources.json
-      - name: Set desktop version
-        shell: bash
+      - name: Set version, update feed and production server
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           RELEASE_DATE="$(git show -s --format=%cs HEAD)" \
             node scripts/set-release-version.mjs "$RELEASE_VERSION"
-      - name: Configure production server
-        run: |
-          # shellcheck disable=SC2016
-          node -e '
-            const fs = require("node:fs");
-            const path = "flatpak/media.conduit.desktop.yml";
-            const source = fs.readFileSync(path, "utf8");
-            const marker = "        CARGO_HOME: /run/build/conduit/cargo";
-            if (!source.includes(marker)) throw new Error("Flatpak environment marker not found");
-            fs.writeFileSync(
-              path,
-              source.replace(marker, `${marker}\n        VITE_API_URL: ${JSON.stringify(process.env.VITE_API_URL)}`)
-                .replace("CONDUIT_FLATPAK_TRACK=stable", `CONDUIT_FLATPAK_TRACK=${process.env.FLATPAK_BRANCH === "nightly" ? "nightly" : "stable"}`),
-            );
-          '
+          {
+            echo "export CONDUIT_VERSION='$RELEASE_VERSION'"
+            echo "export CONDUIT_UPDATE_FEED='$UPDATE_FEED'"
+            echo "export VITE_API_URL='$VITE_API_URL'"
+          } > flatpak/release.env
       - name: Import repository signing key
         if: github.event_name == 'push'
         id: gpg
@@ -261,12 +178,6 @@ jobs:
           appstreamcli validate --no-net flatpak/media.conduit.desktop.metainfo.xml
           flatpak remote-add --user --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install \
-            --user \
-            --noninteractive \
-            --no-static-deltas \
-            flathub \
-            org.freedesktop.Sdk.Extension.node24/x86_64/25.08
           flatpak-builder \
             --force-clean \
             --default-branch="$FLATPAK_BRANCH" \
@@ -324,10 +235,8 @@ jobs:
             "file://${PWD}/flatpak-site/repo"
           flatpak remote-ls --user conduit-ci \
             | grep -F "media.conduit.desktop"
-          test -x flatpak-build/files/bin/conduit-electron-native
+          test -x flatpak-build/files/bin/conduit
           test -x flatpak-build/files/bin/conduit-p2p
-          test -f flatpak-build/files/lib/conduit/resources/app/electron/dist/main.js
-          test -f flatpak-build/files/lib/conduit/resources/web/index.html
           test -s target/release/bundle/conduit.flatpak
       - name: Preserve repository history
         if: github.event_name == 'push'
@@ -351,130 +260,31 @@ jobs:
     needs: [prepare, production-config]
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos'
     name: macOS ${{ matrix.arch }}
-    env:
-      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-      CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CSC_LINK != '' && 'true' || 'false' }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
             runner: macos-15
-            target: aarch64-apple-darwin
           - arch: x64
             runner: macos-15-intel
-            target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10.14.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          targets: wasm32-unknown-unknown,${{ matrix.target }}
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
-        with:
-          tool: wasm-pack
-      - run: pnpm install --frozen-lockfile
-      - name: Download pinned libmpv
-        run: pnpm --filter @conduit/desktop setup:macos
-      - name: Set desktop version
-        shell: bash
+      # Also checks the signature, and that the app brings its own libraries.
+      - name: Build the app
         env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          RELEASE_DATE="$(git show -s --format=%cs HEAD)" \
-            node scripts/set-release-version.mjs "$RELEASE_VERSION"
-      - name: Build Electron DMG and update ZIP
-        env:
-          NOTARIZE: ${{ env.CSC_LINK != '' && env.APPLE_ID != '' && env.APPLE_APP_SPECIFIC_PASSWORD != '' && env.APPLE_TEAM_ID != '' }}
-        run: |
-          identity_args=()
-          if [ -z "$CSC_LINK" ]; then
-            unset CSC_LINK CSC_KEY_PASSWORD
-            # Without a Developer ID, ad-hoc sign the whole bundle. Otherwise
-            # only the linker signature remains and Gatekeeper reports the
-            # downloaded app as "damaged" instead of offering Open Anyway.
-            identity_args=(--config.mac.identity=-)
-          fi
-          pnpm --filter @conduit/desktop dist:mac:${{ matrix.arch }} --config.forceCodeSigning=${{ env.CSC_LINK != '' }} --config.mac.notarize="$NOTARIZE" "${identity_args[@]}"
-      - name: Verify Mac application signature
-        run: |
-          # electron-builder may emit one app per architecture; check each.
-          found=0
-          while IFS= read -r application; do
-            codesign --verify --deep --strict "$application"
-            found=1
-          done < <(find apps/desktop/dist -maxdepth 2 -type d -name 'conduit.app')
-          test "$found" = 1
-      - name: Verify bundled libmpv
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The app must load libmpv from its own bundle, never from Homebrew.
-          found=0
-          loaded=0
-          while IFS= read -r application; do
-            found=1
-            leaks=0
-            while IFS= read -r -d '' binary; do
-              case "$(file -b "$binary")" in *Mach-O*) ;; *) continue ;; esac
-              # otool reads "Helper (GPU)" as archive(member) syntax; objdump does not.
-              headers="$(xcrun objdump --macho --private-headers "$binary")"
-              if grep -E '^ +(name|path) (/opt/homebrew|/usr/local)/' <<< "$headers"; then
-                echo "::error file=$binary::references a Homebrew path"
-                leaks=1
-              fi
-            done < <(find "$application" -type f -print0)
-            test "$leaks" = 0
-            # Rebuilding a tag up to desktop/v0.1.6 also packages the other arch
-            # with this runner's native build, which cannot load.
-            if [ "$(lipo -archs "$application/Contents/MacOS/conduit")" != "$(uname -m)" ]; then
-              continue
-            fi
-            loaded=1
-            # Loading the addon makes dyld resolve the whole libmpv closure.
-            native="$application/Contents/Resources/native/conduit-electron-native.node"
-            otool -L "$native" | grep -F '@rpath/libmpv.2.dylib'
-            otool -l "$native" | grep -E '^ +path @loader_path '
-            ELECTRON_RUN_AS_NODE=1 "$application/Contents/MacOS/conduit" -e '
-              const native = require(process.argv[1])
-              console.log(native.invoke(JSON.stringify({ id: 1, method: "player_snapshot" })))
-            ' "$native"
-          done < <(find "$PWD/apps/desktop/dist" -maxdepth 2 -type d -name 'conduit.app')
-          test "$found" = 1
-          test "$loaded" = 1
-      - name: Verify notarized Mac application
-        if: env.CSC_LINK != '' && env.APPLE_ID != '' && env.APPLE_APP_SPECIFIC_PASSWORD != '' && env.APPLE_TEAM_ID != ''
-        run: |
-          # electron-builder may emit one app per architecture; check each.
-          found=0
-          while IFS= read -r application; do
-            xcrun stapler validate "$application"
-            found=1
-          done < <(find apps/desktop/dist -maxdepth 2 -type d -name 'conduit.app')
-          test "$found" = 1
-      - name: Preserve architecture-specific updater metadata
-        run: |
-          for metadata in apps/desktop/dist/*-mac.yml; do
-            mv "$metadata" "${metadata%.yml}-${{ matrix.arch }}.yml"
-          done
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: apps/desktop-gpui/packaging/macos/build.sh "$VERSION" "$UPDATE_FEED"
       - name: Verify DMG
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
-          dmgs=(apps/desktop/dist/*-macos-${{ matrix.arch }}.dmg)
+          dmgs=(dist/*-macos-${{ matrix.arch }}.dmg)
           test "${#dmgs[@]}" -eq 1
           dmg="${dmgs[0]}"
           hdiutil imageinfo "$dmg"
@@ -485,11 +295,9 @@ jobs:
         with:
           name: conduit-macos-${{ matrix.arch }}
           path: |
-            apps/desktop/dist/*-macos-${{ matrix.arch }}.dmg
-            apps/desktop/dist/*-macos-${{ matrix.arch }}.dmg.sha256
-            apps/desktop/dist/*-macos-${{ matrix.arch }}.zip
-            apps/desktop/dist/*.blockmap
-            apps/desktop/dist/*-mac-${{ matrix.arch }}.yml
+            dist/*-macos-${{ matrix.arch }}.dmg
+            dist/*-macos-${{ matrix.arch }}.dmg.sha256
+            dist/*-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
 
   publish:

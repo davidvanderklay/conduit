@@ -1,47 +1,51 @@
+# Needs release.env next to it, which release.yml writes. An empty one makes a
+# development build.
 app-id: media.conduit.desktop
 runtime: org.gnome.Platform
 runtime-version: "50"
 sdk: org.gnome.Sdk
 appstream-compose: false
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.node24
 command: conduit
 
 finish-args:
   - --share=ipc
   - --share=network
-  - --socket=x11
   - --socket=wayland
+  - --socket=fallback-x11
   - --socket=pulseaudio
   - --device=dri
-  - --filesystem=xdg-download
-  # Electron's display sleep blocker uses GNOME's session API with a ScreenSaver fallback.
-  - --talk-name=org.gnome.SessionManager
+  # Keeps the screen on under X11.
   - --talk-name=org.freedesktop.ScreenSaver
+  # Media keys.
+  - --own-name=org.mpris.MediaPlayer2.conduit.*
 
 cleanup:
+  - /include
+  - /lib/*.la
+  - /lib/pkgconfig
+  - /lib64/pkgconfig
   - /rust
+  - /share/pkgconfig
 
 build-options:
   no-debuginfo: true
-  # The bundled Rust compiler is used by later modules and cannot be stripped
-  # safely by flatpak-builder.
+  # The Rust compiler does not survive it. Cargo strips the programs.
   strip: false
-  append-path: /app/rust/bin:/usr/lib/sdk/node24/bin
+  append-path: /app/rust/bin
   env:
-    CARGO_NET_OFFLINE: "true"
-    LIBRARY_PATH: /app/lib
+    LIBRARY_PATH: /app/lib:/app/lib64
     PKG_CONFIG_PATH: /app/lib64/pkgconfig:/app/lib/pkgconfig:/app/share/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig
 
 modules:
+  # GPUI needs a newer one than the SDK extension has.
   - name: rust-toolchain
     buildsystem: simple
     build-commands:
-      - ./install.sh --prefix=/app/rust --disable-ldconfig
+      - ./install.sh --prefix=/app/rust --disable-ldconfig --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu
     sources:
       - type: archive
-        url: https://static.rust-lang.org/dist/2026-07-16/rust-1.97.1-x86_64-unknown-linux-gnu.tar.xz
-        sha256: 88f28fa9af20594179f85d6df67078dfd6fa93e2f6da5e1e9b0ac4997988ca4f
+        url: https://static.rust-lang.org/dist/2026-11-12/rust-1.100.0-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd
 
   - name: libplacebo
     buildsystem: meson
@@ -117,16 +121,14 @@ modules:
       - -Dcplayer=false
       - -Dlibmpv=true
       - -Dbuild-date=false
-      # vaapi-copy creates a standalone device through mpv's DRM backend.
-      # Auto-detection can silently omit it while leaving renderer-side VA
-      # probing available, which makes Intel drivers appear healthy but forces
-      # software decoding when playback starts.
       - -Ddrm=enabled
+      - -Dwayland=enabled
+      - -Degl-wayland=enabled
       - -Dx11=enabled
       - -Degl-x11=enabled
       - -Dvaapi=enabled
       - -Dvaapi-drm=enabled
-      # Zero-copy vaapi under x11egl gets its VA display from the X11 connection.
+      - -Dvaapi-wayland=enabled
       - -Dvaapi-x11=enabled
       - -Dalsa=disabled
       - -Djavascript=disabled
@@ -140,129 +142,34 @@ modules:
         url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz
         sha256: ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209
 
-  - name: wasm-pack
-    buildsystem: simple
-    build-options:
-      env:
-        CARGO_HOME: /run/build/wasm-pack/cargo
-    build-commands:
-      - cargo build --offline --release
-      - install -Dm755 target/release/wasm-pack /app/bin/wasm-pack
-    sources:
-      - type: archive
-        url: https://github.com/wasm-bindgen/wasm-pack/archive/refs/tags/v0.15.0.tar.gz
-        sha256: 04530d7c215a46cc5468796de3c69fd6620fd78612578545d57f9806aa0c64a4
-      - wasm-pack-cargo-sources.json
-
-  - name: wasm-bindgen-cli
-    buildsystem: simple
-    build-options:
-      env:
-        CARGO_HOME: /run/build/wasm-bindgen-cli/cargo
-    build-commands:
-      - cargo build --offline --release --package wasm-bindgen-cli
-      - install -Dm755 target/release/wasm-bindgen /app/bin/wasm-bindgen
-      - install -Dm755 target/release/wasm-bindgen-test-runner /app/bin/wasm-bindgen-test-runner
-    sources:
-      - type: archive
-        url: https://github.com/wasm-bindgen/wasm-bindgen/archive/refs/tags/0.2.126.tar.gz
-        sha256: e833a30612948a00ca3d4e58247cefa00460f33dcd25d0fc1e303f9c0eeed802
-      - type: file
-        path: wasm-bindgen-Cargo.lock
-        dest-filename: Cargo.lock
-      - wasm-bindgen-cargo-sources.json
-
   - name: conduit
     buildsystem: simple
     build-options:
+      # Cargo checks every download against the lockfiles.
+      build-args:
+        - --share=network
       env:
         CARGO_HOME: /run/build/conduit/cargo
-        XDG_CACHE_HOME: /run/build/conduit/flatpak-node/cache
-    cleanup:
-      - /bin/pnpm
-      - /bin/wasm-bindgen
-      - /bin/wasm-bindgen-test-runner
-      - /bin/wasm-pack
-      - /include
-      - /lib/*.la
-      - /lib/pkgconfig
+        CARGO_TARGET_DIR: /run/build/conduit/target
     build-commands:
-      - cp -a /app/rust rust-toolchain
-      - rust-std-wasm32-unknown-unknown/install.sh --prefix="$PWD/rust-toolchain" --disable-ldconfig
-      - mv rust-toolchain/bin/rustc rust-toolchain/bin/rustc-real
-      - install -Dm755 rustc-wrapper rust-toolchain/bin/rustc
-      - install -Dm755 pnpm-wrapper /app/bin/pnpm
-      - pnpm install --offline --frozen-lockfile
-      - mkdir -p /run/build/conduit/cargo && printf '[source.crates-io]\nreplace-with = "vendored-sources"\n[source.vendored-sources]\ndirectory = "/run/build/conduit/cargo/vendor"\n' > /run/build/conduit/cargo/config.toml
-      - PATH="$PWD/rust-toolchain/bin:$PATH" wasm-pack build packages/core --target web --out-dir pkg --no-opt
-      - pnpm --filter @conduit/web build
-      - pnpm --filter @conduit/desktop electron:main:build
-      - cargo build --offline --release -p conduit-electron-native --features linux-helper
-      - install -Dm755 target/release/conduit-electron-native /app/bin/conduit-electron-native
-      # aws-lc-sys must build jitterentropy at -O0, and the SDK's -O2 in CFLAGS
-      # overrides its own guard. Drop only the optimization flags; the release
-      # profile still optimizes the rest of its C code.
-      - 'CFLAGS="$(printf "%s\n" "$CFLAGS" | sed -E "s/(^|[[:space:]])-O[^[:space:]]*//g")" cargo build --offline --release -p conduit-p2p --bin conduit-p2p'
-      - install -Dm755 target/release/conduit-p2p /app/bin/conduit-p2p
-      - mkdir -p /app/lib/conduit/resources/app/electron /app/lib/conduit/resources/web
-      - unzip -q flatpak-node/cache/electron/electron-v*-linux-*.zip -d /app/lib/conduit
-      - mv /app/lib/conduit/electron /app/lib/conduit/conduit
-      - node scripts/seed-flatpak-pnpm-metadata.mjs
-      - pnpm --filter @conduit/desktop deploy --prod --legacy --offline /run/build/conduit/desktop-runtime
-      - cp -a /run/build/conduit/desktop-runtime/node_modules /app/lib/conduit/resources/app/
-      - cp -a apps/desktop/electron/dist /app/lib/conduit/resources/app/electron/
-      - cp -a apps/web/dist/. /app/lib/conduit/resources/web/
-      - install -Dm644 apps/desktop/package.json /app/lib/conduit/resources/app/package.json
-      - install -Dm755 conduit-flatpak-wrapper /app/bin/conduit
-      - install -Dm644 flatpak/media.conduit.desktop.desktop /app/share/applications/media.conduit.desktop.desktop
-      - install -Dm644 flatpak/media.conduit.desktop.metainfo.xml /app/share/metainfo/media.conduit.desktop.metainfo.xml
+      - . ./release.env && cargo build --locked --profile dist --manifest-path apps/desktop-gpui/Cargo.toml
+      # aws-lc-sys needs -O0 for one file, which the SDK's own -O2 overrides.
+      - CFLAGS="$(printf '%s\n' "$CFLAGS" | sed -E 's/(^|[[:space:]])-O[^[:space:]]*//g')" cargo build --locked --release -p conduit-p2p --bin conduit-p2p
+      - install -Dm755 -t /app/bin target/dist/conduit target/release/conduit-p2p
+      - install -Dm644 -t /app/share/applications apps/desktop-gpui/packaging/linux/media.conduit.desktop.desktop
+      - install -Dm644 -t /app/share/metainfo flatpak/media.conduit.desktop.metainfo.xml
       - install -Dm644 apps/desktop/icons/icon.png /app/share/icons/hicolor/512x512/apps/media.conduit.desktop.png
     sources:
-      - cargo-sources.json
-      - node-sources.json
-      - type: archive
-        url: https://registry.npmjs.org/pnpm/-/pnpm-10.14.0.tgz
-        sha256: 297534e65d5842450539c1e8022c8831ab5e1fe2eb74664787a815519542d620
-        dest: pnpm
-      - type: archive
-        url: https://static.rust-lang.org/dist/2026-07-16/rust-std-1.97.1-wasm32-unknown-unknown.tar.xz
-        sha256: fa0edb6e9f34faae5735554d62d50875eded839dc707d0f1c01467a918d8453b
-        dest: rust-std-wasm32-unknown-unknown
-      - type: script
-        dest-filename: pnpm-wrapper
-        commands:
-          - exec node /run/build/conduit/pnpm/bin/pnpm.cjs "$@"
-      - type: inline
-        dest-filename: rustc-wrapper
-        contents: |
-          #!/bin/sh
-          toolchain="$(dirname "$0")/.."
-          exec "$toolchain/bin/rustc-real" --sysroot "$toolchain" "$@"
-      - type: script
-        dest-filename: conduit-flatpak-wrapper
-        commands:
-          - unset ELECTRON_RUN_AS_NODE
-          - export NODE_ENV=production
-          - export CONDUIT_ELECTRON_OZONE="${CONDUIT_ELECTRON_OZONE:-x11}"
-          - |
-            if [ -z "${CONDUIT_ELECTRON_IN_PROCESS_GPU:-}" ] &&
-               { [ -d /sys/module/nvidia ] || [ -e /dev/nvidiactl ]; }; then
-              export CONDUIT_ELECTRON_IN_PROCESS_GPU=1
-            fi
-          - export CONDUIT_ELECTRON_NATIVE_PLAYER=/app/bin/conduit-electron-native
-          - export CONDUIT_P2P_HELPER=/app/bin/conduit-p2p
-          - export LD_LIBRARY_PATH="/app/lib64:/app/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          # Flatpak is the outer application sandbox; Electron's setuid sandbox
-          # cannot initialize inside it without a Zypak-enabled base app.
-          - export CONDUIT_FLATPAK_TRACK=stable
-          - exec /app/lib/conduit/conduit --ozone-platform="$CONDUIT_ELECTRON_OZONE" --no-sandbox "$@"
       - type: dir
         path: ..
         skip:
           - .flatpak-builder
           - .git
+          - dist
           - flatpak-build
           - flatpak-repo
           - node_modules
-          - "**/node_modules"
           - target
+          - apps/desktop-gpui/target
+      - type: file
+        path: release.env

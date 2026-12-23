@@ -14,7 +14,7 @@ Run a single API replica for watch parties. Playback state and sockets are held 
 
 ## Platform validation
 
-Browser, Linux Electron/libmpv, and Android playback have been exercised against an isolated server and local media fixture. Shared Kotlin tests cover timeline projection, invite endpoint validation, and guest transport restrictions. iOS uses the shared session and native player bridge, but its build and runtime require verification on macOS and an iOS device.
+Browser, the former Linux Electron app, and Android playback have been exercised against an isolated server and local media fixture. Shared Kotlin tests cover timeline projection, invite endpoint validation, and guest transport restrictions. iOS uses the shared session and native player bridge, but its build and runtime require verification on macOS and an iOS device.
 
 ## Joining from a TV
 

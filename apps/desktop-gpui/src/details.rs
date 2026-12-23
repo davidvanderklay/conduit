@@ -1,0 +1,1268 @@
+//! A title's page: artwork and summary on the left, episodes or sources on the
+//! right.
+
+use crate::{
+    api::{Addon, WatchProgress, Watching, load_meta},
+    episodes::{EpisodeList, Picked, pill, rail},
+    external_player,
+    images::artwork,
+    library::{self, Library},
+    meta::{Meta, Video, display_date, is_released, next_episode, now_ms, seasons, today},
+    opening::{self, Artwork},
+    player::format_time,
+    posters::{OpenTitle, Start},
+    preferences::{self, ResumeBehavior},
+    queue::{self, Action, Queue, QueueItem, UpNext},
+    sources::{self, EpisodeSource},
+    theme::{self, alpha, icon},
+    torrent,
+    video::Source,
+};
+use conduit_core::{
+    CatalogItem, PlaybackSource, Stream, StreamCandidate,
+    media::continue_watching,
+    playback::{
+        is_playable_stream_url, playback_source, rank_streams_with_p2p,
+        select_saved_stream_with_p2p, select_single_stream_with_p2p,
+    },
+};
+use futures::{StreamExt as _, stream::FuturesUnordered};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, Render, ScrollHandle, Stateful, Window, actions, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative,
+};
+use std::{collections::HashSet, sync::Arc};
+
+actions!(details, [Back]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("escape", Back, Some("Details"))]);
+}
+
+pub enum DetailsEvent {
+    Play(Box<Playback>),
+    /// Automatic playback found nothing, so a source has to be picked by hand.
+    PickSource,
+    Closed,
+}
+
+#[derive(Clone)]
+pub struct Playback {
+    pub source: Source,
+    pub watching: Watching,
+    /// Nobody picked this source, so it may not take long to start.
+    pub automatic: bool,
+    /// `source_failed` knows what to try when this source does not start.
+    pub fallback: bool,
+    /// The video was already playing, and goes on from where it is.
+    pub switched: bool,
+    /// Shown over the video.
+    pub notice: Option<&'static str>,
+    /// Whether to go on from `source.start` is still to be asked.
+    pub asks: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StartedBy {
+    Click,
+    /// The next video, one from the queue, or one picked in the player.
+    Autoplay,
+    /// The saved source, or the one that takes its place.
+    Resume,
+    /// Another source was picked in the player.
+    Switch,
+    /// That one did not start.
+    SwitchBack,
+}
+
+/// How far resuming on the saved source has come.
+#[derive(Default)]
+enum Resume {
+    #[default]
+    Off,
+    /// Add-ons are asked. `failed` is a source that did not start meanwhile.
+    Finding { failed: Option<Stream> },
+    /// The player has this one.
+    Trying { stream: Stream, saved: bool },
+    /// The player has a source picked there. `former` played before it.
+    Switching { former: StreamCandidate },
+}
+
+impl Resume {
+    /// Another source was picked. `playing` is the current one if it works, or
+    /// else there may still be one from an earlier switch to go back to.
+    fn switching(self, playing: Option<StreamCandidate>, picked: &StreamCandidate) -> Self {
+        let former = playing.or(match self {
+            Self::Switching { former } => Some(former),
+            _ => None,
+        });
+        match former.filter(|former| former != picked) {
+            Some(former) => Self::Switching { former },
+            None => Self::Off,
+        }
+    }
+}
+
+pub struct Details {
+    focus: FocusHandle,
+    addons: Arc<[Addon]>,
+    library: Entity<Library>,
+    open: OpenTitle,
+    meta: Option<Meta>,
+    loading: bool,
+    /// This title's progress rows.
+    progress: Vec<WatchProgress>,
+    queue: Entity<Queue>,
+    episodes: Entity<EpisodeList>,
+    /// The episode whose sources are listed, as an index into `meta.videos`.
+    episode: Option<usize>,
+    /// `None` while add-ons are asked.
+    streams: Option<Vec<StreamCandidate>>,
+    /// Why nothing started by itself.
+    message: Option<&'static str>,
+    sources_scroll: ScrollHandle,
+    resume: Resume,
+    /// The source being played. The next video prefers one like it.
+    playing: Option<StreamCandidate>,
+    /// Counts automatic starts, so a canceled one does not start late.
+    transition: u64,
+    /// An automatic start is looking for sources.
+    starting: bool,
+}
+
+impl EventEmitter<DetailsEvent> for Details {}
+
+impl Details {
+    pub fn new(
+        library: Entity<Library>,
+        open: OpenTitle,
+        queue: Entity<Queue>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        let resume = if open.start == Start::Saved && preferences::get().auto_select_saved_streams {
+            Resume::Finding { failed: None }
+        } else {
+            Resume::Off
+        };
+        let episodes =
+            cx.new(|cx| EpisodeList::new(open.item.clone(), queue.clone(), library.clone(), cx));
+        cx.subscribe(&episodes, |this, _, Picked(index), cx| {
+            // The player over this page lists the sources itself.
+            if this.playing.is_none() {
+                this.choose_episode(Some(*index), cx)
+            }
+        })
+        .detach();
+        cx.observe(&queue, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |this, _, cx| this.update_progress(cx))
+            .detach();
+        let addons = library.read(cx).addons();
+        let mut details = Self {
+            focus,
+            addons,
+            library,
+            open,
+            meta: None,
+            loading: true,
+            progress: Vec::new(),
+            queue,
+            episodes,
+            episode: None,
+            streams: None,
+            message: None,
+            sources_scroll: ScrollHandle::new(),
+            resume,
+            playing: None,
+            transition: 0,
+            starting: false,
+        };
+        details.load(cx);
+        details
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        // Another device may have watched on.
+        let refreshed = self.library.update(cx, |library, cx| library.refresh(cx));
+        let (addons, item) = (self.addons.clone(), self.open.item.clone());
+        cx.spawn(async move |this, cx| {
+            let (meta, ()) = futures::join!(load_meta(&addons, &item), refreshed);
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                this.meta = meta;
+                this.update_progress(cx);
+                let season = this.next_season();
+                let (item, videos) = (this.item(), this.videos());
+                this.episodes
+                    .update(cx, |list, _| list.set_series(item, videos, season));
+                let videos = this.videos();
+                let mut videos = videos.iter();
+                this.episode = this
+                    .open
+                    .video_id
+                    .as_ref()
+                    .and_then(|id| videos.position(|video| video.core.id == *id));
+                if this.open.start == Start::Automatic
+                    && (!this.is_series() || this.episode.is_some())
+                {
+                    this.play_automatically(this.episode, cx);
+                } else if !this.is_series() || this.open.video_id.is_some() {
+                    this.load_streams(cx);
+                } else {
+                    this.resume = Resume::Off;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn update_progress(&mut self, cx: &mut Context<Self>) {
+        let key = library::key(&self.open.item);
+        self.progress = self.library.read(cx).progress(&key).to_vec();
+        let progress = self.progress.clone();
+        self.episodes
+            .update(cx, |list, cx| list.set_progress(progress, cx));
+        cx.notify();
+    }
+
+    fn videos(&self) -> Arc<[Video]> {
+        let videos = self.meta.as_ref().map(|meta| meta.videos.clone());
+        videos.unwrap_or_default()
+    }
+
+    /// This title with the pictures and name its details have.
+    fn item(&self) -> CatalogItem {
+        let mut item = self.open.item.clone();
+        if let Some(meta) = &self.meta {
+            item.name = meta.name.clone();
+            item.poster = meta.poster.clone();
+            item.background = meta.background.clone();
+        }
+        item
+    }
+
+    /// What the player shows until the video starts.
+    pub fn artwork(&self) -> Artwork {
+        let item = self.item();
+        Artwork {
+            background: item.background,
+            logo: self.meta.as_ref().and_then(|meta| meta.logo.clone()),
+            poster: item.poster,
+        }
+    }
+
+    /// The episode list, for the player's drawer.
+    pub fn episode_list(&self) -> Option<Entity<EpisodeList>> {
+        self.episode.map(|_| self.episodes.clone())
+    }
+
+    /// What follows the video being played.
+    pub fn up_next(&self, queue: &[QueueItem]) -> Option<UpNext> {
+        if let Some(item) = self.queued_next(queue) {
+            return Some(UpNext::queued(item));
+        }
+        let meta = self.meta.as_ref()?;
+        let next = next_episode(&meta.videos, self.episode?)?;
+        Some(UpNext::episode(&meta.name, &meta.videos[next]))
+    }
+
+    pub fn queued_next<'a>(&self, queue: &'a [QueueItem]) -> Option<&'a QueueItem> {
+        queue::next(queue, &self.open.item.id, self.video_id())
+    }
+
+    pub fn play_next_episode(&mut self, cx: &mut Context<Self>) {
+        if let Some(meta) = &self.meta
+            && let Some(current) = self.episode
+            && let Some(next) = next_episode(&meta.videos, current)
+        {
+            self.play_automatically(Some(next), cx);
+        }
+    }
+
+    /// Plays a queued episode when it belongs to this series.
+    pub fn play_queued(&mut self, item: &QueueItem, cx: &mut Context<Self>) -> bool {
+        let Some(meta) = self.meta.as_ref().filter(|_| {
+            item.media_type == self.open.item.media_type && item.media_id == self.open.item.id
+        }) else {
+            return false;
+        };
+        let mut videos = meta.videos.iter();
+        let Some(index) = videos.position(|video| video.core.id == item.video_id) else {
+            return false;
+        };
+        self.play_automatically(Some(index), cx);
+        true
+    }
+
+    /// Starts a video on the source that fits best: the one saved for it, or
+    /// else one like the source being played.
+    fn play_automatically(&mut self, episode: Option<usize>, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.starting = true;
+        self.message = None;
+        self.resume = Resume::Off;
+        let transition = self.transition;
+        let video_id = match episode.and_then(|index| self.videos().get(index).cloned()) {
+            Some(video) => video.core.id,
+            None => self.open.item.id.clone(),
+        };
+        let streams = find_streams(
+            self.addons.clone(),
+            self.open.item.media_type.clone(),
+            video_id,
+            |_| {},
+        );
+        cx.spawn(async move |this, cx| {
+            let streams = streams.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.transition != transition {
+                    return;
+                }
+                this.starting = false;
+                this.episode = episode;
+                this.sources_scroll = ScrollHandle::new();
+                let playing = this.playing.as_ref();
+                let playing = playing.map(|it| playback_source(it.addon_id.clone(), &it.stream));
+                let ranked = rank_streams_with_p2p(
+                    &streams,
+                    playing.as_ref(),
+                    this.saved_source(),
+                    torrent::available(),
+                );
+                let best = ranked.first().map(|index| streams[*index].clone());
+                this.streams = Some(streams);
+                match best {
+                    Some(source) => this.play(&source, StartedBy::Autoplay, cx),
+                    None => this.ask_for_source(
+                        "No automatic source was available. Choose a source below.",
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ask_for_source(&mut self, message: &'static str, cx: &mut Context<Self>) {
+        self.message = Some(message);
+        cx.emit(DetailsEvent::PickSource);
+        cx.notify();
+    }
+
+    /// Goes on with another source for the same video. `works` tells whether
+    /// the current one plays, and is worth going back to.
+    pub fn switch_source(&mut self, source: &StreamCandidate, works: bool, cx: &mut Context<Self>) {
+        let playing = self.playing.clone().filter(|_| works);
+        self.resume = std::mem::take(&mut self.resume).switching(playing, source);
+        self.play(source, StartedBy::Switch, cx);
+    }
+
+    /// Plays another episode on a source picked in the player.
+    pub fn play_episode(&mut self, picked: &EpisodeSource, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.starting = false;
+        self.resume = Resume::Off;
+        self.episode = Some(picked.episode);
+        self.streams = Some(picked.streams.clone());
+        self.sources_scroll = ScrollHandle::new();
+        self.play(&picked.source, StartedBy::Autoplay, cx);
+        cx.notify();
+    }
+
+    /// The source of a `Playback` with a fallback did not start.
+    pub fn source_failed(&mut self, cx: &mut Context<Self>) {
+        let (stream, saved) = match std::mem::take(&mut self.resume) {
+            Resume::Trying { stream, saved } => (stream, saved),
+            Resume::Switching { former } => {
+                return self.play(&former, StartedBy::SwitchBack, cx);
+            }
+            Resume::Off | Resume::Finding { .. } => return,
+        };
+        if !saved {
+            return self.ask_for_source(NOT_STARTED, cx);
+        }
+        if let Some(row) = self.progress_for(self.video_id())
+            && row.playback_source.is_some()
+        {
+            self.library
+                .update(cx, |library, cx| library.forget_source(row, cx));
+        }
+        self.resume = Resume::Finding {
+            failed: Some(stream),
+        };
+        if self.streams.is_some() {
+            self.resume_playback(cx);
+        }
+    }
+
+    /// Goes on once every add-on has answered.
+    fn resume_playback(&mut self, cx: &mut Context<Self>) {
+        let Resume::Finding { failed } = &mut self.resume else {
+            return;
+        };
+        let failed = failed.take();
+        self.resume = Resume::Off;
+        let streams = self.streams.as_deref().unwrap_or_default();
+        let picked = pick(
+            streams,
+            self.saved_source(),
+            failed.as_ref(),
+            torrent::available(),
+        );
+        if let Some((index, saved)) = picked {
+            let source = streams[index].clone();
+            return self.try_source(&source, saved, cx);
+        }
+        let message = if failed.is_some() {
+            NOT_STARTED
+        } else if streams.is_empty() {
+            "No sources were returned. Choose another source below."
+        } else {
+            "Saved source unavailable. Choose another source below."
+        };
+        self.ask_for_source(message, cx);
+    }
+
+    /// Some add-ons have answered. The saved source does not wait for the rest
+    /// if its own add-on is among them.
+    fn sources_arrived(
+        &mut self,
+        video_id: &str,
+        streams: &[StreamCandidate],
+        cx: &mut Context<Self>,
+    ) {
+        if self.video_id() != video_id || !matches!(self.resume, Resume::Finding { failed: None }) {
+            return;
+        }
+        let Some(source) = self.saved_source() else {
+            return;
+        };
+        let found = select_saved_stream_with_p2p(streams, Some(source), torrent::available())
+            .map(|index| &streams[index])
+            .filter(|found| found.addon_id == source.addon_id);
+        if let Some(found) = found {
+            self.try_source(found, true, cx);
+        }
+    }
+
+    fn try_source(&mut self, source: &StreamCandidate, saved: bool, cx: &mut Context<Self>) {
+        self.resume = Resume::Trying {
+            stream: source.stream.clone(),
+            saved,
+        };
+        self.play(source, StartedBy::Resume, cx);
+    }
+
+    /// Whether a video is about to start by itself.
+    fn is_starting(&self) -> bool {
+        let saved = || {
+            let mut rows = self.progress.iter();
+            rows.any(|row| row.playback_source.is_some())
+        };
+        self.starting
+            || self.loading && self.open.start == Start::Automatic
+            || matches!(self.resume, Resume::Finding { .. }) && saved()
+    }
+
+    /// Playback ended or was closed.
+    pub fn player_closed(&mut self, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.open.start = Start::Browse;
+        self.playing = None;
+        self.resume = Resume::Off;
+        self.episodes
+            .update(cx, |list, cx| list.set_current(None, cx));
+        // An automatic start was canceled before its sources arrived.
+        if std::mem::take(&mut self.starting) && self.streams.is_none() {
+            self.load_streams(cx);
+        }
+        cx.notify();
+    }
+
+    fn is_series(&self) -> bool {
+        self.open.item.media_type == "series"
+    }
+
+    /// The season of the episode to watch next. Rows arrive newest first.
+    fn next_season(&self) -> i32 {
+        let Some(meta) = &self.meta else { return 1 };
+        let first = seasons(&meta.videos).first().copied().unwrap_or(1);
+        let Some(latest) = self.progress.first() else {
+            return first;
+        };
+        let watched: HashSet<String> = self
+            .progress
+            .iter()
+            .filter(|row| row.core.watched)
+            .map(|row| row.core.video_id.clone())
+            .collect();
+        let next = continue_watching(
+            &latest.core,
+            &meta.core_videos(),
+            &today(),
+            now_ms(),
+            &watched,
+        );
+        next.video_index
+            .map_or(first, |index| meta.videos[index].season())
+    }
+
+    /// The movie's id, or the chosen episode's.
+    fn video_id(&self) -> &str {
+        match self.video() {
+            Some(video) => &video.core.id,
+            None => self.open.video_id.as_deref().unwrap_or(&self.open.item.id),
+        }
+    }
+
+    fn video(&self) -> Option<&Video> {
+        self.meta.as_ref()?.videos.get(self.episode?)
+    }
+
+    fn progress_for(&self, video_id: &str) -> Option<&WatchProgress> {
+        self.progress
+            .iter()
+            .find(|row| row.core.video_id == video_id)
+    }
+
+    /// The source last used for this video, or else for the nearest earlier
+    /// episode, as `playbackSourceForMediaVideo` does.
+    fn saved_source(&self) -> Option<&PlaybackSource> {
+        if let Some(source) = self
+            .progress_for(self.video_id())
+            .and_then(|row| row.playback_source.as_ref())
+        {
+            return Some(source);
+        }
+        let video = &self.video()?.core;
+        let target = (video.season?, video.episode?);
+        self.progress
+            .iter()
+            .filter_map(|row| {
+                let position = (row.core.season?, row.core.episode?);
+                Some((position, row.playback_source.as_ref()?))
+            })
+            .filter(|(position, _)| *position < target)
+            .max_by_key(|(position, _)| *position)
+            .map(|(_, source)| source)
+    }
+
+    /// "Resume" was picked in Continue Watching, so there is nothing to ask.
+    fn continues(&self) -> bool {
+        self.open.start == Start::Saved
+    }
+
+    /// Where a video starts, unless the answer to the question is another one.
+    fn resume_seconds(&self) -> f64 {
+        if preferences::get().resume_behavior == ResumeBehavior::Restart && !self.continues() {
+            return 0.;
+        }
+        self.progress_for(self.video_id())
+            .filter(|row| !row.core.watched)
+            .map_or(0., |row| {
+                let seconds = |ms| ms as f64 / 1000.;
+                resume_point(seconds(row.core.position_ms), seconds(row.core.duration_ms))
+            })
+    }
+
+    fn choose_episode(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        self.transition += 1;
+        self.starting = false;
+        self.message = None;
+        self.episode = index;
+        self.resume = Resume::Off;
+        self.open.video_id = None;
+        self.open.start = Start::Browse;
+        if index.is_some() {
+            self.load_streams(cx);
+        }
+        cx.notify();
+    }
+
+    fn load_streams(&mut self, cx: &mut Context<Self>) {
+        self.streams = None;
+        self.sources_scroll = ScrollHandle::new();
+        if self.saved_source().is_none() {
+            self.resume = Resume::Off;
+        }
+        let video_id = self.video_id().to_owned();
+        let (addons, media_type) = (self.addons.clone(), self.open.item.media_type.clone());
+        cx.spawn(async move |this, cx| {
+            let streams = find_streams(addons, media_type, video_id.clone(), |streams| {
+                let _ = this.update(cx, |this, cx| this.sources_arrived(&video_id, streams, cx));
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                // Another episode may have been chosen meanwhile.
+                if this.video_id() != video_id {
+                    return;
+                }
+                this.streams = Some(streams);
+                this.resume_playback(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn play(&mut self, candidate: &StreamCandidate, by: StartedBy, cx: &mut Context<Self>) {
+        let Some(url) = torrent::playback_url(&candidate.stream) else {
+            return;
+        };
+        let source = playback_source(candidate.addon_id.clone(), &candidate.stream);
+        self.playing = Some(candidate.clone());
+        self.message = None;
+        let video = self.video();
+        let current = video.map(|video| video.core.id.clone());
+        let name = self.name().to_owned();
+        let playback = Playback {
+            source: Source {
+                url,
+                title: self.full_title(),
+                start: self.resume_seconds(),
+                ..Default::default()
+            },
+            watching: Watching {
+                canonical_title_id: None,
+                media_type: self.open.item.media_type.clone(),
+                media_id: self.open.item.id.clone(),
+                video_id: self.video_id().to_owned(),
+                name,
+                poster: self
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.poster.clone())
+                    .or_else(|| self.open.item.poster.clone()),
+                video_title: video.map(|video| video.title.clone()),
+                season: video.and_then(|video| video.core.season),
+                episode: video.and_then(|video| video.core.episode),
+                source: Some(source),
+            },
+            automatic: by == StartedBy::Resume,
+            fallback: matches!(
+                self.resume,
+                Resume::Trying { .. } | Resume::Switching { .. }
+            ),
+            switched: matches!(by, StartedBy::Switch | StartedBy::SwitchBack),
+            notice: (by == StartedBy::SwitchBack).then_some("Couldn't switch source"),
+            asks: by == StartedBy::Click
+                && !self.continues()
+                && preferences::get().resume_behavior == ResumeBehavior::Ask,
+        };
+        self.episodes
+            .update(cx, |list, cx| list.set_current(current, cx));
+        cx.emit(DetailsEvent::Play(Box::new(playback)));
+    }
+
+    /// Passes the source to another app. Conduit then no longer knows how far
+    /// the video was watched.
+    fn open_externally(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.message = None;
+        let opened = external_player::open(url, &self.full_title(), cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = opened.await {
+                eprintln!("could not open another player: {error:#}");
+                let _ = this.update(cx, |this, cx| {
+                    this.message = Some("No external player could open this source.");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn full_title(&self) -> String {
+        let name = self.name();
+        match self.video() {
+            Some(video) => format!("{name} · {} · {}", video.label(), video.title),
+            None => name.to_owned(),
+        }
+    }
+
+    /// `None` while add-ons are asked.
+    pub fn streams(&self) -> Option<&[StreamCandidate]> {
+        self.streams.as_deref()
+    }
+
+    pub fn playing(&self) -> Option<&StreamCandidate> {
+        self.playing.as_ref()
+    }
+
+    /// The current episode, as an index into the series' list.
+    pub fn episode(&self) -> Option<usize> {
+        self.episode
+    }
+
+    /// Such as "S1 E6", and the title.
+    pub fn episode_name(&self, index: usize) -> Option<(String, &str)> {
+        let video = self.meta.as_ref()?.videos.get(index)?;
+        Some((video.label(), &video.title))
+    }
+
+    pub fn find_episode_streams(
+        &self,
+        index: usize,
+    ) -> impl Future<Output = Vec<StreamCandidate>> + use<> {
+        let video = self.meta.as_ref().and_then(|meta| meta.videos.get(index));
+        let video_id = video.map(|video| video.core.id.clone());
+        find_streams(
+            self.addons.clone(),
+            self.open.item.media_type.clone(),
+            video_id.unwrap_or_default(),
+            |_| {},
+        )
+    }
+
+    pub fn video_title(&self) -> &str {
+        self.video().map_or(self.name(), |video| &video.title)
+    }
+
+    fn name(&self) -> &str {
+        self.meta
+            .as_ref()
+            .map_or(&self.open.item.name, |meta| &meta.name)
+    }
+
+    /// Goes from sources back to episodes, or closes the page.
+    fn back(&mut self, cx: &mut Context<Self>) {
+        if self.is_series() && self.episode.is_some() {
+            self.choose_episode(None, cx);
+        } else {
+            cx.emit(DetailsEvent::Closed);
+        }
+    }
+
+    /// Adds the title or episode to the queue, or takes it out again.
+    fn queue_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let video = self.video();
+        let item = QueueItem::new(&self.item(), video)?;
+        let offered = Action::offered(
+            self.queue.read(cx).items(),
+            &item,
+            video.is_none_or(is_released),
+        );
+        let action = offered.into_iter().find(|action| *action != Action::Next)?;
+        let label = icon(action.icon(), px(16.)).text_color(theme::zinc_100());
+        Some(
+            theme::secondary_button("queue-toggle", label)
+                .child(action.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let item = item.clone();
+                    this.queue
+                        .update(cx, |queue, cx| queue.apply(action, item, cx));
+                })),
+        )
+    }
+
+    fn library_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let item = self.item();
+        let key = library::key(&item);
+        let library = self.library.read(cx);
+        library.items().filter(|_| library::can_save(&item))?;
+        let (name, label, color) = if library.is_saved(&key) {
+            ("check", "Remove from library", theme::amber_300())
+        } else {
+            ("plus", "Add to library", theme::zinc_100())
+        };
+        let glyph = icon(name, px(16.)).text_color(color);
+        Some(
+            theme::secondary_button("library-toggle", glyph)
+                .text_color(color)
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.library
+                        .update(cx, |library, cx| library.toggle_saved(&item, cx));
+                })),
+        )
+    }
+
+    /// Marks the shown episode as watched or not.
+    fn watched_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let video = self.video()?.clone();
+        let watched = self
+            .progress_for(&video.core.id)
+            .is_some_and(|row| row.core.watched);
+        let (name, label) = if watched {
+            ("rotate-ccw", "Mark unwatched")
+        } else {
+            ("check", "Mark watched")
+        };
+        let glyph = icon(name, px(16.)).text_color(theme::zinc_100());
+        Some(
+            theme::secondary_button("watched-toggle", glyph)
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (item, videos) = (this.item(), vec![video.clone()]);
+                    this.library
+                        .update(cx, |library, cx| library.mark(&item, videos, !watched, cx));
+                })),
+        )
+    }
+
+    fn summary(&self) -> Div {
+        let (meta, video) = (self.meta.as_ref(), self.video());
+        let title = |text: String| {
+            div()
+                .text_size(px(64.))
+                .line_height(relative(1.))
+                .font_weight(theme::SEMIBOLD)
+                .child(text)
+        };
+        let facts = |facts: Vec<Option<String>>| {
+            div()
+                .mt(px(12.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(16.))
+                .text_size(px(14.))
+                .font_weight(theme::MEDIUM)
+                .text_color(theme::zinc_200())
+                .children(facts.into_iter().flatten().map(|fact| div().child(fact)))
+        };
+        let paragraph = |text: String| {
+            div()
+                .mt(px(16.))
+                .max_w(px(768.))
+                .line_clamp(4)
+                .text_size(px(16.))
+                .line_height(px(28.))
+                .text_color(theme::zinc_200())
+                .child(text)
+        };
+        if let Some(video) = video {
+            let released = video.core.released.as_deref().map(display_date);
+            return div()
+                .child(
+                    div()
+                        .mb(px(8.))
+                        .text_size(px(12.))
+                        .font_weight(theme::SEMIBOLD)
+                        .text_color(theme::amber_300())
+                        .child(format!("{} · {}", self.name(), video.label())),
+                )
+                .child(title(video.title.clone()))
+                .child(facts(vec![released, video.runtime.clone()]))
+                .children(video.overview.clone().map(paragraph));
+        }
+        let rating = meta.and_then(|meta| meta.rating.clone()).map(|rating| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(icon("star", px(14.)).text_color(theme::amber_400()))
+                .child(rating)
+        });
+        let people = |label: &'static str, names: &[String]| {
+            (!names.is_empty()).then(|| {
+                let names = names.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .gap(px(16.))
+                    .line_height(px(28.))
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .flex_none()
+                            .text_size(px(12.))
+                            .font_weight(theme::MEDIUM)
+                            .text_color(theme::zinc_400())
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(theme::zinc_300())
+                            .child(names),
+                    )
+            })
+        };
+        let description = meta
+            .and_then(|meta| meta.description.clone())
+            .or_else(|| self.open.item.description.clone());
+        div()
+            .child(title(self.name().to_owned()))
+            .children(meta.map(|meta| {
+                facts(vec![meta.release_info.clone(), meta.runtime.clone()]).children(rating)
+            }))
+            .children(description.map(paragraph))
+            .children(meta.and_then(|meta| people("Genres", &meta.genres)))
+            .children(meta.and_then(|meta| people("Cast", &meta.cast)))
+            .children(meta.and_then(|meta| people("Director", &meta.director)))
+    }
+
+    fn sources(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let resume = self.resume_seconds();
+        let title = self.video_title().to_owned();
+        let header = div()
+            .p(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(alpha(theme::white(), 0.08))
+            .when(self.is_series(), |header| {
+                header.child(
+                    icon_button("back-to-episodes", "chevron-left")
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_episode(None, cx))),
+                )
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(theme::MEDIUM)
+                            .text_color(theme::zinc_400())
+                            .child("Sources"),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(18.))
+                            .line_height(px(28.))
+                            .font_weight(theme::SEMIBOLD)
+                            .child(title),
+                    ),
+            );
+        let message = |text: &'static str| {
+            div()
+                .p(px(24.))
+                .text_size(px(14.))
+                .text_color(theme::zinc_400())
+                .child(text)
+        };
+        let body = div()
+            .p(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(self.message.map(|text| {
+                div()
+                    .p(px(12.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(alpha(theme::amber_400(), 0.2))
+                    .bg(alpha(theme::amber_400(), 0.05))
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .text_color(theme::amber_300())
+                    .child(text)
+            }))
+            .when(resume >= 1., |body| {
+                let from = format!("Resume from {}", format_time(resume));
+                body.child(div().flex().child(pill("resume", from, false)))
+            });
+        let body = match &self.streams {
+            None => body.child(message("Finding sources…")),
+            Some(streams) if streams.is_empty() => body.child(message("No sources found.")),
+            Some(streams) => body.children(streams.iter().enumerate().map(|(index, candidate)| {
+                self.source_row(index, candidate, cx).when(
+                    torrent::playback_url(&candidate.stream).is_some(),
+                    |row| {
+                        let candidate = candidate.clone();
+                        row.hover(|row| row.bg(alpha(theme::white(), 0.065)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.play(&candidate, StartedBy::Click, cx);
+                            }))
+                    },
+                )
+            })),
+        };
+        // The scrolling element must not shrink its rows to fit.
+        let body = div().child(body);
+        rail("sources", header, body, &self.sources_scroll, window, cx)
+    }
+
+    fn source_row(
+        &self,
+        index: usize,
+        candidate: &StreamCandidate,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let stream = &candidate.stream;
+        let playable = torrent::playback_url(stream).is_some();
+        let url = stream.url.clone();
+        let external = url.filter(|url| is_playable_stream_url(Some(url)));
+        let external = external.map(|url| {
+            let glyph = icon("monitor-play", px(16.)).text_color(theme::zinc_100());
+            div()
+                .id(("open-externally", index))
+                .size(px(36.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(theme::zinc_800())
+                .hover(|button| button.bg(theme::zinc_700()))
+                .tooltip(theme::tip("Open in external player"))
+                .child(glyph)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_externally(&url, cx);
+                }))
+        });
+        sources::row(index, candidate)
+            .children(external)
+            .child(if playable {
+                div()
+                    .size(px(36.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .bg(theme::amber_400())
+                    .child(icon("play", px(16.)).text_color(theme::zinc_950()))
+            } else {
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme::zinc_500())
+                    .child("Not supported yet")
+            })
+    }
+}
+
+impl Focusable for Details {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Details {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = div()
+            .id("details")
+            .key_context("Details")
+            .track_focus(&self.focus)
+            .occlude()
+            .size_full()
+            .relative();
+        if self.is_starting() {
+            let title = self.video().map_or(self.name(), |video| &video.title);
+            let back = cx.listener(|_, _, _, cx| cx.emit(DetailsEvent::Closed));
+            let opening = opening::finding_source(&self.artwork(), title, back, window, cx);
+            return page
+                .on_action(cx.listener(|_, _: &Back, _, cx| cx.emit(DetailsEvent::Closed)))
+                .child(opening);
+        }
+        let viewport = window.viewport_size();
+        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        let backdrop = self
+            .video()
+            .and_then(|video| video.thumbnail.clone())
+            .or_else(|| self.meta.as_ref().and_then(|meta| meta.background.clone()))
+            .or_else(|| self.open.item.background.clone());
+        let shade = |angle, strength, end| {
+            div().absolute().inset_0().bg(linear_gradient(
+                angle,
+                linear_color_stop(alpha(theme::zinc_950(), strength), 0.),
+                linear_color_stop(alpha(theme::zinc_950(), 0.), end),
+            ))
+        };
+        let rail = if self.loading {
+            div().into_any_element()
+        } else if self.is_series() && self.episode.is_none() && self.open.video_id.is_none() {
+            self.episodes.clone().into_any_element()
+        } else {
+            self.sources(window, cx)
+        };
+        page.on_action(cx.listener(|this, _: &Back, _, cx| this.back(cx)))
+            .overflow_hidden()
+            .bg(theme::zinc_950())
+            .children(backdrop.map(|url| {
+                artwork(url, (width, height))
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+            }))
+            .child(shade(90., 0.85, 0.85))
+            .child(shade(0., 0.9, 0.85))
+            .child(
+                div()
+                    .size_full()
+                    .p(px(20.))
+                    .flex()
+                    .gap(px(20.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(20.))
+                            .pb(px(40.))
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .child(self.summary())
+                            .child(
+                                div()
+                                    .mt(px(20.))
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(8.))
+                                    .children(self.watched_button(cx))
+                                    .children(self.library_button(cx))
+                                    .children(self.queue_button(cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px((width * 0.36).max(390.)))
+                            .flex_none()
+                            .overflow_hidden()
+                            .rounded(px(16.))
+                            .border_1()
+                            .border_color(alpha(theme::white(), 0.1))
+                            .bg(alpha(theme::zinc_950(), 0.95))
+                            .child(rail),
+                    ),
+            )
+            .child(
+                icon_button("close-details", "chevron-left")
+                    .absolute()
+                    .top(px(20.))
+                    .left(px(20.))
+                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+            )
+    }
+}
+
+const NOT_STARTED: &str = "The source could not be started. Choose another source below.";
+
+/// What to play without asking, and whether it is the saved source. Another
+/// source is taken only when there is no choice.
+fn pick(
+    streams: &[StreamCandidate],
+    saved: Option<&PlaybackSource>,
+    failed: Option<&Stream>,
+    p2p: bool,
+) -> Option<(usize, bool)> {
+    let saved = saved.filter(|_| failed.is_none());
+    if let Some(index) = select_saved_stream_with_p2p(streams, saved, p2p) {
+        return Some((index, true));
+    }
+    let index = select_single_stream_with_p2p(streams, failed, p2p)?;
+    Some((index, false))
+}
+
+/// Every source the add-ons have for a video. `arrived` sees what there is
+/// each time an add-on answers.
+async fn find_streams(
+    addons: Arc<[Addon]>,
+    media_type: String,
+    video_id: String,
+    mut arrived: impl FnMut(&[StreamCandidate]),
+) -> Vec<StreamCandidate> {
+    let mut requests: FuturesUnordered<_> = addons
+        .iter()
+        .filter(|addon| addon.manifest.supports("stream", &media_type, &video_id))
+        .map(|addon| async {
+            let streams = addon.streams(&media_type, &video_id).await;
+            let streams = streams.unwrap_or_else(|error| {
+                eprintln!("{} has no sources: {error:#}", addon.manifest.name);
+                Vec::new()
+            });
+            streams.into_iter().map(|stream| StreamCandidate {
+                addon_id: addon.id.clone(),
+                addon_name: addon.manifest.name.clone(),
+                stream,
+            })
+        })
+        .collect();
+    let mut found = Vec::new();
+    while let Some(streams) = requests.next().await {
+        found.extend(streams);
+        arrived(&found);
+    }
+    found.sort_by_key(|source| addons.iter().position(|addon| addon.id == source.addon_id));
+    found
+}
+
+fn icon_button(id: &'static str, name: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .bg(alpha(theme::black(), 0.25))
+        .hover(|button| button.bg(theme::zinc_800()))
+        .child(icon(name, px(20.)).text_color(theme::zinc_100()))
+}
+
+/// Where to go on from. The last seconds are not worth it: a title marked as
+/// watched and then unwatched is still at its end, and would finish at once.
+fn resume_point(position: f64, duration: f64) -> f64 {
+    if duration > 0. && position >= duration - 5. {
+        0.
+    } else {
+        position
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn source(name: &str) -> StreamCandidate {
+        StreamCandidate {
+            addon_id: "addon".into(),
+            addon_name: "Add-on".into(),
+            stream: serde_json::from_value(json!({ "url": format!("https://a.test/{name}") }))
+                .unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_goes_back_to_the_last_source_that_worked() {
+        let (a, b, c) = (source("a"), source("b"), source("c"));
+        let former = |resume: &Resume| match resume {
+            Resume::Switching { former } => Some(former.clone()),
+            _ => None,
+        };
+        let to_b = Resume::Off.switching(Some(a.clone()), &b);
+        assert_eq!(former(&to_b), Some(a.clone()));
+        // `b` has not started yet.
+        let to_c = to_b.switching(None, &c);
+        assert_eq!(former(&to_c), Some(a.clone()));
+        assert_eq!(former(&to_c.switching(None, &a)), None);
+        assert_eq!(former(&Resume::Off.switching(None, &b)), None);
+    }
+
+    #[test]
+    fn another_source_is_taken_only_without_a_choice() {
+        let (a, b, c) = (source("a"), source("b"), source("c"));
+        let saved = playback_source("addon".into(), &a.stream);
+        let pick = |streams: &[_], failed| super::pick(streams, Some(&saved), failed, false);
+        let two = [b.clone(), a.clone()];
+        assert_eq!(pick(&two, None), Some((1, true)));
+        assert_eq!(pick(&two, Some(&a.stream)), Some((0, false)));
+        assert_eq!(pick(std::slice::from_ref(&b), None), Some((0, false)));
+        assert_eq!(pick(&[b.clone(), c.clone()], None), None);
+        assert_eq!(pick(&[a.clone(), b, c], Some(&a.stream)), None);
+        assert_eq!(pick(std::slice::from_ref(&a), Some(&a.stream)), None);
+    }
+
+    #[test]
+    fn the_end_is_not_a_place_to_resume_from() {
+        assert_eq!(resume_point(30., 60.), 30.);
+        assert_eq!(resume_point(54.9, 60.), 54.9);
+        assert_eq!(resume_point(55., 60.), 0.);
+        assert_eq!(resume_point(60., 60.), 0.);
+        assert_eq!(resume_point(30., 0.), 30.);
+        assert_eq!(resume_point(0., 3.), 0.);
+    }
+}

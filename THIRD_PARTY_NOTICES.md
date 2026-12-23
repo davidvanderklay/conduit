@@ -51,8 +51,8 @@ mobile application.
 ## macOS desktop libmpv
 
 The macOS desktop app bundles IINA's prebuilt libmpv dylib set (mpv 0.42.0
-with FFmpeg and its codec, rendering, and support libraries) beside the native
-addon. Conduit mirrors the arm64 and x86_64 sets as pinned release assets:
+with FFmpeg and its codec, rendering, and support libraries). Conduit
+mirrors the arm64 and x86_64 sets as pinned release assets:
 <https://github.com/davidvanderklay/conduit/releases/tag/deps/libmpv-macos-0.42.0-iina>.
 
 Upstream binaries: <https://iina.io/dylibs/arm64> and
@@ -61,6 +61,33 @@ Upstream binaries: <https://iina.io/dylibs/arm64> and
 
 libmpv and the bundled FFmpeg are GPL-licensed. Review each bundled library's
 license and notices before shipping a macOS distribution.
+
+## Desktop app
+
+The desktop app in `apps/desktop-gpui` brings its own libmpv and
+FFmpeg in every package:
+
+- macOS: IINA's set, as described above.
+- Windows: the mpv build that Conduit mirrors at
+  <https://github.com/davidvanderklay/conduit/releases/tag/deps/libmpv-2-e9c87d19>.
+- AppImage: mpv 0.41.0, FFmpeg 8.1.4 and the libraries they need, built
+  unmodified by `apps/desktop-gpui/packaging/linux/libraries.sh`. The source
+  archives are listed with their checksums in `sources.txt` next to it. The
+  package holds a copy of that list in `usr/share/doc/conduit/libraries.txt`.
+- Flatpak: mpv 0.41.0 and the libraries it needs, built unmodified from the
+  sources in `flatpak/media.conduit.desktop.yml`. FFmpeg comes from the
+  Flatpak runtime.
+
+mpv is licensed under the GNU General Public License 2.0 or later, and FFmpeg
+under the LGPL or the GPL, depending on how a build was configured. A package that
+contains them must be distributed under the GPL's terms as a whole, with its
+corresponding source: this repository at the release's tag, and the sources
+above. The MIT license of Conduit's own code stays as it is.
+
+GPUI and its crates are Copyright 2022-2025 Zed Industries, Inc., licensed under
+the Apache License 2.0: <https://www.apache.org/licenses/LICENSE-2.0>. The copy
+in `apps/desktop-gpui/vendor/gpui_renderer_d3d11` is modified. The README of the
+app says how.
 
 ## Noto Sans CJK SC
 

@@ -54,12 +54,10 @@ const inputs = {
     "Cargo.lock",
   ],
   desktop: [
-    "packages/updates",
     "apps/desktop",
-    "apps/web",
+    "apps/desktop-gpui",
     "packages/core",
     "flatpak",
-    "pnpm-lock.yaml",
     "Cargo.lock",
   ],
   android: [

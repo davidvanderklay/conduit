@@ -1,55 +1,32 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import os from "node:os"
 import { execFileSync } from "node:child_process"
 import { pathToFileURL } from "node:url"
 import { gt } from "semver"
-import { parse, stringify } from "yaml"
+import { stringify } from "yaml"
 import { parseReleaseTag } from "./release-context.mjs"
 
-/** Build installer metadata from the uploaded release, preserving both Mac architectures. */
+/** Lists the packages the way electron-updater does: the Electron version updates to them too. */
 export function desktopMetadata(release, directory) {
-  const documents = fs
-    .readdirSync(directory)
-    .filter((name) => /^(latest|nightly)(-mac)?(?:-(arm64|x64))?\.yml$/.test(name))
-    .map((name) => ({ name, value: parse(fs.readFileSync(path.join(directory, name), "utf8")) }))
-  const metadata = (mac) => {
-    const inputs = documents.filter(({ name }) => name.includes("-mac") === mac)
-    if (!inputs.length) throw new Error(`Missing ${mac ? "Mac" : "Windows"} updater metadata`)
-    const files = inputs.flatMap(({ value }) => {
-      if (value.version !== release.version || !Array.isArray(value.files))
-        throw new Error("Updater metadata version mismatch")
-      return value.files.map((file) => {
-        const asset = release.assets.find((asset) => asset.name === file.url)
-        if (
-          !asset ||
-          !asset.browser_download_url ||
-          !/^[A-Za-z0-9+/]{86}==$/.test(file.sha512 ?? "") ||
-          !Number.isSafeInteger(file.size) ||
-          file.size <= 0
-        )
-          throw new Error("Missing or invalid updater payload")
-        return { url: asset.browser_download_url, sha512: file.sha512, size: file.size }
-      })
+  const metadata = (...endings) => {
+    const files = endings.map((ending) => {
+      const name = `conduit-${release.version}-${ending}`
+      const url = release.assets.find((asset) => asset.name === name)?.browser_download_url
+      const file = path.join(directory, name)
+      if (!url || !fs.existsSync(file)) throw new Error(`Missing desktop package: ${name}`)
+      const content = fs.readFileSync(file)
+      const sha512 = crypto.createHash("sha512").update(content).digest("base64")
+      return { url, sha512, size: content.length }
     })
-    if (!mac && !files.some((file) => file.url.endsWith(".exe")))
-      throw new Error("Missing Windows installer")
-    if (
-      mac &&
-      !["arm64", "x64"].every((arch) =>
-        files.some((file) => file.url.endsWith(`-macos-${arch}.zip`)),
-      )
-    )
-      throw new Error("Both Mac ZIPs are required")
-    return {
-      version: release.version,
-      files,
-      path: files[0].url,
-      sha512: files[0].sha512,
-      releaseDate: release.published_at,
-    }
+    return { version: release.version, files, releaseDate: release.published_at }
   }
-  return { windows: metadata(false), mac: metadata(true) }
+  return {
+    windows: metadata("windows-x64.exe"),
+    mac: metadata("macos-arm64.zip", "macos-x64.zip"),
+    linux: metadata("linux-x86_64.AppImage"),
+  }
 }
 
 /** A release changes only its component feeds. Stable also advances Nightly when newer. */
@@ -87,6 +64,7 @@ export function writeFeeds(release, component, directory, artifactDirectory) {
       const channel = track === "stable" ? "latest" : "nightly"
       fs.writeFileSync(path.join(target, `${channel}.yml`), stringify(metadata.windows))
       fs.writeFileSync(path.join(target, `${channel}-mac.yml`), stringify(metadata.mac))
+      fs.writeFileSync(path.join(target, `${channel}-linux.yml`), stringify(metadata.linux))
     }
   }
 }

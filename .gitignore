@@ -42,5 +42,4 @@ flatpak-site/
 .venv-docs/
 __pycache__/
 
-flatpak/node-sources.json
-flatpak/cargo-sources.json
+flatpak/release.env

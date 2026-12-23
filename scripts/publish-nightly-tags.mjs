@@ -34,9 +34,8 @@ const inputs = {
   web: ["apps/web", "packages/core", "packages/updates", "Dockerfile", "docker"],
   desktop: [
     "apps/desktop",
-    "apps/web",
+    "apps/desktop-gpui",
     "packages/core",
-    "packages/updates",
     "flatpak",
     "Cargo.toml",
     "Cargo.lock",

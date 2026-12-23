@@ -2,9 +2,12 @@
 
 ## Repository layout
 
-- `apps/web`: React web interface shared with desktop
+- `apps/web`: React web interface
 - `apps/server`: Fastify API, Better Auth, Drizzle, and PostgreSQL
-- `apps/desktop`: Electron shell and native libmpv playback
+- `apps/desktop-gpui`: desktop app for Windows, macOS, and Linux, on GPUI and
+  libmpv, with its own Cargo workspace
+- `apps/desktop`: the retired Electron app, no longer released. Its icons and
+  its scripts that download libmpv are still in use
 - `apps/mobile`: shared Compose Multiplatform Android/iOS client and native
   playback hosts
 - `packages/core`: shared Rust client policy compiled to WebAssembly and native
@@ -39,11 +42,10 @@ CI uses Node.js 22. Install the Rust target with:
 rustup target add wasm32-unknown-unknown
 ```
 
-Desktop development additionally needs Electron and libmpv dependencies listed
-below. Mobile uses its own Android/iOS toolchains. You do not need those native
-client dependencies to work on web or server code. The Nix shell includes the
-desktop dependencies but does not install Docker or start its daemon; Docker
-must already be available.
+Desktop development has its own setup, described below. Mobile uses its own
+Android/iOS toolchains. You do not need those native client dependencies to work
+on web or server code. The Nix shell does not install Docker or start its
+daemon; Docker must already be available.
 
 ## Environment
 
@@ -118,31 +120,8 @@ Run individual applications:
 ```sh
 pnpm dev:server
 pnpm dev:web
-pnpm dev:desktop
+nix develop ./apps/desktop-gpui -c cargo run --release --manifest-path apps/desktop-gpui/Cargo.toml
 ```
-
-The Electron desktop shell uses Chromium for the UI and a native libmpv bridge. On macOS the bridge is an in-process Rust Node-API addon (Cocoa `NSView` pointers cannot cross a process boundary). On Windows it also runs in-process, on Linux it runs as an isolated helper process behind X11. Use `pnpm dev:desktop` for the Electron app (`pnpm dev:electron` is an alias).
-
-macOS uses an in-process OpenGL render view below Chromium, Windows embeds mpv
-with the Electron window's HWND, and Linux uses its X11 window ID. Native
-Wayland does not expose an X11-compatible window ID, so Linux launches through
-X11/Ozone by default. Set `CONDUIT_ELECTRON_OZONE=wayland` only when testing the
-UI without embedded playback:
-
-```sh
-CONDUIT_ELECTRON_OZONE=wayland pnpm dev:electron
-```
-
-If X11/Ozone reproduces a Chromium GPU-process crash on an Nvidia driver,
-launch the embedded-player mode with Electron's GPU work kept in-process. This
-keeps Chromium accelerated while avoiding the crashing GPU subprocess:
-
-```sh
-CONDUIT_ELECTRON_OZONE=x11 CONDUIT_ELECTRON_IN_PROCESS_GPU=1 pnpm dev:electron
-```
-
-For GPU-driver diagnosis only, software rendering can still be forced with
-`CONDUIT_ELECTRON_OZONE=x11 CONDUIT_ELECTRON_DISABLE_GPU=1`.
 
 ## Database migrations
 
@@ -184,10 +163,10 @@ must be running and your user must be able to access it. They do not use your
 development database. Web tests require the generated `packages/core/pkg`
 output from `pnpm core:build`.
 
-The full repository commands below also include desktop/native Rust checks
-and tests. They require the desktop dependencies; root task commands use a
-POSIX shell, so use Nix or a suitable Linux/WSL environment for those commands
-on Windows. The Windows desktop commands below run in PowerShell.
+The full repository commands below also cover the retired Electron app and its
+native code, and need its dependencies, which the Nix shell includes. Root task
+commands use a POSIX shell, so use Nix or a suitable Linux/WSL environment for
+them on Windows.
 
 ```sh
 pnpm check
@@ -199,6 +178,16 @@ pnpm build
 Use `pnpm lint:fix` for safe JavaScript/TypeScript lint fixes and `pnpm format`
 to format the repository. CI only verifies code; it never pushes formatting
 changes back to a branch.
+
+The desktop app is a separate Cargo workspace, which those commands do not
+cover. Check it with:
+
+```sh
+cd apps/desktop-gpui
+nix develop -c cargo fmt --check
+nix develop -c cargo clippy --locked --all-targets -- -D warnings
+nix develop -c cargo test --locked
+```
 
 Mobile development has platform-specific toolchains and a separate release
 path. Use [Mobile development and release](mobile-development.md) for Android
@@ -239,9 +228,13 @@ handling rules as the web client.
 
 ## Desktop client
 
-The Electron client reuses the web interface and delegates playback to embedded
-libmpv. Selecting a stream renders libmpv beneath Conduit's controls and supports
-seek, pause, embedded tracks, and add-on subtitles.
+The desktop app in `apps/desktop-gpui` is written in Rust with GPUI. It copies the
+look and behavior of the web interface but shares no code with it, so a change
+to one usually needs the same change in the other. libmpv draws below the app's
+controls. The app's
+[README](https://github.com/davidvanderklay/conduit/blob/main/apps/desktop-gpui/README.md)
+covers setup on each system, packaging, how video works, and which logic exists
+more than once.
 
 ### Playback buffering policy
 
@@ -265,54 +258,17 @@ does not promise durable storage. Media remains client-to-source on every
 platform; the Conduit server never proxies video to force caching.
 
 OAuth on desktop is intentionally different from OAuth in the browser build.
-`desktop_auth_listen` binds a short-lived random loopback port, and the frontend
-opens the Better Auth authorization URL through the Electron shell. After the
-server callback, `/v1/auth/desktop/exchange` validates the one-time code and
-PKCE verifier. The returned desktop session is scoped to the selected server
+The app binds a short-lived random loopback port and opens the Better Auth
+authorization URL in the system browser. After the server callback,
+`/v1/auth/desktop/exchange` validates the one-time code and PKCE verifier. The returned desktop session is scoped to the selected server
 and sent as a bearer token; changing servers never sends it to the new origin.
 
 Changes to `desktop_auth_request` require applying migration `0008` or later.
 
-For development outside Nix:
-
-- macOS (inside the Nix shell too): run
-  `pnpm --filter @conduit/desktop setup:macos`. It downloads
-  Conduit's pinned libmpv dylib set (IINA's mpv build) for the Mac's
-  architecture and verifies its SHA-256 digest. The native addon links it
-  through `@rpath`, and builds ship the set beside the addon, so Homebrew mpv
-  is not needed. Override `CONDUIT_LIBMPV_URL` and `CONDUIT_LIBMPV_SHA256`
-  together when deliberately testing a different build.
-- Linux: install libmpv development headers, EGL, DBus,
-  and pkg-config development packages
-- Windows: install Git, Node.js LTS, pnpm (through Corepack), Rust's stable
-  MSVC toolchain, Visual Studio 2022 Build Tools with **Desktop development
-  with C++**, Then use a regular PowerShell:
-
-  ```powershell
-  corepack enable
-  pnpm install
-  pnpm --filter @conduit/desktop setup:windows
-  pnpm core:build
-  pnpm dev:desktop
-  ```
-
-  `setup:windows` downloads Conduit's pinned `libmpv-2.dll`, verifies its
-  SHA-256 digest, generates the matching MSVC import library, and places the
-  runtime beside debug and release executables. Override
-  `CONDUIT_LIBMPV_URL` and `CONDUIT_LIBMPV_SHA256` together when deliberately
-  testing a different build. `pnpm --filter @conduit/desktop build` creates an
-  NSIS installer with the DLL included.
-
-Linux playback uses libmpv's OpenGL render API through X11/Ozone. The packaged
-app and development launcher use X11 by default because native Wayland does not
-provide the window ID required by the embedded player.
-For Electron GPU-driver troubleshooting, use the environment variables in
-[Start web and server development](#start-web-and-server-development).
-
 ### Windows playback test matrix
 
-Run the debug application first, then repeat the core playback cases with the
-installed NSIS release. Record the Windows version, GPU, driver version,
+Run a source build first, then repeat the core playback cases with the
+installed release. Record the Windows version, GPU, driver version,
 display scale, stream/container, and result.
 
 - Windows 10 22H2 and Windows 11 (current supported release)
@@ -325,21 +281,12 @@ display scale, stream/container, and result.
 - Lock/unlock and sleep/resume while paused and while playing
 - Close during playback, reopen playback, and exit the application
 
-The Windows renderer gives mpv the Electron window's native HWND. mpv creates a
-D3D11 child window and Electron renders Conduit's transparent controls above
-it.
-
 ### Linux playback test matrix
 
-Test a source build with `pnpm dev:desktop` or an installed
+Test a source build or an installed
 [Flatpak or AppImage](installation.md#linux-flatpak). Record the commit or
-release, package source, distribution, GPU, driver version, desktop session,
-X11/Ozone mode, stream/container, and result.
-
-Embedded playback uses X11/Ozone by default, even on a Wayland desktop, where
-it runs through XWayland. Record both, for example "GNOME on Wayland, X11/Ozone".
-Start Conduit from a terminal to confirm the mode. It prints
-`using X11/Ozone for native libmpv embedding`, followed by any GPU override.
+release, package source, distribution, GPU, driver version, desktop session
+(Wayland or X11, which play video differently), stream/container, and result.
 
 Use a source you have permission to access, and keep its URL and any tokens out
 of your report.
@@ -350,21 +297,7 @@ of your report.
 - Close during playback and reopen, several times, then exit the application
 - Sleep/resume while paused and while playing
 
-Run the matrix without troubleshooting variables first. If Chromium's GPU
-process crashes, use the flags in
-[Start web and server development](#start-web-and-server-development) and record
-them with the result:
-
-- `CONDUIT_ELECTRON_IN_PROCESS_GPU=1` keeps Chromium accelerated, so results
-  still count as ordinary testing. The Flatpak sets it on NVIDIA systems.
-- `CONDUIT_ELECTRON_DISABLE_GPU=1` forces Chromium to render in software. Use it
-  only to diagnose a driver problem, and do not report it as an ordinary pass.
-  The in-process flag overrides it, so in the Flatpak on NVIDIA also set
-  `CONDUIT_ELECTRON_IN_PROCESS_GPU=0`.
-
-For Flatpak, pass a variable with
-`flatpak run --env=NAME=value media.conduit.desktop`. For decoder selection and
-mpv logs, see [Media compatibility](media-compatibility.md#packaged-desktop-app).
+For mpv's options, see [Media compatibility](media-compatibility.md#packaged-desktop-app).
 
 Copy this template and change a result to `pass` or `fail` only after running
 that case on the system you list:
@@ -375,7 +308,6 @@ Package source: source build / Flatpak / AppImage
 Distribution:
 GPU and driver version:
 Desktop session: (desktop, Wayland or X11)
-X11/Ozone mode: default / (variables set)
 Stream/container:
 
 Play/pause, seek, volume: not tested

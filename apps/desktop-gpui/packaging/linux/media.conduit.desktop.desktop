@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Conduit
+Comment=Self-hosted film and television client
+Exec=conduit %f
+Icon=media.conduit.desktop
+StartupWMClass=media.conduit.desktop
+Categories=AudioVideo;Video;
+Terminal=false

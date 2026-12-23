@@ -42,10 +42,15 @@ Conduit message, and confirm. Later launches open normally.
 A fresh stable installation follows Stable; a fresh nightly installation
 follows Nightly. Open **Updates** to check releases or opt into Nightly.
 Returning to Stable waits for a newer stable version and does not downgrade
-silently. Windows and macOS download updates on request and apply them on
-restart. Ad-hoc-signed macOS builds require manual replacement;
-install the first Developer ID signed release manually before using in-app
-updates. See [Updates](updates.md) for signing and compatibility limits.
+silently. Windows, macOS and the AppImage download updates on request and apply
+them on restart. See [Updates](updates.md) for compatibility limits.
+
+### Coming from the Electron app
+
+Older releases were built on Electron. The new app replaces it under the same
+name, and asks you to sign in once more. On Windows the old app updates to it by
+itself, and Flatpak updates as usual. On macOS and with the AppImage, download
+the new version once and replace the old one; later updates install from the app.
 
 ## Linux Flatpak
 
@@ -80,9 +85,13 @@ flatpak update --user media.conduit.desktop
 
 Use the same scope as your original installation; system installations omit
 `--user`. See [Flatpak maintenance](releases.md#flatpak) for removal and signature
-troubleshooting. AppImage users download the matching desktop release, make it
-executable, and replace the old file after closing Conduit. AppImage updates
-are manual.
+troubleshooting.
+
+## Linux AppImage
+
+Download the `.AppImage` from the selected desktop release, make it executable,
+and keep it in a folder you can write to, because updates replace the file. It
+needs an x86-64 system with glibc 2.35 or newer.
 
 ## Docker server and web
 

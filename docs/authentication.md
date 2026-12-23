@@ -79,7 +79,7 @@ The exact values depend on the chosen public web and API origins.
 ### Desktop OAuth
 
 The packaged desktop client never loads Google or the configured OIDC provider
-inside Conduit's webview. It opens the authorization page in the system browser,
+itself. It opens the authorization page in the system browser,
 where password managers, passkeys, security keys, existing provider sessions,
 and provider security policies work normally.
 

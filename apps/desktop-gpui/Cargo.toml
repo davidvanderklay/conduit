@@ -1,0 +1,123 @@
+# Experimental native desktop client. It has its own workspace and lockfile so
+# the Electron app, mobile, and CI builds never see it.
+[workspace]
+
+[package]
+name = "conduit-gpui"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "conduit"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+base64 = "0.23"
+conduit-core = { path = "../../packages/core" }
+fast_image_resize = { version = "6", features = ["image"] }
+futures = "0.3"
+gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+# On macOS there is no text without `font-kit`.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+jiff = "0.2"
+libmpv2 = { version = "7", features = ["render"] }
+libmpv2-sys = "4"
+parking_lot = "0.12"
+raw-window-handle = { version = "0.6", features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "json", "rustls"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+sys-locale = "0.3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+# Without its own handshake and TLS: `reqwest` opens the connection.
+tokio-tungstenite = { version = "0.30", default-features = false }
+unicode-segmentation = "1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+glow = "0.18"
+khronos-egl = { version = "6", features = ["static"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-egl = "0.32"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+rustix = { version = "1", features = ["event", "fs"] }
+x11rb = { version = "0.13", features = ["screensaver"] }
+zbus = "5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["objc2", "std"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSGraphics",
+    "NSResponder",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+    "std",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFDate", "std"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGColorSpace", "std"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["CVBase", "std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSGeometry",
+    "NSProcessInfo",
+    "NSString",
+    "std",
+] }
+objc2-open-gl = { version = "0.3", default-features = false, features = ["CGLCurrent", "CGLTypes", "std"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "CALayer",
+    "CAOpenGLLayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-video",
+    "objc2-open-gl",
+    "std",
+] }
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# One change: GPUI draws above child windows, so the controls cover the video.
+# https://github.com/zed-industries/gpui/pull/640 would make it an option.
+[patch.crates-io]
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+
+[profile.release]
+incremental = true
+
+# What a shipped binary would look like. Only used for the size measurement.
+[profile.dist]
+inherits = "release"
+incremental = false
+lto = "thin"
+codegen-units = 1
+strip = true

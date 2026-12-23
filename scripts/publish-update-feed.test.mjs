@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { stringify, parse } from "yaml"
-import { writeFeeds, desktopMetadata } from "./publish-update-feed.mjs"
+import { parse } from "yaml"
+import { writeFeeds } from "./publish-update-feed.mjs"
 
 const release = (component, version) => ({
   tag_name: `${component}/v${version}`,
@@ -59,36 +59,37 @@ test("component feeds stay isolated, never move backward, and stable can superse
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
-test("desktop publication requires Windows and both Mac ZIPs and retains architecture-specific URLs", () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "conduit-metadata-test-"))
+
+test("desktop publication requires and lists the packages for every system", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "conduit-desktop-feed-test-"))
   try {
-    const candidate = release("desktop", "1.0.0")
-    for (const [name, payload] of [
-      ["latest.yml", "conduit-1.0.0-windows-x64.exe"],
-      ["latest-mac-arm64.yml", "conduit-1.0.0-macos-arm64.zip"],
-      ["latest-mac-x64.yml", "conduit-1.0.0-macos-x64.zip"],
-    ]) {
-      candidate.assets.push({
-        name: payload,
-        browser_download_url: `https://github.com/davidvanderklay/conduit/releases/download/desktop%2Fv1.0.0/${payload}`,
-      })
-      fs.writeFileSync(
-        path.join(directory, name),
-        stringify({
-          version: "1.0.0",
-          files: [{ url: payload, sha512: Buffer.alloc(64).toString("base64"), size: 123 }],
-        }),
-      )
+    const version = "1.0.0-nightly.20261222.1"
+    const candidate = release("desktop", version)
+    const add = (ending) => {
+      const name = `conduit-${version}-${ending}`
+      candidate.assets.push({ name, browser_download_url: `https://example.com/${name}` })
+      fs.writeFileSync(path.join(directory, name), "abc")
     }
-    const result = desktopMetadata(candidate, directory)
-    assert.equal(result.mac.files.length, 2)
-    writeFeeds(candidate, "desktop", path.join(directory, "feeds"), directory)
-    const yaml = parse(
-      fs.readFileSync(path.join(directory, "feeds/desktop/nightly/nightly-mac.yml"), "utf8"),
+    for (const ending of ["windows-x64.exe", "macos-arm64.zip", "macos-x64.zip"]) add(ending)
+    const write = () => writeFeeds(candidate, "desktop", directory, directory)
+    assert.throws(write, /Missing desktop package: .*linux-x86_64.AppImage/)
+    add("linux-x86_64.AppImage")
+    write()
+    const read = (name) =>
+      fs.readFileSync(path.join(directory, "desktop/nightly", name), "utf8")
+    // The app checks both.
+    assert.equal(JSON.parse(read("updates.json")).component, "desktop")
+    const [file] = parse(read("nightly-linux.yml")).files
+    assert.equal(file.url, `https://example.com/conduit-${version}-linux-x86_64.AppImage`)
+    assert.equal(file.size, 3)
+    // SHA-512 of "abc", from FIPS 180-2.
+    assert.equal(
+      Buffer.from(file.sha512, "base64").toString("hex").slice(0, 32),
+      "ddaf35a193617abacc417349ae204131",
     )
-    assert.equal(yaml.files.length, 2)
-    fs.unlinkSync(path.join(directory, "latest-mac-x64.yml"))
-    assert.throws(() => desktopMetadata(candidate, directory), /Both Mac ZIPs/)
+    assert.equal(parse(read("nightly-mac.yml")).files.length, 2)
+    assert.equal(parse(read("nightly.yml")).files.length, 1)
+    assert.equal(fs.existsSync(path.join(directory, "desktop/stable")), false)
   } finally {
     fs.rmSync(directory, { recursive: true, force: true })
   }

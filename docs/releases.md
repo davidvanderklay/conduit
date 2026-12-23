@@ -29,8 +29,8 @@ stream's initial version above the last version shipped in its artifacts, not
 its checked-in manifest. The last combined release before this split was
 `v0.1.5-alpha.1`.
 
-Tags are the release version source. Desktop CI stamps the package, native
-crate, and Flatpak metadata; mobile builds receive their version directly.
+Tags are the release version source. Desktop CI stamps the Flatpak metadata;
+the desktop and mobile builds receive their version directly.
 Container tags omit the component prefix, such as `conduit-server:0.2.0`.
 Image labels record the version, full release tag, and source revision. Private
 Rust libraries have no separate public releases.
@@ -38,8 +38,8 @@ Rust libraries have no separate public releases.
 ### Choosing what to release
 
 Compare each component to its own previous release tag. A server-only fix
-usually needs only a server release. Changes to `apps/web` can affect web and
-desktop because desktop embeds the web build. Changes to `packages/core` can
+usually needs only a server release. The desktop app is `apps/desktop-gpui`, so
+changes to `apps/web` do not affect it. Changes to `packages/core` can
 affect all four clients. Shared Kotlin and `packages/mobile-bridge` changes
 can affect Android and iOS. Platform-specific mobile changes need only that
 platform's release. Inspect shared lockfile and build changes for their actual
@@ -232,33 +232,29 @@ Store an encrypted offline backup of the keystore and its passwords. Losing
 them makes it impossible to publish an update that existing installations will
 accept. Do not commit the keystore or its encoded contents.
 
-Windows and macOS releases build without paid signing credentials. Configuring
-`WIN_CSC_LINK` or `MAC_CSC_LINK` enables signing and signature verification for that
-platform; invalid configured credentials fail the build. Without
-`MAC_CSC_LINK`, Mac builds are ad-hoc signed and users approve the first launch
-with **Open Anyway**. Mac notarization runs
-only when the signing certificate and all three Apple notarization secrets are
-configured. Mac builds publish ZIPs alongside DMGs, but ad-hoc-signed
-Mac installations require manual updates. Both update tracks use the same signing
-identities when configured. Install the first Developer ID signed Mac release
-manually before using in-app updates.
-The AppImage remains a manual replacement; the Flatpak repository and its
-application commits remain signed with the dedicated release key.
+## Windows, macOS, and AppImage
 
-See [Updates](updates.md) for Stable/Nightly behavior, feed publication, signing
-secrets and the first-install transition.
+`.github/workflows/release.yml` builds these packages with the scripts in
+`apps/desktop-gpui/packaging`. The app's
+[README](https://github.com/davidvanderklay/conduit/blob/main/apps/desktop-gpui/README.md#packages)
+says how to run them on your own computer.
+
+There are no paid signing certificates. Windows builds are unsigned, and Mac
+builds are ad-hoc signed, so users approve the first launch with **Open Anyway**.
+The ZIPs next to the DMGs are for in-app updates. The Flatpak repository and its
+application commits are signed with the dedicated release key.
+
+See [Updates](updates.md) for Stable/Nightly behavior and feed publication.
 
 ## Flatpak
 
 The release workflow builds the Flatpak directly from source using the GNOME
-runtime. JavaScript and Rust dependencies are vendored from the lockfiles for
-an offline build, and libmpv is compiled as a native Flatpak module. The
+runtime, and compiles libmpv as a native Flatpak module. Cargo downloads the
+Rust dependencies during the build and checks them against the lockfiles. The
 Flatpak does not contain or launch the AppImage.
 
-`flatpak/node-sources.json` and `flatpak/cargo-sources.json` are not committed.
-The release workflow generates them from `pnpm-lock.yaml` and `Cargo.lock` with
-pinned `flatpak-builder-tools` generators before building, so dependency updates
-cannot leave the offline build with stale sources.
+The manifest reads the version, the update feed and the default server from
+`flatpak/release.env`, which is not committed. The release workflow writes it.
 
 ### Install and maintain
 
@@ -378,5 +374,6 @@ belongs to Conduit.
 
 The manifest remains structured as a source build suitable for a future
 Flathub submission. That path still requires screenshots, complete store
-metadata, stable release sources, and a pull request to Flathub, and is not a
-prerequisite for the self-hosted repository.
+metadata, stable release sources, vendored Rust dependencies for an offline
+build, and a pull request to Flathub, and is not a prerequisite for the
+self-hosted repository.

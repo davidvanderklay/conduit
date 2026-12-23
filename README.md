@@ -14,7 +14,7 @@ Clients fetch catalogs and media directly from add-ons and sources.
 | Client | Current status |
 | --- | --- |
 | Web | Available. Playback depends on browser codecs and CORS. |
-| Windows, macOS, Linux | Available. Electron with native libmpv playback. |
+| Windows, macOS, Linux | Available. Native app with libmpv playback. |
 | Android and iOS | Available by sideloading. Release hardening underway. |
 | Android TV and Google TV | Very experimental. Uses the Android APK. |
 | tvOS | Planned. |
@@ -35,7 +35,7 @@ Code, documentation, reproducible bug reports, and device testing are welcome.
 
 - Shared household profiles with independent libraries and watch history
 - Stremio-compatible catalogs, metadata, streams, and subtitles
-- Web and Electron desktop clients backed by one shared interface
+- Web client, and a native desktop client for Windows, macOS, and Linux
 - Android and iOS clients with shared Compose UI and native playback
 - Very experimental Android TV and Google TV support with remote navigation
 - Portable profile import/export and migration from Stremio or Nuvio
