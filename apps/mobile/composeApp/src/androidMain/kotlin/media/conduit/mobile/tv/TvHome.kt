@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,7 +39,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -79,9 +79,9 @@ internal data class TvHeroItem(val item: CatalogItem, val eyebrow: String? = nul
 internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean, focused: Boolean) {
     val sync = model.sync
     val cache = model.homeCache
-    var result by cache.result
-    var loading by cache.loading
-    var catalogError by cache.catalogError
+    val result by cache.result
+    val loading by cache.loading
+    val catalogError by cache.catalogError
     val metadataCache = rememberWatchMetadataCache(model.api, sync.snapshot?.addons.orEmpty())
     var hero by remember(sync.snapshot?.profileId) { mutableStateOf<TvHeroItem?>(null) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
@@ -110,17 +110,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     var reloads by remember { mutableIntStateOf(0) }
     // A key change cancels the previous load, so an older, slower load never replaces newer rows.
     LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, reloads) {
-        val addons = sync.snapshot?.addons ?: return@LaunchedEffect
-        loading = true
-        catalogError = null
-        try {
-            model.api.loadHomeCatalogs(addons, homeRows, result?.catalogs.orEmpty()).collect { result = it }
-        } catch (cause: CancellationException) {
-            throw cause
-        } catch (cause: Exception) {
-            catalogError = cause.message ?: "Unable to load catalogs"
-        }
-        loading = false
+        cache.load(model.api, sync.snapshot?.addons ?: return@LaunchedEffect, homeRows)
     }
 
     val loadedContinueWatching =
@@ -138,8 +128,8 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
         listState,
         rowKeys = listOf(continueWatching.isEmpty(), sync.offline, sync.issue != null, catalogError) + catalogs.map { it.key },
     )
-    val continueRowState = rememberLazyListState()
-    KeepHomeAtTop(continueRowState, rowKeys = continueWatching.map { progressTitleUiKey(it.progress) })
+    val continueRowState =
+        rememberTvRowState(continueWatching.map { "continue:${progressTitleUiKey(it.progress)}" }, memory, focused, firstTile)
     var lookedUp by remember { mutableStateOf<String?>(null) }
     // Enrich the hero after focus settles so fast scrolling does not fan out requests.
     LaunchedEffect(hero?.item?.id) {
@@ -202,7 +192,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                     val index = rowIndex++
                     val firstRow = index == 0
                     item(key = catalog.key) {
-                        TvRow(catalog.title, tileSpec) {
+                        val firstInRow = if (firstRow) firstTile else remember { FocusRequester() }
+                        val rowState =
+                            rememberTvRowState(catalog.items.map { "${catalog.key}:${it.type}:${it.id}" }, memory, focused, firstInRow)
+                        TvRow(catalog.title, tileSpec, rowState) {
                             items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
                                 val key = "${catalog.key}:${item.type}:${item.id}"
                                 RichPosterCard(
@@ -213,7 +206,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                                     },
                                     modifier = Modifier
                                         .width(104.dp)
-                                        .then(if (firstRow && item == catalog.items.first()) Modifier.focusRequester(firstTile) else Modifier)
+                                        .then(if (item == catalog.items.first()) Modifier.focusRequester(firstInRow) else Modifier)
                                         .tvTile(
                                             memory,
                                             key,
@@ -286,6 +279,28 @@ private fun TvContinueCard(
             )
         },
     )
+}
+
+/**
+ * State for a row that stays at its start when other titles come in there, instead of following its old first title.
+ * A viewer who was on that title then is on the new [first] one. On any other title of the row, the row follows it.
+ */
+@Composable
+private fun rememberTvRowState(keys: List<String>, memory: TvFocusMemory, focused: Boolean, first: FocusRequester): LazyListState {
+    val state = rememberLazyListState()
+    val earlier = remember { arrayOf(keys) }
+    val wasFirst = remember(keys) { memory.key != null && memory.key == earlier[0].firstOrNull() }
+    // Runs before the row is measured, so the first frame after a change is already in place.
+    DisposableEffect(keys) {
+        val atStart = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+        if (atStart && (wasFirst || memory.key !in earlier[0])) state.requestScrollToItem(0)
+        earlier[0] = keys
+        onDispose { }
+    }
+    LaunchedEffect(keys) {
+        if (wasFirst && focused && memory.key != keys.firstOrNull()) first.requestFocusWhenReady()
+    }
+    return state
 }
 
 @Composable

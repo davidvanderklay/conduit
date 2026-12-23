@@ -591,6 +591,7 @@ private fun normalizeTextField(value: JsonElement): JsonElement =
         ?.let(::JsonPrimitive)
         ?: JsonNull
 
+@Serializable
 data class HomeCatalog(
     val key: String,
     val title: String,
@@ -1345,8 +1346,8 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     /**
      * Loads the profile's visible home rows and emits the rows so far, in saved order, each time one
      * answers, starting when there is a title to show. The last value is the complete result. Hidden rows
-     * are not requested. A row that has not answered yet keeps its copy from [previous], so a reload never
-     * blanks rows already on screen.
+     * are not requested. A row that has not answered yet, or fails, keeps its copy from [previous]. Those are
+     * emitted at once in their new order, so a reload neither blanks nor moves rows already on screen.
      */
     fun loadHomeCatalogs(
         addons: List<InstalledAddonSummary>,
@@ -1354,22 +1355,22 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         previous: List<HomeCatalog> = emptyList(),
     ): Flow<HomeCatalogResult> = flow {
         val rows = arrangeHomeRows(addons, settings).filter { it.enabled }
-        if (rows.isEmpty()) emit(HomeCatalogResult(emptyList(), 0))
         val earlier = previous.associateBy { it.key }
         val answers = mutableMapOf<String, Result<HomeCatalog>>()
+        suspend fun emitRows() {
+            val catalogs = rows.mapNotNull { row ->
+                answers[row.key]?.getOrNull() ?: earlier[row.key]?.copy(title = row.title)
+            }
+            if (answers.size == rows.size || catalogs.any { it.items.isNotEmpty() }) {
+                emit(HomeCatalogResult(catalogs, failedRequests = answers.values.count { it.isFailure }))
+            }
+        }
+        emitRows()
         rows.map { row -> flow { emit(row.key to runCatching { loadHomeCatalog(row) }) } }
             .merge()
             .collect { (key, answer) ->
                 answers[key] = answer
-                val catalogs = rows.mapNotNull { row ->
-                    when (val loaded = answers[row.key]) {
-                        null -> earlier[row.key]?.copy(title = row.title)
-                        else -> loaded.getOrNull()
-                    }
-                }
-                if (answers.size == rows.size || catalogs.any { it.items.isNotEmpty() }) {
-                    emit(HomeCatalogResult(catalogs, failedRequests = answers.values.count { it.isFailure }))
-                }
+                emitRows()
             }
     }.flowOn(Dispatchers.Default)
 

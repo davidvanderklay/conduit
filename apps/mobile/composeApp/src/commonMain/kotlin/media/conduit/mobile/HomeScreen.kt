@@ -20,6 +20,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -31,12 +33,34 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import media.conduit.mobile.account.*
 
-/** What one profile's Home last showed. It outlives the screen, so coming back does not start from nothing. */
-internal class HomeScreenCache {
-    val result = mutableStateOf<HomeCatalogResult?>(null)
+/**
+ * What one profile's Home last showed. It outlives the screen, so coming back does not start from nothing.
+ * It starts with the [saved] rows of the last launch and hands new ones to [save].
+ */
+internal class HomeScreenCache(
+    saved: List<HomeCatalog>? = null,
+    private val save: (List<HomeCatalog>) -> Unit = {},
+) {
+    /** With saved rows Home is there within a few frames, too soon for a loading screen. */
+    val startsWithRows = saved != null
+    val result = mutableStateOf(saved?.let { HomeCatalogResult(it, failedRequests = 0) })
     val loading = mutableStateOf(false)
     val catalogError = mutableStateOf<String?>(null)
     val continueWatching = mutableStateOf<List<ContinueWatchingEntry>?>(null)
+
+    suspend fun load(api: ConduitApi, addons: List<InstalledAddonSummary>, homeRows: List<HomeRowSetting>) {
+        loading.value = true
+        catalogError.value = null
+        try {
+            api.loadHomeCatalogs(addons, homeRows, result.value?.catalogs.orEmpty()).collect { result.value = it }
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: Exception) {
+            catalogError.value = cause.message ?: "Unable to load catalogs"
+        }
+        loading.value = false
+        withContext(Dispatchers.Default) { result.value?.let { save(it.catalogs) } }
+    }
 }
 
 @Composable
@@ -56,26 +80,16 @@ internal fun HomeScreen(
     modifier: Modifier = Modifier,
     active: Boolean = true,
 ) {
-    var result by cache.result
-    var loading by cache.loading
-    var catalogError by cache.catalogError
+    val result by cache.result
+    val loading by cache.loading
+    val catalogError by cache.catalogError
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, sync.snapshot?.addons.orEmpty())
 
     var reloads by remember { mutableIntStateOf(0) }
     // A key change cancels the previous load, so an older, slower load never replaces newer rows.
     LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, reloads) {
-        val addons = sync.snapshot?.addons ?: return@LaunchedEffect
-        loading = true
-        catalogError = null
-        try {
-            api.loadHomeCatalogs(addons, homeRows, result?.catalogs.orEmpty()).collect { result = it }
-        } catch (cause: CancellationException) {
-            throw cause
-        } catch (cause: Exception) {
-            catalogError = cause.message ?: "Unable to load catalogs"
-        }
-        loading = false
+        cache.load(api, sync.snapshot?.addons ?: return@LaunchedEffect, homeRows)
     }
 
     val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache.continueWatching)
@@ -208,7 +222,6 @@ internal fun HomeScreen(
 /**
  * Home rows arrive in any order. Once scrolled, a list holds its place by row key. At the very top this
  * keeps it at the top when [rowKeys] change, so a first row that arrives late is not hidden above the screen.
- * The TV Continue Watching row uses it the same way, so the title you just watched is not hidden before its start.
  */
 @Composable
 internal fun KeepHomeAtTop(listState: LazyListState, rowKeys: List<Any?>) {

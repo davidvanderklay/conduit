@@ -1046,7 +1046,10 @@ private fun AppShell(
     val libraryGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val continueWatchingGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val settingsListState = rememberLazyListState()
-    val homeCache = remember(activeProfile?.id) { HomeScreenCache() }
+    val homeCache = remember(activeProfile?.id) {
+        val id = activeProfile?.id ?: return@remember HomeScreenCache()
+        HomeScreenCache(syncRepository.cachedHome(id)) { syncRepository.saveHome(id, it) }
+    }
     var browseQuery by remember(activeProfile?.id) { mutableStateOf("") }
     var focusSearchOnOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     var discoverSelection by remember(activeProfile?.id) { mutableStateOf(DiscoverSelection()) }
@@ -1330,7 +1333,8 @@ private fun AppShell(
             } else {
                 // The TV composes only the active page, so home catalogs load only while Home is showing.
                 !profileSync.offline && (tv == null || state.destination == AppDestination.Home) &&
-                    homeCache.result.value == null && homeCache.catalogError.value == null
+                    // Continue Watching comes first, so Home would jump if the other rows did not wait for it.
+                    (homeCache.continueWatching.value == null || homeCache.result.value == null && homeCache.catalogError.value == null)
             })
         val playbackAllowsAppChrome = playbackSession.state.presentation in setOf(
             PlaybackPresentation.Closed,
@@ -1559,9 +1563,9 @@ private fun AppShell(
             Surface(
                 onClick = {},
                 modifier = Modifier.fillMaxSize(),
-                color = Color.Transparent,
+                color = Color.Black,
             ) {
-                ConduitLoadingScreen("LOADING YOUR HOME")
+                if (!homeCache.startsWithRows) ConduitLoadingScreen("LOADING YOUR HOME")
             }
         }
     }
