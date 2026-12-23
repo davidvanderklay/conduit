@@ -84,7 +84,13 @@ internal fun continueWatchingPresentation(
  * [presentation] came from, so an unchanged title is reused.
  */
 internal class ContinueWatchingEntry(val input: Input, val presentation: ContinueWatchingPresentation) {
-    data class Input(val progress: ProgressSummary, val metadata: MetaItem?, val watchedVideoIds: Set<String>, val now: Instant)
+    data class Input(
+        val progress: ProgressSummary,
+        val metadata: MetaItem?,
+        val watchedVideoIds: Set<String>,
+        val now: Instant,
+        val savedPicture: String? = null,
+    )
 
     val progress get() = input.progress
     val metadata get() = input.metadata
@@ -95,6 +101,9 @@ internal class ContinueWatchingEntry(val input: Input, val presentation: Continu
         poster = metadata?.poster ?: progress.poster,
         background = metadata?.background,
     )
+
+    /** The wide picture of the card, or until the title has loaded the one it had last time. */
+    val picture: String? = presentation.video?.thumbnail ?: metadata?.background ?: input.savedPicture
 
     /** The video a tap plays, or null when there is nothing to play yet. */
     val targetVideoId: String? = when (presentation.kind) {
@@ -114,16 +123,19 @@ internal fun continueWatchingEntries(
     metadata: Map<String, MetaItem>,
     now: Instant,
     previous: List<ContinueWatchingEntry> = emptyList(),
+    savedPictures: Map<String, String> = emptyMap(),
 ): List<ContinueWatchingEntry> {
     val reusable = previous.associateBy { progressTitleUiKey(it.progress) }
     return titles.map { progress ->
+        val key = titleKey(progress.mediaType, progress.mediaId)
         val input = ContinueWatchingEntry.Input(
             progress = progress,
-            metadata = metadata[titleKey(progress.mediaType, progress.mediaId)],
+            metadata = metadata[key],
             watchedVideoIds = index.forTitle(progress.mediaType, progress.mediaId)
                 .filter { it.watched }
                 .mapTo(mutableSetOf(), ProgressSummary::videoId),
             now = now,
+            savedPicture = savedPictures[key].takeIf { key !in metadata },
         )
         reusable[progressTitleUiKey(progress)]?.takeIf { it.input == input } ?: ContinueWatchingEntry(
             input,

@@ -114,7 +114,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     }
 
     val loadedContinueWatching =
-        rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache.continueWatching)
+        rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)
     val continueWatching = loadedContinueWatching.orEmpty()
     val catalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
     val posterWatches = rememberPosterWatches(remember(catalogs) { catalogs.flatMap { it.items } }, sync.snapshot, metadataCache)

@@ -3,6 +3,8 @@ package media.conduit.mobile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
+import media.conduit.mobile.account.MetaItem
+import media.conduit.mobile.account.ProgressIndex
 import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.VideoItem
 
@@ -287,6 +289,19 @@ class ContinueWatchingTest {
             listOf("s1e2", "s1e3", "s1e4", "future"),
             orderedEpisodePickerVideos(videos + future).map(VideoItem::id),
         )
+    }
+
+    @Test
+    fun cardsHaveTheirLastPictureUntilTheTitleHasLoaded() {
+        val watching = progress(videoId = "s1e2", watched = false, positionMs = 60_000)
+        fun picture(metadata: Map<String, MetaItem>) = continueWatchingEntries(
+            listOf(watching), ProgressIndex(listOf(watching)), metadata, Instant.parse("2026-08-12T12:00:00Z"),
+            savedPictures = mapOf("series:show" to "saved.jpg"),
+        ).single().picture
+
+        assertEquals("saved.jpg", picture(emptyMap()))
+        assertEquals("episode-2.jpg", picture(mapOf("series:show" to MetaItem("show", "series", "Show", videos = videos))))
+        assertEquals(null, picture(mapOf("series:show" to MetaItem("show", "series", "Show"))))
     }
 
     private fun progress(

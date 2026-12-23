@@ -38,15 +38,29 @@ import media.conduit.mobile.account.*
  * It starts with the [saved] rows of the last launch and hands new ones to [save].
  */
 internal class HomeScreenCache(
-    saved: List<HomeCatalog>? = null,
-    private val save: (List<HomeCatalog>) -> Unit = {},
+    saved: SavedHome? = null,
+    private val save: (SavedHome) -> Unit = {},
 ) {
     /** With saved rows Home is there within a few frames, too soon for a loading screen. */
     val startsWithRows = saved != null
-    val result = mutableStateOf(saved?.let { HomeCatalogResult(it, failedRequests = 0) })
+    val result = mutableStateOf(saved?.let { HomeCatalogResult(it.rows, failedRequests = 0) })
     val loading = mutableStateOf(false)
     val catalogError = mutableStateOf<String?>(null)
     val continueWatching = mutableStateOf<List<ContinueWatchingEntry>?>(null)
+    /** The wide pictures Continue Watching last showed, by [titleKey]. Asking the add-ons for them takes a while. */
+    var pictures = saved?.pictures.orEmpty()
+        private set
+
+    suspend fun keepPictures(entries: List<ContinueWatchingEntry>) {
+        val shown = entries.mapNotNull { entry -> entry.picture?.let { titleKey(entry.item.type, entry.item.id) to it } }.toMap()
+        if (shown == pictures) return
+        pictures = shown
+        saveRows()
+    }
+
+    private suspend fun saveRows() = withContext(Dispatchers.Default) {
+        result.value?.let { save(SavedHome(it.catalogs, pictures)) }
+    }
 
     suspend fun load(api: ConduitApi, addons: List<InstalledAddonSummary>, homeRows: List<HomeRowSetting>) {
         loading.value = true
@@ -59,7 +73,7 @@ internal class HomeScreenCache(
             catalogError.value = cause.message ?: "Unable to load catalogs"
         }
         loading.value = false
-        withContext(Dispatchers.Default) { result.value?.let { save(it.catalogs) } }
+        saveRows()
     }
 }
 
@@ -92,7 +106,7 @@ internal fun HomeScreen(
         cache.load(api, sync.snapshot?.addons ?: return@LaunchedEffect, homeRows)
     }
 
-    val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache.continueWatching)
+    val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)
     val visibleCatalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
     val posterWatches = rememberPosterWatches(
         remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,

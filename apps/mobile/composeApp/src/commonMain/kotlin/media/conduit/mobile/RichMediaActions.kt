@@ -142,7 +142,7 @@ internal class WatchMetadataCache(
 
 /**
  * The Continue Watching row, worked out off the UI thread once per data change. Null until the first
- * result, which callers must not present as an empty row. [entries] can outlive the screen, so coming
+ * result, which callers must not present as an empty row. [cache] can outlive the screen, so coming
  * back to it shows the last row at once.
  *
  * Keeps metadata work outside visible cards so hidden series can return.
@@ -153,8 +153,9 @@ internal fun rememberVisibleContinueWatching(
     metadataCache: WatchMetadataCache,
     active: Boolean,
     offline: Boolean = false,
-    entries: MutableState<List<ContinueWatchingEntry>?> = remember(snapshot?.profileId) { mutableStateOf(null) },
+    cache: HomeScreenCache = remember(snapshot?.profileId) { HomeScreenCache() },
 ): List<ContinueWatchingEntry>? {
+    val entries = cache.continueWatching
     var titles by remember { mutableStateOf<List<ProgressSummary>>(emptyList()) }
     var now by remember { mutableStateOf(Clock.System.now()) }
     var recovery by remember { mutableIntStateOf(0) }
@@ -176,7 +177,7 @@ internal fun rememberVisibleContinueWatching(
         snapshotFlow { now to metadataCache.loaded }.collect { (now, metadata) ->
             val previous = entries.value.orEmpty()
             entries.value = withContext(Dispatchers.Default) {
-                continueWatchingEntries(grouped, snapshot.progressIndex, metadata, now, previous)
+                continueWatchingEntries(grouped, snapshot.progressIndex, metadata, now, previous, cache.pictures)
             }
         }
     }
@@ -193,6 +194,11 @@ internal fun rememberVisibleContinueWatching(
         }
     }
     val current = entries.value
+    LaunchedEffect(current, cache) {
+        // Titles load one by one.
+        delay(1_000L)
+        current?.let { cache.keepPictures(it) }
+    }
     return remember(current) { current?.filter { it.presentation.kind != ContinueWatchingKind.Completed } }
 }
 
@@ -230,9 +236,9 @@ internal fun rememberWatchMetadataCache(
  * next one when an image fails to load. Covers are shown whole over a dimmed copy, never cropped.
  */
 @Composable
-private fun BoxScope.WideArtwork(title: String, video: VideoItem?, metadata: MetaItem?, poster: String?) {
+private fun BoxScope.WideArtwork(title: String, picture: String?, metadata: MetaItem?, poster: String?) {
     val sources = listOfNotNull(
-        video?.thumbnail?.let { it to ContentScale.Crop },
+        picture?.let { it to ContentScale.Crop },
         metadata?.background?.let { it to ContentScale.Crop },
         metadata?.poster?.let { it to ContentScale.Fit },
         poster?.let { it to ContentScale.Fit },
@@ -312,7 +318,7 @@ internal fun ContinueWatchingCard(
                 },
             ),
     ) {
-        WideArtwork(displayTitle, video, metadata, entry.item.poster)
+        WideArtwork(displayTitle, entry.picture, metadata, entry.item.poster)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -492,7 +498,7 @@ internal fun RichProgressCard(
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).tvArtworkFocus(interaction, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF342B55), Color(0xFF17151E)))))
-            WideArtwork(displayTitle, video, metadata, progress.poster)
+            WideArtwork(displayTitle, video?.thumbnail, metadata, progress.poster)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .45f)))))
             ProgressRail(progress, Modifier.align(Alignment.BottomCenter))
         }
