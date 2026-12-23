@@ -9,7 +9,7 @@ on:
       - "packages/mobile-bridge/**"
       - "packages/core/**"
       - "packages/p2p/**"
-      - "vendor/librqbit-dualstack-sockets/**"
+      - "vendor/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/mobile-ios.yml"
@@ -22,7 +22,7 @@ on:
       - "packages/mobile-bridge/**"
       - "packages/core/**"
       - "packages/p2p/**"
-      - "vendor/librqbit-dualstack-sockets/**"
+      - "vendor/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/mobile-ios.yml"
@@ -73,6 +73,10 @@ jobs:
           workspaces: .
           shared-key: ios-p2p-${{ matrix.p2p }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Freeing part of a file works differently on Apple systems than on Linux.
+      - name: Run torrent engine tests
+        if: matrix.p2p == '1'
+        run: cargo test --locked -p conduit-p2p --lib
       - name: Build iOS Rust libraries
         run: apps/mobile/scripts/build-rust-ios.sh
       - name: Install XcodeGen

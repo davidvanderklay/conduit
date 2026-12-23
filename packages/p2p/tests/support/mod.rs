@@ -17,7 +17,12 @@ pub struct Swarm {
 }
 
 /// A local tracker returns only our seeded peer. No DHT, LSD, or public trackers.
-pub async fn swarm(path: &Path, advertised_ip: Ipv4Addr, tracker_port: u16) -> Result<Swarm> {
+pub async fn swarm(
+    path: &Path,
+    advertised_ip: Ipv4Addr,
+    tracker_port: u16,
+    upload_bps: Option<NonZeroU32>,
+) -> Result<Swarm> {
     let port = std::net::TcpListener::bind("0.0.0.0:0")?
         .local_addr()?
         .port();
@@ -33,7 +38,7 @@ pub async fn swarm(path: &Path, advertised_ip: Ipv4Addr, tracker_port: u16) -> R
                 ..Default::default()
             }),
             ratelimits: librqbit::limits::LimitsConfig {
-                upload_bps: NonZeroU32::new(256 * 1024),
+                upload_bps,
                 download_bps: None,
             },
             ..Default::default()

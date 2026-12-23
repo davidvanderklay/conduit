@@ -9,10 +9,7 @@ use axum::{
 use librqbit::ManagedTorrent;
 use std::{
     io::SeekFrom,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -21,14 +18,62 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// Where the open connections are reading, the most recent last.
+#[derive(Default)]
+pub(crate) struct Readers {
+    open: Vec<(u64, u64)>,
+    last: u64,
+    next_id: u64,
+}
+
+impl Readers {
+    pub fn position(&self) -> u64 {
+        self.open.last().map_or(self.last, |reader| reader.1)
+    }
+    pub fn count(&self) -> usize {
+        self.open.len()
+    }
+}
+
+struct Reader {
+    id: u64,
+    readers: Arc<Mutex<Readers>>,
+}
+
+impl Reader {
+    fn open(readers: Arc<Mutex<Readers>>, position: u64) -> Self {
+        let id = {
+            let mut readers = readers.lock().unwrap();
+            readers.next_id += 1;
+            readers.next_id
+        };
+        let reader = Self { id, readers };
+        reader.moved(position);
+        reader
+    }
+    fn moved(&self, position: u64) {
+        let mut readers = self.readers.lock().unwrap();
+        readers.open.retain(|reader| reader.0 != self.id);
+        readers.open.push((self.id, position));
+        readers.last = position;
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let mut readers = self.readers.lock().unwrap();
+        readers.open.retain(|reader| reader.0 != self.id);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct StreamRoute {
     pub torrent: Arc<ManagedTorrent>,
     pub file_index: usize,
     pub size: u64,
-    pub read_position: Arc<AtomicU64>,
+    pub readers: Arc<Mutex<Readers>>,
     pub cancel: CancellationToken,
-    pub readers: Arc<Semaphore>,
+    pub permits: Arc<Semaphore>,
 }
 
 pub(crate) fn router(token: &str, route: StreamRoute) -> Router {
@@ -98,7 +143,7 @@ async fn read(State(route): State<StreamRoute>, request_headers: HeaderMap) -> R
         },
         None => None,
     };
-    let permit = match route.readers.clone().try_acquire_owned() {
+    let permit = match route.permits.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => {
             let mut r = Response::new(Body::empty());
@@ -125,6 +170,7 @@ async fn read(State(route): State<StreamRoute>, request_headers: HeaderMap) -> R
         *r.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
         return r;
     }
+    let reader = Reader::open(route.readers.clone(), start);
     let stream = async_stream::try_stream! {
         let _permit = permit;
         let mut remaining=end-start+1;
@@ -137,7 +183,7 @@ async fn read(State(route): State<StreamRoute>, request_headers: HeaderMap) -> R
             if count==0 { Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof,"incomplete media"))?; }
             buffer.truncate(count);
             remaining -= count as u64;
-            route.read_position.store(end + 1 - remaining, Ordering::Relaxed);
+            reader.moved(end + 1 - remaining);
             yield buffer;
         }
     };

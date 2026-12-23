@@ -458,19 +458,27 @@ Direct URLs retain the existing playback path. The desktop app runs the same
 engine in a separate helper program. The web app plays HTTP sources only.
 
 Transfers require an unmetered connection and normal power/thermal conditions.
-The engine disables uploads, inbound listening, LAN discovery, and UPnP. It
-limits peers to 32, download speed to 8 MiB/s, and concurrent HTTP readers to
-four. Active readers use librqbit's bounded 32 MiB lookahead; container probes
-and seek requests may hold separate read windows.
+The engine finds peers through DHT, the torrent's trackers, and a few public
+trackers, and connects over TCP and uTP. It disables uploads, inbound TCP, LAN
+discovery, and UPnP. It limits peers to 32, download speed to 8 MiB/s, and
+concurrent HTTP readers to four.
 
-Storage is temporary. The admission check reserves all torrent files, including
-neighbors of the selected file, rounded to 4 KiB plus 16 MiB for metadata and
-filesystem overhead. The reservation must fit within 4 GiB and leave 256 MiB
-free on the filesystem. This deliberately rejects large torrents rather than
-providing a rolling cache. Actual allocated disk use and free space are checked
-every 500 ms. Other processes can still consume space concurrently. Closing,
-switching, cancellation, or network/power denial stops the engine and deletes
-its session directory. The next engine start sweeps abandoned directories
+Storage is temporary. Only the selected file is downloaded, along with the pieces
+it shares with its neighbors. The cache holds up to 2 GiB, or less when that would
+leave under 512 MiB free. A video that fits is downloaded whole.
+
+A larger video is kept only around the viewer (`packages/p2p/src/cache.rs`). Three
+quarters of the cache are for the part ahead, shared between open readers. Every
+500 ms the engine deletes the pieces farthest from the viewer until the cache fits,
+except at the start and end of the video, where players read the index. It frees
+their space inside the file, and downloads them again when a reader needs them. This
+uses a patched librqbit; see `vendor/librqbit/CONDUIT-PATCH.md`. Playback needs room
+for a 256 MiB cache. On a filesystem that cannot free part of a file, the whole
+video must fit.
+
+Playback stops when other apps leave under 256 MiB free. Closing, switching,
+cancellation, or network/power denial stops the engine and deletes its session
+directory. The next engine start sweeps abandoned directories
 under an exclusive cache lock.
 
 For a local, owned-video integration fixture:

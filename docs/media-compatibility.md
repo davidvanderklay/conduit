@@ -22,9 +22,10 @@ that support it. If libmpv cannot open or decode a source, the
 player shows mpv's reason, and automatic recovery tries another source.
 
 Torrent sources play through a bundled helper, `conduit-p2p`. It does not upload,
-downloads at up to 8 MiB/s, and refuses torrents that need more than 4 GiB of
-disk space, counting all their files. The download is deleted when the video
-closes.
+downloads at up to 8 MiB/s, and uses about 2 GiB of disk space at most. For a
+larger video it deletes the parts that were already watched, and downloads them
+again if you go back. It needs about 768 MiB of free space. The download is deleted
+when the video closes.
 
 Every desktop package brings its own libmpv. See the
 [third-party notices](https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md#desktop-app)

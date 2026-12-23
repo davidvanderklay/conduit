@@ -1,3 +1,4 @@
+mod cache;
 mod http;
 mod source;
 mod storage;
@@ -8,26 +9,60 @@ use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, Sessi
 use serde::{Deserialize, Serialize};
 pub use source::{MediaFile, Source};
 use std::{
+    io::SeekFrom,
     num::NonZeroU32,
     path::PathBuf,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
     thread::JoinHandle,
     time::Duration,
 };
-use tokio::sync::{watch, Semaphore};
+use tokio::{
+    io::AsyncSeekExt,
+    sync::{watch, Semaphore},
+};
 use tokio_util::sync::CancellationToken;
 
-const DISK_BUDGET: u64 = 4 * 1024 * 1024 * 1024;
-const FREE_RESERVE: u64 = 256 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+/// Videos larger than this are kept on disk only around the viewer.
+pub const CACHE_BYTES: u64 = 2048 * MIB;
+/// The smallest cache that such a video can play with.
+const MIN_CACHE: u64 = 256 * MIB;
+/// Free space to leave on the device.
+const FREE_RESERVE: u64 = 512 * MIB;
+/// Playback stops below this, because something else is filling the device.
+const MIN_FREE: u64 = 256 * MIB;
+/// Connections a player can have open.
+const MAX_READERS: usize = 4;
+const MAX_FILES: usize = 2048;
+
+/// Asked besides DHT and a torrent's own trackers, which are often dead.
+/// librqbit skips them for torrents marked private.
+const PUBLIC_TRACKERS: [&str; 5] = [
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://explodie.org:6969/announce",
+];
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
     pub source: Source,
     pub cache_directory: PathBuf,
+    /// Look for peers through DHT and public trackers. Off only in tests.
+    #[serde(default = "enabled")]
+    pub public_peers: bool,
+    /// Smaller only in tests.
+    #[serde(default = "cache_bytes")]
+    pub cache_bytes: u64,
+}
+
+fn enabled() -> bool {
+    true
+}
+fn cache_bytes() -> u64 {
+    CACHE_BYTES
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -93,10 +128,7 @@ impl Engine {
         let directory = tempfile::Builder::new()
             .prefix("conduit-p2p-")
             .tempdir_in(&request.cache_directory)?;
-        let budget = fs2::available_space(directory.path())?
-            .saturating_sub(FREE_RESERVE)
-            .min(DISK_BUDGET);
-        anyhow::ensure!(budget > 0, "insufficient free storage");
+        let budget = fs2::available_space(directory.path())?.saturating_sub(FREE_RESERVE);
         let status = Arc::new(Mutex::new(Status {
             disk_budget: budget,
             ..Default::default()
@@ -115,10 +147,9 @@ impl Engine {
                         .enable_all()
                         .build()?;
                     runtime.block_on(run(
+                        request,
                         magnet,
-                        request.source.file_index,
                         directory.path().to_path_buf(),
-                        budget,
                         worker_status.clone(),
                         worker_cancel.clone(),
                         pause_rx,
@@ -167,10 +198,9 @@ impl Drop for Engine {
 }
 
 async fn run(
+    request: StartRequest,
     magnet: String,
-    index: Option<usize>,
     directory: PathBuf,
-    budget: u64,
     state: Arc<Mutex<Status>>,
     cancel: CancellationToken,
     mut pause: watch::Receiver<bool>,
@@ -178,23 +208,30 @@ async fn run(
     let session = Session::new_with_opts(
         directory.clone(),
         SessionOptions {
-            // Metadata discovery uses DHT without persistent state. Private torrents
-            // must supply a tracker and the engine honors their private flag.
-            dht: if magnet.contains("tr=") {
-                None
-            } else {
-                Some(librqbit::DhtSessionConfig {
-                    persistence: None,
-                    ..Default::default()
-                })
-            },
+            // DHT keeps no state on disk.
+            dht: request.public_peers.then(|| librqbit::DhtSessionConfig {
+                persistence: None,
+                ..Default::default()
+            }),
+            trackers: PUBLIC_TRACKERS
+                .iter()
+                .filter(|_| request.public_peers)
+                .map(|tracker| tracker.parse())
+                .collect::<Result<_, _>>()?,
+            // Many peers behind home routers can only be reached over uTP, which
+            // librqbit speaks only while it listens for it.
+            listen: request.public_peers.then(|| librqbit::ListenerOptions {
+                mode: librqbit::ListenerMode::UtpOnly,
+                ..Default::default()
+            }),
             disable_local_service_discovery: true,
             disable_upload: true,
             peer_limit: Some(32),
             concurrent_init_limit: Some(1),
-            runtime_worker_threads: Some(2),
+            // Every open stream holds one of these permits: one per connection and
+            // the one below that follows them. Writing needs the others.
+            runtime_worker_threads: Some(MAX_READERS + 3),
             cancellation_token: Some(cancel.child_token()),
-            default_storage_factory: Some(storage::BoundedStorage(budget).boxed()),
             ratelimits: librqbit::limits::LimitsConfig {
                 download_bps: NonZeroU32::new(8 * 1024 * 1024),
                 upload_bps: NonZeroU32::new(1),
@@ -205,8 +242,8 @@ async fn run(
     .await?;
     let result = serve(
         &session,
+        request,
         magnet,
-        index,
         directory,
         state,
         cancel,
@@ -222,26 +259,31 @@ async fn run(
 
 async fn serve(
     session: &Arc<Session>,
+    request: StartRequest,
     magnet: String,
-    index: Option<usize>,
     directory: PathBuf,
     state: Arc<Mutex<Status>>,
     cancel: CancellationToken,
     mut pause: watch::Receiver<bool>,
 ) -> Result<()> {
+    let cache_bytes = request.cache_bytes;
     let resolved = tokio::select! {
         _=cancel.cancelled()=>return Ok(()),
-        result=tokio::time::timeout(Duration::from_secs(60),session.add_torrent(AddTorrent::from_url(magnet),Some(AddTorrentOptions{list_only:true,..Default::default()})))=>result??,
+        result=tokio::time::timeout(Duration::from_secs(60),session.add_torrent(AddTorrent::from_url(magnet),Some(AddTorrentOptions{list_only:true,..Default::default()})))=>result,
+    };
+    let Ok(Ok(resolved)) = resolved else {
+        state.lock().unwrap().error = Some("p2p_no_peers");
+        anyhow::bail!("metadata not found");
     };
     let AddTorrentResponse::ListOnly(metadata) = resolved else {
         anyhow::bail!("expected metadata");
     };
     anyhow::ensure!(
-        metadata.torrent_bytes.len() <= 1024 * 1024,
+        metadata.torrent_bytes.len() <= 4 * 1024 * 1024,
         "metadata exceeds limit"
     );
     anyhow::ensure!(
-        metadata.info.iter_file_details_ext().count() <= 256,
+        metadata.info.iter_file_details_ext().count() <= MAX_FILES,
         "too many files"
     );
     let files = metadata
@@ -262,7 +304,7 @@ async fn serve(
     {
         state.lock().unwrap().files = files.clone();
     }
-    let selected = match source::select_file(&files, index) {
+    let selected = match source::select_file(&files, request.source.file_index) {
         Ok(index) => index,
         Err(error) => {
             state.lock().unwrap().error = Some("p2p_file_selection");
@@ -270,12 +312,38 @@ async fn serve(
         }
     };
     let size = files[selected].size;
+    let piece_length = u64::from(metadata.info.lengths().default_piece_length());
+    let full_size = storage::required_space(size, piece_length);
+    let rolling = {
+        let mut state = state.lock().unwrap();
+        let capacity = cache_bytes.min(state.disk_budget);
+        let rolling = full_size > capacity && cache::can_free(&directory);
+        let required = if rolling {
+            MIN_CACHE.min(cache_bytes)
+        } else {
+            full_size
+        };
+        if required > state.disk_budget {
+            state.error = Some("p2p_storage_limit");
+            anyhow::bail!("not enough free space");
+        }
+        rolling
+    };
+    let pieces = cache::Pieces::default();
     let torrent = session
         .add_torrent(
             AddTorrent::from_bytes(metadata.torrent_bytes),
             Some(AddTorrentOptions {
                 only_files: Some(vec![selected]),
                 initial_peers: Some(metadata.seen_peers),
+                sub_folder: Some("video".into()),
+                storage_factory: Some(
+                    storage::SelectedFileStorage {
+                        selected,
+                        pieces: pieces.clone(),
+                    }
+                    .boxed(),
+                ),
                 ..Default::default()
             }),
         )
@@ -283,6 +351,28 @@ async fn serve(
         .into_handle()
         .context("torrent not added")?;
     tokio::select! { _=cancel.cancelled()=>return Ok(()), result=tokio::time::timeout(Duration::from_secs(30),torrent.wait_until_initialized())=>result?? }
+    let cache = torrent.with_metadata(|metadata| {
+        let file = &metadata.file_infos[selected];
+        cache::Cache {
+            video: directory.join("video").join(&file.relative_filename),
+            layout: cache::Layout {
+                offset: file.offset_in_torrent,
+                size,
+                piece_length,
+            },
+            pieces: pieces.clone(),
+        }
+    })?;
+    // With no file selected, librqbit downloads only the pieces ahead of open streams.
+    // This one follows the viewer, so that the download goes on between connections.
+    let mut follower = None;
+    if rolling {
+        torrent.set_stream_lookahead(cache::Cache::lookahead(cache_bytes, 1))?;
+        follower = Some(torrent.clone().stream(selected).await?);
+        session
+            .update_only_files(&torrent, &Default::default())
+            .await?;
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let token = format!("{:032x}", rand::random::<u128>());
     let url = format!("http://127.0.0.1:{}/{token}", listener.local_addr()?.port());
@@ -292,15 +382,15 @@ async fn serve(
         s.stream_url = Some(url);
         s.file_index = Some(selected);
     }
-    let read_position = Arc::new(AtomicU64::new(0));
+    let readers = Arc::new(Mutex::new(http::Readers::default()));
     let api = librqbit::Api::new(session.clone(), None);
     let route = http::StreamRoute {
         torrent: torrent.clone(),
         file_index: selected,
         size,
-        read_position: read_position.clone(),
+        readers: readers.clone(),
         cancel: cancel.clone(),
-        readers: Arc::new(Semaphore::new(4)),
+        permits: Arc::new(Semaphore::new(MAX_READERS)),
     };
     let app = http::router(&token, route);
     let server_cancel = cancel.clone();
@@ -326,27 +416,41 @@ async fn serve(
             _=timer.tick()=> {
                 let stats=torrent.stats();
                 if stats.error.is_some(){break Err(anyhow::anyhow!("torrent failed"));}
-                let mut s=state.lock().unwrap();
-                s.phase=if paused{Phase::Paused}else{Phase::Ready};
-                s.verified_bytes=stats.progress_bytes;
-                s.disk_bytes = allocated_bytes(&directory).unwrap_or(0);
-                if s.disk_bytes > s.disk_budget || fs2::available_space(&directory).unwrap_or(0) < FREE_RESERVE {
-                    s.error = Some("p2p_storage_limit");
+                let (position, open_readers) = {
+                    let readers = readers.lock().unwrap();
+                    (readers.position(), readers.count())
+                };
+                let available = fs2::available_space(&directory).unwrap_or(0);
+                let on_disk = pieces.len() * piece_length;
+                if available < MIN_FREE {
+                    state.lock().unwrap().error = Some("p2p_storage_limit");
                     break Err(anyhow::anyhow!("storage limit reached"));
                 }
-                s.ready_ahead_bytes = torrent.with_metadata(|metadata| {
-                    let position = read_position.load(Ordering::Relaxed).min(size);
-                    let offset = metadata.file_infos[selected].offset_in_torrent;
-                    let piece_length = metadata.lengths().default_piece_length() as u64;
-                    let Ok((haves,_)) = api.api_dump_haves(librqbit::api::TorrentIdOrHash::Id(torrent.id())) else { return 0; };
-                    let mut end = position;
-                    while end < size && end - position < 32 * 1024 * 1024 {
-                        let piece = (offset + end) / piece_length;
-                        if !haves.get(piece as usize).is_some_and(|bit| *bit) { break; }
-                        end = ((piece + 1) * piece_length).saturating_sub(offset).min(size);
+                if let Some(follower) = &mut follower {
+                    let capacity = (on_disk + available)
+                        .saturating_sub(FREE_RESERVE)
+                        .clamp(MIN_CACHE.min(cache_bytes), cache_bytes);
+                    torrent.set_stream_lookahead(cache::Cache::lookahead(capacity, open_readers.max(1)))?;
+                    follower.seek(SeekFrom::Start(position)).await?;
+                    tokio::task::block_in_place(|| cache.trim(&torrent, position, capacity))?;
+                    state.lock().unwrap().disk_budget = capacity;
+                }
+                let mut s=state.lock().unwrap();
+                s.phase=if paused{Phase::Paused}else{Phase::Ready};
+                s.verified_bytes = stats.file_progress.get(selected).copied().unwrap_or(0);
+                s.disk_bytes = pieces.len() * piece_length;
+                s.ready_ahead_bytes = match api.api_dump_haves(librqbit::api::TorrentIdOrHash::Id(torrent.id())) {
+                    Ok((haves, _)) => {
+                        let mut end = position;
+                        while end < size && end - position < 32 * MIB {
+                            let piece = cache.layout.piece_at(end);
+                            if !haves.get(piece as usize).is_some_and(|bit| *bit) { break; }
+                            end = ((u64::from(piece) + 1) * piece_length - cache.layout.offset).min(size);
+                        }
+                        end - position
                     }
-                    end - position
-                }).unwrap_or(0);
+                    Err(_) => 0,
+                };
                 s.peers = stats.live.as_ref().map(|l| l.snapshot.peer_stats.live).unwrap_or(0);
                 s.download_bytes_per_second=stats.live.map(|l|(l.download_speed.mbps*1024.0*1024.0) as u64).unwrap_or(0);
             }
@@ -355,26 +459,4 @@ async fn serve(
     cancel.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     result
-}
-
-fn allocated_bytes(directory: &std::path::Path) -> std::io::Result<u64> {
-    let mut total = 0;
-    for entry in std::fs::read_dir(directory)? {
-        let entry = entry?;
-        let metadata = entry.metadata()?;
-        if metadata.is_dir() {
-            total += allocated_bytes(&entry.path())?;
-        } else {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                total += metadata.blocks() * 512;
-            }
-            #[cfg(not(unix))]
-            {
-                total += metadata.len();
-            }
-        }
-    }
-    Ok(total)
 }

@@ -73,6 +73,13 @@ internal expect fun rememberP2pEnvironment(): P2pEnvironment
 internal data class PreparedP2p(val url: String, val requestId: String)
 internal class P2pFileSelectionRequired(val files: List<P2pMediaFile>) : IllegalStateException("Select a torrent file")
 
+internal fun p2pFailureMessage(code: String?): String = when (code) {
+    "p2p_no_peers" -> "Nobody is sharing this torrent right now. Try another source."
+    "p2p_storage_limit" -> "There isn't enough free storage to play this video. Free up some space and try again."
+    "p2p_file_selection" -> "This torrent has no video that can play. Try another source."
+    else -> "Unable to stream this torrent. Try another source."
+}
+
 /** The app-level playback session owns this controller, including minimized
  * playback. Foreign calls and handle destruction are serialized off the UI thread. */
 internal class P2pSessionController {
@@ -120,14 +127,14 @@ internal class P2pSessionController {
                             "ready" -> return@withTimeoutOrNull PreparedP2p(checkNotNull(status.streamUrl), id)
                             "failed" -> {
                                 if (status.error == "p2p_file_selection" && status.files.isNotEmpty()) throw P2pFileSelectionRequired(status.files)
-                                error("Unable to stream this torrent. Try another source.")
+                                error(p2pFailureMessage(status.error))
                             }
                             "closed" -> error("Torrent session was closed")
                         }
                         delay(500)
                     }
                     @Suppress("UNREACHABLE_CODE") error("unreachable")
-                } ?: error("Unable to stream this torrent. Try another source.")
+                } ?: error(p2pFailureMessage("p2p_no_peers"))
             }
         } catch (cause: Throwable) {
             allocatedId?.let { id -> withContext(NonCancellable) { release(id) } }

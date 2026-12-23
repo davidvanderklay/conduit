@@ -364,6 +364,8 @@ impl ConduitEngine {
             match conduit_p2p::Engine::start(conduit_p2p::StartRequest {
                 source,
                 cache_directory: cache_directory.into(),
+                public_peers: true,
+                cache_bytes: conduit_p2p::CACHE_BYTES,
             }) {
                 Ok(engine) => {
                     self.generation += 1;
