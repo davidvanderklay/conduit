@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Conduit
+Name=conduit
 Comment=Self-hosted film and television client
 Exec=conduit %f
 Icon=media.conduit.desktop

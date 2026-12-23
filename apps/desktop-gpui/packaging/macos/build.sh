@@ -53,6 +53,6 @@ mkdir -p dist
 rm -f "$name.zip"
 ditto -c -k --keepParent "$app" "$name.zip"
 ln -s /Applications "$work/Applications"
-hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "Conduit" \
+hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "conduit" \
   -srcfolder "$work" "$name.dmg"
 ls -lh "$name".*

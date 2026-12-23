@@ -316,7 +316,7 @@ impl Updates {
                 .into_any_element())
             }
             Installation::Unknown => add(line(
-                "Update using your original installation method, after closing Conduit.",
+                "Update using your original installation method, after closing conduit.",
             )
             .into_any_element()),
             _ => {}

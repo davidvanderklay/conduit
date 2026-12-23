@@ -10,7 +10,7 @@ use gpui::{
 };
 
 const MAC: bool = cfg!(target_os = "macos");
-pub const TITLE: &str = if MAC { "conduit" } else { "Conduit" };
+pub const TITLE: &str = "conduit";
 /// Centers the buttons of macOS in the title bar.
 pub const TRAFFIC_LIGHTS: Point<Pixels> = point(px(16.), px(13.));
 const EDGE: Pixels = px(6.);

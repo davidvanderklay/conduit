@@ -33,7 +33,7 @@ impl MediaSession {
         let dbus_name = format!("conduit.instance{}", std::process::id());
         let (sender, events) = async_channel::unbounded();
         let controls = MediaControls::new(PlatformConfig {
-            display_name: "Conduit",
+            display_name: "conduit",
             dbus_name: &dbus_name,
             hwnd,
         })

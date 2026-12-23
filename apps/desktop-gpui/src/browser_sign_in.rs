@@ -122,9 +122,9 @@ impl BrowserSignIn {
     }
 }
 
-const PAGE: &str = "<!doctype html><title>Conduit</title>\
+const PAGE: &str = "<!doctype html><title>conduit</title>\
     <style>body{color-scheme:dark;background:#09090b;color:#e4e4e7;font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0}</style>\
-    <h1>Return to Conduit</h1>";
+    <h1>Return to conduit</h1>";
 
 fn challenge(verifier: &str) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))

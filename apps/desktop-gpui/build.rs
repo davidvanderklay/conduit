@@ -76,8 +76,8 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Conduit"
-      VALUE "ProductName", "Conduit"
+      VALUE "FileDescription", "conduit"
+      VALUE "ProductName", "conduit"
       VALUE "FileVersion", "{version}"
       VALUE "ProductVersion", "{version}"
       VALUE "OriginalFilename", "conduit.exe"
