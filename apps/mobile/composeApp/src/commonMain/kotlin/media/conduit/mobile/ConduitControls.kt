@@ -54,13 +54,16 @@ internal class DialogAction(
 /** Secondary text that is read, not skimmed. */
 internal val SoftText = Color(0xFFD4D4D8)
 
-/** The [main] button of a page or dialog has the accent color. One that removes something is red. A [small] one sits beside other content. */
+/**
+ * The [main] button of a page or dialog has the accent color. One that removes something is red. A [small] one sits beside other content.
+ * A [quiet] one is gray even if its text is red.
+ */
 @Composable
-internal fun ConduitButton(action: DialogAction, modifier: Modifier = Modifier, main: Boolean = false, small: Boolean = false, minHeight: Dp = if (small) 36.dp else 48.dp) {
+internal fun ConduitButton(action: DialogAction, modifier: Modifier = Modifier, main: Boolean = false, small: Boolean = false, quiet: Boolean = false, minHeight: Dp = if (small) 36.dp else 48.dp) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val (container, text) = when {
-        action.destructive -> colors.error.copy(alpha = .16f) to colors.error
+        action.destructive -> (if (quiet) Color.White.copy(alpha = .12f) else colors.error.copy(alpha = .16f)) to colors.error
         main -> colors.primary to colors.onPrimary
         else -> Color.White.copy(alpha = .12f) to colors.onSurface
     }

@@ -4211,7 +4211,7 @@ internal fun ProfileSettingsScreen(
         }
         item {
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ConduitButton(DialogAction("Sign out", onClick = onSignOut), Modifier.fillMaxWidth())
+                ConduitButton(DialogAction("Sign out", destructive = true, onClick = onSignOut), Modifier.fillMaxWidth(), quiet = true)
                 Text("${platform.name} ${platform.version} · ${profileSync.snapshot?.addons?.size ?: 0} add-ons", modifier = Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -4364,7 +4364,7 @@ private fun AccountSettingsScreen(state: AppState, account: AccountStatus.Signed
             SettingsAction("Generate new recovery codes", "Old unused codes will stop working") { scope.launch { runCatching { api.generateRecoveryCodes(state.endpoint!!.baseUrl, account.session.token) }.onSuccess { recoveryCodes = it }.onFailure { message = it.message } } }
         }
         message?.let { Text(it, color = if (it.contains("disabled")) Color(0xFF34D399) else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp)) }
-        ConduitButton(DialogAction("Sign out", icon = Icons.Rounded.Logout, destructive = true, onClick = onSignOut), Modifier.fillMaxWidth())
+        ConduitButton(DialogAction("Sign out", icon = Icons.Rounded.Logout, destructive = true, onClick = onSignOut), Modifier.fillMaxWidth(), quiet = true)
     }
     if (changingPassword) ConduitDialog(
         if (methods?.passwordEnabled == true) "Change password" else "Enable password",
