@@ -4480,11 +4480,14 @@ private fun HomeRowsSettingsScreen(
 
     SettingsPage("Home rows", onBack, modifier) {
         SettingsGroup("Home rows", divided = false) {
-            Text("$shown of ${rows.size} shown", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ConduitButton(DialogAction("Show all", enabled = shown < rows.size) { rows = rows.map { it.copy(enabled = true) } }, Modifier.weight(1f))
-                ConduitButton(DialogAction("Hide all", enabled = shown > 0) { rows = rows.map { it.copy(enabled = false) } }, Modifier.weight(1f))
-                ConduitButton(DialogAction("Reset") { rows = arrangeHomeRows(addons) }, Modifier.weight(1f))
+            // The buttons go below the count when the text is large.
+            FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text("$shown of ${rows.size} shown", Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ConduitButton(DialogAction("Show all", enabled = shown < rows.size) { rows = rows.map { it.copy(enabled = true) } }, small = true)
+                    ConduitButton(DialogAction("Hide all", enabled = shown > 0) { rows = rows.map { it.copy(enabled = false) } }, small = true)
+                    ConduitButton(DialogAction("Reset") { rows = arrangeHomeRows(addons) }, small = true)
+                }
             }
             if (rows.isEmpty()) Text("No enabled add-on offers home catalogs.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
             LookaheadScope { Column { rows.forEachIndexed { index, row -> key(row.key) {

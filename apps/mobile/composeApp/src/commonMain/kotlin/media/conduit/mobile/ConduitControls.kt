@@ -57,9 +57,9 @@ internal class DialogAction(
 /** Secondary text that is read, not skimmed. */
 internal val SoftText = Color(0xFFD4D4D8)
 
-/** The [main] button of a page or dialog has the accent color. One that removes something is red. */
+/** The [main] button of a page or dialog has the accent color. One that removes something is red. A [small] one sits beside other content. */
 @Composable
-internal fun ConduitButton(action: DialogAction, modifier: Modifier = Modifier, main: Boolean = false, minHeight: Dp = 48.dp) {
+internal fun ConduitButton(action: DialogAction, modifier: Modifier = Modifier, main: Boolean = false, small: Boolean = false, minHeight: Dp = if (small) 36.dp else 48.dp) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val (container, text) = when {
@@ -78,14 +78,14 @@ internal fun ConduitButton(action: DialogAction, modifier: Modifier = Modifier, 
             disabledContainerColor = Color.White.copy(alpha = .06f),
             disabledContentColor = colors.onSurface.copy(alpha = .38f),
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = if (small) PaddingValues(horizontal = 12.dp, vertical = 6.dp) else PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
         if (action.busy) return@Button LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         action.icon?.let {
             Icon(it, null, Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(action.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(action.label, style = if (small) CreditTextStyle else MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
