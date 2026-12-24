@@ -10,6 +10,7 @@ use crate::media::{
 use crate::playback::{
     is_playable_stream_url, playback_source, PlaybackSource, Stream, StreamCandidate,
 };
+use crate::ratings::is_allowed;
 use crate::subtitle_sync::{align_subtitle, subtitle_starts, subtitle_timeline, ByteRange};
 use crate::{AddonManifest, ExtraArg, ResourceRequest};
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,10 @@ enum DomainAction {
     AudioTrackDisplay {
         info: AudioTrackInfo,
         fallback: String,
+    },
+    AllowedRatings {
+        max_age: u8,
+        ratings: Vec<Option<String>>,
     },
     PlaybackLanguages,
     LanguageCode {
@@ -285,6 +290,12 @@ pub fn evaluate_json(json: &str) -> String {
         } => value_response(is_playback_complete(position_ms, duration_ms)),
         DomainAction::AudioTrackDisplay { info, fallback } => {
             value_response(audio_track_display(&info, &fallback))
+        }
+        DomainAction::AllowedRatings { max_age, ratings } => {
+            let allowed = ratings
+                .iter()
+                .map(|rating| is_allowed(max_age, rating.as_deref()));
+            value_response(allowed.collect::<Vec<_>>())
         }
         DomainAction::PlaybackLanguages => value_response(playback_languages()),
         DomainAction::LanguageCode { language, label } => {

@@ -455,5 +455,14 @@
       { "id": "tt3", "type": "series", "name": "Three" },
       { "id": "tt2", "type": "movie", "name": "Two" }
     ]
+    },
+    {
+    "name": "a rating limit hides older and unknown ratings",
+    "action": {
+      "type": "allowedRatings",
+      "maxAge": 10,
+      "ratings": ["PG", "PG-13", "TV-Y7", "FSK 6", "NR", null]
+    },
+    "expected": [true, false, true, true, false, false]
   }
 ]
