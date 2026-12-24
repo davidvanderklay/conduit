@@ -90,7 +90,7 @@ final class ConduitDownloadTests: XCTestCase {
             url: "\(base)/\(path)", headers: [FileServer.header: "test"],
             videoTitle: nil, season: nil, episode: nil, aliases: [], poster: nil, artwork: nil, logo: nil,
             subtitles: [SubtitleItem(id: "en", url: "\(base)/subtitle.srt", lang: "eng", addonName: nil)],
-            savedSubtitles: [], posterSaved: false, state: .queued, totalBytes: nil, etag: nil, canResume: true,
+            savedSubtitles: [], posterSaved: false, rating: nil, state: .queued, totalBytes: nil, etag: nil, canResume: true,
             error: nil, resumeData: nil, receivedBytes: 0, attempts: 0, furthestBytes: 0
         ))
         return id

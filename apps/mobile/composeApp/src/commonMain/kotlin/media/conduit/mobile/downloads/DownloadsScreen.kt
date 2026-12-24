@@ -299,7 +299,7 @@ internal fun SourceDownloadButton(source: StreamSource, onDownload: (StreamSourc
 internal fun SourceDownloadProgress(download: Download, source: StreamSource, onDownload: ((StreamSource) -> Unit)?) {
     val profile = LocalDownloads.current ?: return
     val savedBytes by profile.downloads.savedBytes.collectAsState()
-    val activeId by profile.downloads.activeId.collectAsState()
+    val transfers by profile.downloads.active.collectAsState()
     val saved = savedBytes[download.id] ?: 0L
     val total = download.totalBytes?.takeIf { it > 0 }
     val part = total?.let { (saved.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
@@ -330,7 +330,7 @@ internal fun SourceDownloadProgress(download: Download, source: StreamSource, on
                 DownloadState.Failed -> "Failed"
                 DownloadState.Paused -> "Paused"
                 DownloadState.Queued -> when {
-                    download.id != activeId -> "Waiting"
+                    download.id !in transfers -> "Waiting"
                     total == null && saved > 0 -> formatBytes(saved)
                     else -> "${(part * 100).toInt()}%"
                 }
