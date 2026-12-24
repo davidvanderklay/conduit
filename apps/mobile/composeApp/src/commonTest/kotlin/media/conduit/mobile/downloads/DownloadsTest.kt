@@ -1,0 +1,121 @@
+package media.conduit.mobile.downloads
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import media.conduit.mobile.account.PlaybackSource
+import media.conduit.mobile.account.StreamItem
+import media.conduit.mobile.account.SubtitleItem
+import media.conduit.mobile.foundation.MemorySecureStore
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DownloadsTest {
+    private class FakePlatform : DownloadPlatform {
+        val bytes = mutableMapOf<String, Long>()
+        var starts = 0
+        override fun savedBytes(id: String) = bytes[id] ?: 0
+        override fun fileUrl(id: String, name: String) = "file:///$id/$name"
+        override fun deleteFiles(id: String) { bytes -= id }
+        override fun deleteFilesExcept(ids: Set<String>) { bytes.keys.retainAll(ids) }
+        override fun freeBytes() = 1L
+        override fun transferQueued() { starts += 1 }
+    }
+
+    private val store = MemorySecureStore()
+    private val platform = FakePlatform()
+
+    private fun TestScope.downloads() = Downloads(store, platform, backgroundScope)
+
+    private fun download(id: String, account: String = "a", profile: String = "p", video: String = id, episode: Int? = null) = Download(
+        id = id, account = account, profileId = profile, mediaType = if (episode == null) "movie" else "series",
+        mediaId = if (episode == null) video else "show", videoId = video, name = "Name", source = PlaybackSource("addon", "key", "url"),
+        url = "https://example.test/$id", videoTitle = episode?.let { "Episode $it" }, season = episode?.let { 1 }, episode = episode,
+    )
+
+    @Test
+    fun queuedDownloadsSurviveARestart() = runTest {
+        downloads().add(download("one"))
+        testScheduler.runCurrent()
+        val restarted = downloads()
+        assertEquals("one", restarted.next()?.id)
+        assertEquals(2, platform.starts, "a restart continues what was queued")
+    }
+
+    @Test
+    fun choosingASourceAgainRenewsAFailedLinkAndKeepsItsProgress() = runTest {
+        val downloads = downloads()
+        downloads.add(download("one", video = "movie"))
+        downloads.update("one") { it.copy(state = DownloadState.Failed, totalBytes = 500, etag = "x", error = "expired") }
+        val renewed = downloads.add(download("two", video = "movie"))
+        assertEquals("one", renewed.id)
+        assertEquals("https://example.test/two", renewed.url)
+        assertEquals(500, renewed.totalBytes)
+        assertNull(renewed.etag)
+        assertEquals(DownloadState.Queued, downloads.items.value.single().state)
+
+        assertEquals("one", downloads.add(download("three", video = "movie")).id, "one that is under way stays as it is")
+        assertEquals("https://example.test/two", downloads.items.value.single().url)
+    }
+
+    @Test
+    fun signingOutDeletesOnlyThatAccount() = runTest {
+        platform.bytes += mapOf("one" to 1L, "two" to 2L)
+        val downloads = downloads()
+        downloads.add(download("one", account = "a"))
+        downloads.add(download("two", account = "b"))
+        downloads.removeAccount("a")
+        testScheduler.runCurrent()
+        assertEquals(listOf("two"), downloads.items.value.map { it.id })
+        assertEquals(setOf("two"), platform.bytes.keys)
+    }
+
+    @Test
+    fun pausingLetsTheNextOneStart() = runTest {
+        val downloads = downloads()
+        downloads.add(download("one"))
+        downloads.add(download("two"))
+        downloads.pause("one")
+        assertEquals("two", downloads.next()?.id)
+        downloads.resume("one")
+        assertEquals("one", downloads.next()?.id)
+    }
+
+    @Test
+    fun nextStaysInTheSameShowAndProfile() {
+        val current = download("e1", episode = 1).copy(state = DownloadState.Done)
+        val items = listOf(
+            current,
+            download("e4", episode = 4).copy(state = DownloadState.Done),
+            download("e3", episode = 3).copy(state = DownloadState.Done),
+            download("e2", episode = 2),
+            download("other", profile = "q", episode = 2).copy(state = DownloadState.Done),
+        )
+        assertEquals("e3", nextDownloadedEpisode(items, current)?.id)
+        assertNull(nextDownloadedEpisode(items, items[1]))
+    }
+
+    @Test
+    fun onlyPlainFilesCanBeDownloaded() {
+        assertTrue(canDownload(StreamItem(url = "https://example.test/movie.mkv?token=1")))
+        for (url in listOf("https://example.test/live.m3u8", "https://example.test/a.mpd", "https://example.test/v.ism/Manifest", "magnet:?xt=urn:btih:1", null)) {
+            assertFalse(canDownload(StreamItem(url = url, infoHash = "hash")), url)
+        }
+    }
+
+    @Test
+    fun savesAFewSubtitlesPerLanguage() {
+        val addons = (1..5).map { SubtitleItem(url = "https://s/en$it", lang = "eng") } + SubtitleItem(url = "https://s/es", lang = "spa")
+        val source = listOf(SubtitleItem(url = "https://s/own", lang = "fre"))
+        assertEquals(listOf("https://s/own", "https://s/es", "https://s/en1", "https://s/en2"), subtitlesToSave(source, addons, listOf("es", null)).map { it.url })
+    }
+
+    @Test
+    fun sizesReadNaturally() {
+        assertEquals(listOf("0 KB", "820 MB", "1.5 GB", "2 GB", "1 TB"), listOf(0L, 820_000_000L, 1_500_000_000L, 2_000_000_000L, 999_900_000_000L).map(::formatBytes))
+    }
+}

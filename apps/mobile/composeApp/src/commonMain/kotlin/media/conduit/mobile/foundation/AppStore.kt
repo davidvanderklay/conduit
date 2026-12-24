@@ -9,6 +9,7 @@ enum class AppDestination(val label: String, val showInNavigation: Boolean = tru
     Search("Discover"),
     Library("Library"),
     Calendar("Calendar", showInNavigation = false),
+    Downloads("Downloads", showInNavigation = false),
     Profile("Settings"),
     ContinueWatching("Continue Watching", showInNavigation = false),
 }

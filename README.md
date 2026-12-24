@@ -171,8 +171,8 @@ The desktop app is now a native Rust app in place of the earlier Electron one.
 The next targets are release hardening for Android and iOS, and testing the
 [Android TV interface](docs/installation.md#android-tv-and-google-tv) on real
 devices. tvOS is planned, and first-class Jellyfin/Plex integration is
-longer-term work. Offline access is limited to a profile's saved library and
-history on mobile; media is not downloaded. See the [Roadmap](docs/roadmap.md).
+longer-term work. Movies and episodes can be downloaded for offline viewing on
+Android phones and tablets. See the [Roadmap](docs/roadmap.md).
 
 Conduit is intentionally not becoming a general reader or media inbox. YouTube,
 RSS, audiobooks, and podcast aggregation are outside the current product scope;

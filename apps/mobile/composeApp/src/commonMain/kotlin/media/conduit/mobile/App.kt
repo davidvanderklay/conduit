@@ -24,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -98,6 +99,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
+import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.*
 import media.conduit.mobile.account.ConduitApi
 import media.conduit.mobile.account.LocalProfileLocks
@@ -178,6 +180,7 @@ private fun AccountGate(
     dispatch: (AppAction) -> Unit,
 ) {
     val progressDatabase = rememberProgressDatabase()
+    val downloads = rememberDownloads()
     val endpoint = state.endpoint ?: return
     val api = remember(endpoint.baseUrl) { ConduitApi() }
     val sessionVault = remember(services.secure) { SessionVault(services.secure) }
@@ -381,9 +384,10 @@ private fun AccountGate(
                     // Remove the shell immediately so obsolete UI jobs are cancelled before cleanup.
                     restoreJob?.cancel()
                     account = AccountStatus.Loading
+                    val accountId = current.bootstrap.user?.email ?: current.session.token
+                    downloads?.removeAccount(profileCacheScope(endpoint.baseUrl, accountId))
                     sessionVault.clear()
                     accountScope.launch {
-                        val accountId = current.bootstrap.user?.email ?: current.session.token
                         val profiles = current.bootstrap.households.flatMap { it.profiles }
                         locks.clear(profiles)
                         val sync = ProfileSyncRepository(api, services.secure, profileCacheScope(endpoint.baseUrl, accountId))
@@ -979,10 +983,15 @@ private fun AppShell(
             delay(500)
         }
     }
-    val onSignOut: () -> Unit = {
+    val signOut: () -> Unit = {
         playbackSession.close(saveProgress = false)
         appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         onSignOutRequested()
+    }
+    val downloads = rememberDownloads()
+    var confirmingSignOut by remember { mutableStateOf(false) }
+    val onSignOut: () -> Unit = {
+        if (downloads?.items?.value.orEmpty().any { it.account == profileCacheScope }) confirmingSignOut = true else signOut()
     }
     val watchParty = remember(endpoint.baseUrl, account.session.token, activeProfile?.id) {
         activeProfile?.let { WatchPartySessionController(appScope, api, endpoint.baseUrl, account.session.token, it.id, playbackSession) }
@@ -1008,6 +1017,17 @@ private fun AppShell(
                 refreshing = activeProfile != null,
                 lastSyncedAt = activeProfile?.let { syncRepository.lastSyncedAt(it.id) },
             ),
+        )
+    }
+    val latestPreferences by rememberUpdatedState(preferences)
+    val profileDownloads = remember(downloads, activeProfile?.id, account.session.token) {
+        if (downloads == null || activeProfile == null) return@remember null
+        ProfileDownloads(
+            downloads, profileCacheScope, activeProfile.id, playbackSession, progressOutbox,
+            endpoint.baseUrl, account.session.token, accountId,
+            snapshot = { profileSync.snapshot },
+            preferences = { latestPreferences },
+            openScreen = { dispatch(AppAction.Navigate(AppDestination.Downloads)) },
         )
     }
     val titles = rememberTitlePreloader(api, profileSync.snapshot?.addons.orEmpty())
@@ -1137,7 +1157,10 @@ private fun AppShell(
         selectedMediaReturnsToOrigin = false
         selectedMediaOpenMode = MediaOpenMode.Details
     }
-    CompositionLocalProvider(LocalWatchParty provides watchParty, LocalTitlePreloader provides titles, LocalAgeLimit provides ageLimit) {
+    CompositionLocalProvider(
+        LocalWatchParty provides watchParty, LocalTitlePreloader provides titles,
+        LocalAgeLimit provides ageLimit, LocalDownloads provides profileDownloads,
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
         // A rotated phone can be wider than 720dp while still having very little
         // vertical room. Treat only genuinely large windows as the expanded
@@ -1236,7 +1259,11 @@ private fun AppShell(
             )
             return targetVideoId
         }
-        val openContinueWatching: (CatalogItem, String?) -> Unit = { item, videoId ->
+        // A watch party plays the host's source, so its position means the same for everyone.
+        fun playSaved(item: CatalogItem, videoId: String?) =
+            watchParty?.party == null && profileDownloads?.playSaved(item, videoId) == true
+        val openContinueWatching: (CatalogItem, String?) -> Unit = open@{ item, videoId ->
+            if (playSaved(item, videoId)) return@open
             selectedVideoId = beginPlaybackIntent(item, videoId)
             selectedMedia = item
             selectedMediaReturnsToOrigin = true
@@ -1255,7 +1282,8 @@ private fun AppShell(
                 }
             }
         }
-        val openLibraryEntry: (CatalogItem, String?) -> Unit = { item, videoId ->
+        val openLibraryEntry: (CatalogItem, String?) -> Unit = open@{ item, videoId ->
+            if (playSaved(item, videoId)) return@open
             selectedVideoId = beginPlaybackIntent(item, videoId)
             selectedMedia = item
             selectedMediaReturnsToOrigin = true
@@ -1267,7 +1295,7 @@ private fun AppShell(
             selectedMediaReturnsToOrigin = false
             selectedMediaOpenMode = MediaOpenMode.Details
         }
-        val openQueuedItem: (PlaybackQueueItem) -> Unit = { queued ->
+        val openQueuedItem: (PlaybackQueueItem) -> Unit = open@{ queued ->
             val queuedMedia = CatalogItem(
                 id = queued.mediaId,
                 type = queued.mediaType,
@@ -1275,11 +1303,16 @@ private fun AppShell(
                 poster = queued.poster,
                 background = queued.titleBackground,
             )
+            if (playSaved(queuedMedia, queued.videoId)) return@open
             beginPlaybackIntent(queuedMedia, queued.videoId)
             selectedMedia = queuedMedia
             selectedVideoId = queued.videoId
             selectedMediaReturnsToOrigin = false
             selectedMediaOpenMode = MediaOpenMode.Queue
+        }
+        SideEffect {
+            profileDownloads?.onProgressChanged = onPlaybackProgressChanged
+            profileDownloads?.onPlayQueueItem = openQueuedItem
         }
         val restorePlayer: () -> Unit = {
             // Minimizing, or opening another title, closes the details screen that owns source,
@@ -1440,7 +1473,7 @@ private fun AppShell(
                         Spacer(Modifier.height(16.dp))
                         AppDestination.entries.filter(AppDestination::showInNavigation).forEach { destination ->
                             val railSelected = state.destination == destination ||
-                                (state.destination == AppDestination.Calendar && destination == AppDestination.Library)
+                                (state.destination in setOf(AppDestination.Calendar, AppDestination.Downloads) && destination == AppDestination.Library)
                             NavigationRailItem(
                                 selected = railSelected,
                                 onClick = { navigateMain(destination) },
@@ -1579,6 +1612,15 @@ private fun AppShell(
                 onChange = { items -> mutateProfile(ProfileMutation.SetQueue(items)) },
             )
         }
+        profileDownloads?.ResumePrompt()
+        if (confirmingSignOut) AlertDialog(
+            containerColor = Color.Black,
+            onDismissRequest = { confirmingSignOut = false },
+            title = { Text("Sign out?") },
+            text = { Text("Videos this account downloaded will be deleted from this device.") },
+            confirmButton = { TextButton(onClick = { confirmingSignOut = false; signOut() }) { Text("Sign out") } },
+            dismissButton = { TextButton(onClick = { confirmingSignOut = false }) { Text("Cancel") } },
+        )
         watchParty?.let { WatchPartySheet(it, api, account.session.token, inPlayer = playbackSession.state.presentation == PlaybackPresentation.FullScreen) }
         androidx.compose.animation.AnimatedVisibility(
             initialLoading,
@@ -1803,6 +1845,13 @@ private fun DestinationContent(
                     onBack = { dispatch(AppAction.Navigate(AppDestination.Library)) },
                     onBackCancelled = { dispatch(AppAction.Navigate(AppDestination.Calendar)) },
                     onSelect = onSelectMedia,
+                    modifier = tabModifier,
+                )
+                AppDestination.Downloads -> DownloadsScreen(
+                    active = active,
+                    onBack = { dispatch(AppAction.Navigate(AppDestination.Library)) },
+                    onBackCancelled = { dispatch(AppAction.Navigate(AppDestination.Downloads)) },
+                    onOpenTitle = { onSelectMedia(CatalogItem(it.mediaId, it.mediaType, it.name, poster = it.poster), it.videoId) },
                     modifier = tabModifier,
                 )
                 AppDestination.Profile -> ProfileSettingsScreen(
@@ -2216,7 +2265,7 @@ private fun BoxScope.PlaybackSessionHost(
             onNextEpisode = controller::playNext,
             hasEpisodes = request.hasEpisodes,
             onEpisodes = controller::openEpisodes,
-            hasSources = true,
+            hasSources = !request.isDownload,
             onSources = controller::openSources,
             touchGestures = preferences.touchGestures && playbackTransition == null && !controller.partyGuest,
             holdToSpeed = preferences.holdToSpeed && playbackTransition == null && !controller.partyGuest,
@@ -2400,7 +2449,7 @@ private fun BoxScope.PlaybackSessionHost(
                             Text(message, color = Color.White.copy(.72f), style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(onClick = controller::retry) { Text("Retry") }
-                                OutlinedButton(onClick = controller::openSources) { Text("Choose source") }
+                                if (!request.isDownload) OutlinedButton(onClick = controller::openSources) { Text("Choose source") }
                                 val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
                                 if (remaining != null) {
                                     OutlinedButton(onClick = {
@@ -3123,6 +3172,7 @@ private fun AppDestination.icon(selected: Boolean): ImageVector = when (this) {
     AppDestination.Search -> if (selected) Icons.Rounded.Explore else Icons.Outlined.Explore
     AppDestination.Library -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary
     AppDestination.Calendar -> if (selected) Icons.Rounded.CalendarMonth else Icons.Outlined.CalendarMonth
+    AppDestination.Downloads -> if (selected) Icons.Rounded.Download else Icons.Outlined.Download
     AppDestination.Profile -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
     AppDestination.ContinueWatching -> if (selected) Icons.Rounded.History else Icons.Outlined.History
 }

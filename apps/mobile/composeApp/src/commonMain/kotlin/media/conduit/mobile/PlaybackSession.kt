@@ -16,6 +16,7 @@ import media.conduit.mobile.account.PlaybackQueueItem
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.downloads.isDownload
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -322,6 +323,8 @@ class PlaybackSessionController(
 
     fun updateSubtitles(identity: PlaybackIdentity, subtitles: List<SubtitleItem>, resolved: Boolean = true) {
         val request = state.request ?: return
+        // A download brings its own subtitles, which add-ons can't replace without a connection.
+        if (request.isDownload) return
         if (request.identity != identity || (request.subtitles == subtitles && request.subtitlesResolved == resolved)) return
         state = state.copy(request = request.copy(subtitles = subtitles, subtitlesResolved = resolved))
     }

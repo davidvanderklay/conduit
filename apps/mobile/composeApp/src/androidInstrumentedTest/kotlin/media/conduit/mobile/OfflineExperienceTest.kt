@@ -18,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import media.conduit.mobile.account.*
+import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.AndroidSecureStore
 import media.conduit.mobile.foundation.ServerEndpoint
 import org.junit.Rule
@@ -102,6 +103,26 @@ class OfflineExperienceTest {
             compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Home").assertIsSelected()
             compose.onNodeWithText("Offline · showing saved activity").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun downloadsOpenOfflineAndOnlyForTheirProfile() {
+        seedAccount()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val account = profileCacheScope("http://127.0.0.1:18745", "fixture@example.test")
+        val downloads = AndroidDownloads.get(context)
+        downloads.items.value.forEach { downloads.remove(it.id) }
+        listOf("issue45-profile" to "Arrival", "another-profile" to "Private Title").forEach { (profile, name) ->
+            downloads.add(Download(name, account, profile, "movie", "fixture:$name", "fixture:$name", name,
+                PlaybackSource("addon", "url:test", "url"), "https://example.test/video.mp4", state = DownloadState.Done))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Library").performClick()
+            compose.onNodeWithText("Downloads").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete")).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithText("Private Title").assertDoesNotExist()
         }
     }
 
