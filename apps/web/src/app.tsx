@@ -21,6 +21,7 @@ import {
   testConduitServer,
 } from "./lib/server"
 import { loadCatalog, type CatalogItem } from "./lib/core"
+import { clearUnlocked, isLocked, markUnlocked, useUnlocked } from "./lib/profile-lock"
 import { readLastProfileId, rememberLastProfileId } from "./lib/profile-preference"
 import {
   posterCaptionButtonClass,
@@ -31,6 +32,7 @@ import {
 } from "./lib/poster-layout"
 import { collectionFor, loadCollection, withCollections } from "./lib/collections"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
+import { ProfileLockScreen } from "./components/profile-lock-screen"
 import { ProfileSwitcher } from "./components/profile-switcher"
 import { Button } from "./components/ui/button"
 import { Card } from "./components/ui/card"
@@ -727,6 +729,11 @@ function AuthenticatedApp({
     queryFn: () => api<Bootstrap>("/v1/bootstrap"),
   })
   const [activeProfileId, setActiveProfileId] = useState<string | undefined>(readLastProfileId)
+  const unlocked = useUnlocked()
+  const selectProfile = (profileId: string) => {
+    if (profileId !== activeProfileId) clearUnlocked()
+    setActiveProfileId(profileId)
+  }
   const [section, setSection] = useState<AppSection>("home")
   const [searchInput, setSearchInput] = useState("")
   const compactSearchPlaceholder = useMediaQuery("(max-width: 639px)")
@@ -814,10 +821,10 @@ function AuthenticatedApp({
     if (watchPartyInviteToken) setWatchPartyOpen(true)
   }, [watchPartyInviteToken])
 
-  const restorableProfileId =
-    activeProfileId && profiles.some((profile) => profile.id === activeProfileId)
-      ? activeProfileId
-      : profiles[0]?.id
+  const wantedProfile = profiles.find((profile) => profile.id === activeProfileId) ?? profiles[0]
+  const locked = wantedProfile !== undefined && isLocked(wantedProfile, unlocked)
+  // A watch party is only rejoined once the profile is open.
+  const restorableProfileId = locked ? undefined : wantedProfile?.id
 
   useEffect(() => {
     if (!restorableProfileId || watchPartyLaunch) return
@@ -874,9 +881,25 @@ function AuthenticatedApp({
     household.profiles.some((profile) => profile.id === activeProfile.id),
   )!
   const handleSignedOut = () => {
+    clearUnlocked()
     clearDesktopSessionToken()
     clearProgressOutbox(userId)
     queryClient.clear()
+  }
+  const signOut = async () => {
+    const result = await authClient.signOut()
+    if (!result.error) handleSignedOut()
+  }
+  if (locked) {
+    return (
+      <ProfileLockScreen
+        key={activeProfile.id}
+        profile={activeProfile}
+        profiles={profiles}
+        onSelect={selectProfile}
+        onSignOut={signOut}
+      />
+    )
   }
   const navigate = (nextSection: AppSection) => {
     setSection(nextSection)
@@ -972,7 +995,8 @@ function AuthenticatedApp({
               profiles={profiles}
               householdProfiles={activeHousehold.profiles}
               activeProfile={activeProfile}
-              onSelect={setActiveProfileId}
+              hasParentalPin={activeHousehold.hasParentalPin}
+              onSelect={selectProfile}
               onCreate={async (values) => {
                 const result = await api<{ profile: Profile }>(
                   `/v1/households/${activeHousehold.id}/profiles`,
@@ -981,6 +1005,7 @@ function AuthenticatedApp({
                     body: JSON.stringify({
                       name: values.name,
                       isKids: values.isKids,
+                      currentPin: values.currentPin,
                       ...newProfileAddonFields(values.addons, activeHousehold.profiles),
                       ...(values.avatarColor ? { avatarColor: values.avatarColor } : {}),
                       ...(values.avatarUrl ? { avatarUrl: values.avatarUrl } : {}),
@@ -988,14 +1013,12 @@ function AuthenticatedApp({
                   },
                 )
                 await queryClient.invalidateQueries({ queryKey: bootstrapQueryKey(userId) })
-                setActiveProfileId(result.profile.id)
+                selectProfile(result.profile.id)
+                markUnlocked(result.profile)
               }}
               userName={userName}
               onNavigate={navigate}
-              onSignOut={async () => {
-                const result = await authClient.signOut()
-                if (!result.error) handleSignedOut()
-              }}
+              onSignOut={signOut}
             />
             {isOwner && (
               <a
@@ -1025,9 +1048,10 @@ function AuthenticatedApp({
           profile={activeProfile}
           profiles={activeHousehold.profiles}
           householdId={activeHousehold.id}
+          hasParentalPin={activeHousehold.hasParentalPin}
           section={section}
           onNavigate={navigate}
-          onSelectProfile={setActiveProfileId}
+          onSelectProfile={selectProfile}
           onSignedOut={handleSignedOut}
           queueOpen={queueOpen}
           onQueueClose={closeQueue}
@@ -1198,6 +1222,7 @@ function ProfileApp({
   profile,
   profiles,
   householdId,
+  hasParentalPin,
   section,
   onNavigate,
   onSelectProfile,
@@ -1221,6 +1246,7 @@ function ProfileApp({
   profile: Profile
   profiles: Profile[]
   householdId: string
+  hasParentalPin?: boolean
   queueOpen: boolean
   onQueueClose: () => void
   section: AppSection
@@ -1367,6 +1393,7 @@ function ProfileApp({
           profiles={profiles}
           addons={addons.data?.addons}
           householdId={householdId}
+          hasParentalPin={hasParentalPin}
           onSelectProfile={onSelectProfile}
           onNavigate={onNavigate}
           onSignedOut={onSignedOut}

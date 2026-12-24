@@ -371,7 +371,7 @@ private fun TvProfilePicker(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TvAvatar(profile, 80.dp)
-                        Text(profile.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        TvProfileName(profile)
                         if (profile.isKids) Text("Kids", color = TvColors.Muted, style = MaterialTheme.typography.labelSmall)
                     }
                 }

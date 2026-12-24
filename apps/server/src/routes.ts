@@ -10,6 +10,7 @@ import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import { registerIntegrationRoutes } from "./route-modules/integration-routes.js"
 import { registerLibraryRoutes } from "./route-modules/library-routes.js"
 import { registerMigrationRoutes } from "./route-modules/migration-routes.js"
+import { registerPinRoutes } from "./route-modules/pin-routes.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
 import { registerQueueRoutes } from "./route-modules/queue-routes.js"
 import {
@@ -42,6 +43,7 @@ export async function registerRoutes(app: FastifyInstance, context: RouteContext
   registerBootstrapRoutes(app, context)
   registerProfileRoutes(app, context)
   registerCollectionRoutes(app, context)
+  registerPinRoutes(app, context)
   registerMigrationRoutes(app, context)
   registerAddonRoutes(app, context)
   registerLibraryRoutes(app, context)

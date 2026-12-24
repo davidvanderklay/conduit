@@ -86,6 +86,10 @@ import media.conduit.mobile.account.homeRowSettings
 import media.conduit.mobile.account.withCollections
 import media.conduit.mobile.account.newProfileAddonFields
 import media.conduit.mobile.account.ProfileSummary
+import media.conduit.mobile.account.KIDS_DESCRIPTION
+import media.conduit.mobile.account.LocalProfileLocks
+import media.conduit.mobile.account.PIN_LENGTH
+import media.conduit.mobile.account.needsParentalPin
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.ResumeBehavior
 import media.conduit.mobile.foundation.AccentColor
@@ -342,7 +346,7 @@ private fun LazyListScope.profileList(model: TvShellModel, onEdit: (TvProfileDra
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvAvatar(profile, 36.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(profile.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        TvProfileName(profile)
                         Text(
                             listOfNotNull(
                                 if (profile.isKids) "Kids" else null,
@@ -376,6 +380,9 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
         // The draft holds the profile as it was opened; a link or copy changes the one on the server.
         val target = profile?.let { opened -> profiles.firstOrNull { it.id == opened.id } ?: opened }
         var newAddons by remember { mutableStateOf<AddonChoice?>(null) }
+        val locks = LocalProfileLocks.current
+        var parentalPin by remember { mutableStateOf("") }
+        val asksForPin = needsParentalPin(account.bootstrap, target, kids)
         val first = remember { FocusRequester() }
         val saveFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { first.requestFocusWhenReady() }
@@ -383,7 +390,9 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TvSectionLabel(if (profile == null) "Add profile" else "Edit profile", Modifier.padding(top = 12.dp))
             TvTextField(name, { name = it }, "Profile name", Modifier.width(360.dp).focusRequester(first))
-            TvSettingToggle("Kids profile", "Use a child-friendly profile", kids) { kids = it }
+            TvSettingToggle("Kids profile", KIDS_DESCRIPTION, kids) { kids = it }
+            if (asksForPin) TvPinField(parentalPin, "Parental PIN", Modifier.width(360.dp)) { parentalPin = it }
+            TvPinRows(model, target)
             TvAddonSourceRow(model, target, newAddons) { newAddons = it }
             TvSectionLabel("Avatar color", Modifier.padding(top = 6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -420,19 +429,22 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
                                     "Avatar link must begin with http:// or https://"
                                 }
                                 require(name.isNotBlank()) { "Enter a profile name" }
+                                val pin = parentalPin.takeIf { asksForPin }
+                                require(pin == null || pin.length == PIN_LENGTH) { "Enter the parental PIN" }
                                 val cleanColor = color.takeIf { cleanUrl == null }
                                 if (profile == null) {
                                     model.api.createProfile(
                                         endpoint.baseUrl, account.session.token, account.bootstrap.households.first().id,
-                                        name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl,
+                                        name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin,
                                     )
                                 } else {
                                     model.api.updateProfile(
                                         endpoint.baseUrl, account.session.token, profile.id,
-                                        name, kids, cleanColor, cleanUrl,
+                                        name, kids, cleanColor, cleanUrl, pin,
                                     )
                                 }
                             }.onSuccess { saved ->
+                                if (asksForPin || saved.id == model.activeProfile?.id) locks?.markOpen(saved)
                                 model.onProfilesChanged(saved.id)
                                 onDone()
                             }.onFailure { error = it.message ?: "Unable to save profile" }

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm"
 import type { FastifyInstance } from "fastify"
 import { MAX_COLLECTIONS, parseCollection, putCollection } from "../collections.js"
 import { type MediaCollection, profiles } from "../db/schema.js"
+import { loadHousehold } from "../profile-pins.js"
 import type { RouteContext } from "./context.js"
 import { canAccessProfile, requireUser, toProfileSummary } from "./helpers.js"
 
@@ -56,7 +57,7 @@ export function registerCollectionRoutes(app: FastifyInstance, { auth, db }: Rou
       if (!profile) {
         return reply.badRequest(`A profile can have at most ${MAX_COLLECTIONS} collections`)
       }
-      return { profile: toProfileSummary(profile) }
+      return { profile: toProfileSummary(profile, await loadHousehold(db, profile.householdId)) }
     },
   )
 
@@ -71,7 +72,7 @@ export function registerCollectionRoutes(app: FastifyInstance, { auth, db }: Rou
       const profile = await change(profileId, (saved) =>
         saved.filter(({ id }) => id !== collectionId),
       )
-      return { profile: toProfileSummary(profile!) }
+      return { profile: toProfileSummary(profile!, await loadHousehold(db, profile!.householdId)) }
     },
   )
 }

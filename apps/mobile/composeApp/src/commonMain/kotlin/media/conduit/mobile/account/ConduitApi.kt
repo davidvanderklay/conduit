@@ -15,6 +15,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.plugins.timeout
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
@@ -83,6 +85,9 @@ data class ProfileSummary(
     val collections: List<MediaCollection>? = null,
     /** The profile whose add-ons this one uses, null for its own, or [UNSUPPORTED_ADDON_SOURCE]. */
     val addonSourceProfileId: String? = UNSUPPORTED_ADDON_SOURCE,
+    val hasPin: Boolean = false,
+    /** Null when the profile opens without a PIN. Changes whenever a PIN that opens it does. */
+    val lock: String? = null,
 )
 
 @Serializable
@@ -94,7 +99,15 @@ data class HouseholdSummary(
     val name: String,
     val role: String,
     val profiles: List<ProfileSummary>,
+    /** Null when the server has no PINs. */
+    val hasParentalPin: Boolean? = null,
 )
+
+@Serializable
+private data class PinnedHousehold(val profiles: List<ProfileSummary>)
+
+@Serializable
+private data class PinResponse(val household: PinnedHousehold)
 
 @Serializable
 data class AccountUser(val email: String)
@@ -899,7 +912,7 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
 
     suspend fun createProfile(
         baseUrl: String, token: String, householdId: String, name: String,
-        isKids: Boolean, addons: JsonObject, avatarColor: String?, avatarUrl: String?,
+        isKids: Boolean, addons: JsonObject, avatarColor: String?, avatarUrl: String?, parentalPin: String? = null,
     ): ProfileSummary {
         val response = client.post("$baseUrl/v1/households/$householdId/profiles") {
             bearerAuth(token); contentType(ContentType.Application.Json)
@@ -907,25 +920,55 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
                 put("name", name.trim()); put("isKids", isKids); avatarColor?.let { put("avatarColor", it) }
                 avatarUrl?.let { put("avatarUrl", it) }
                 addons.forEach { (key, value) -> put(key, value) }
+                parentalPin?.let { put("currentPin", it) }
             })
         }
-        if (!response.status.isSuccess()) throw ServerRequestException("Profile creation returned HTTP ${response.status.value}", response.status.value)
+        if (!response.status.isSuccess()) throw serverMessage(response, "Profile creation")
         return response.body<ProfileResponse>().profile
     }
 
     suspend fun updateProfile(
         baseUrl: String, token: String, profileId: String, name: String,
-        isKids: Boolean, avatarColor: String?, avatarUrl: String?,
+        isKids: Boolean, avatarColor: String?, avatarUrl: String?, parentalPin: String? = null,
     ): ProfileSummary {
         val response = client.patch("$baseUrl/v1/profiles/$profileId") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
                 put("name", name.trim()); put("isKids", isKids); if (avatarColor == null) put("avatarColor", kotlinx.serialization.json.JsonNull) else put("avatarColor", avatarColor)
                 if (avatarUrl == null) put("avatarUrl", kotlinx.serialization.json.JsonNull) else put("avatarUrl", avatarUrl)
+                parentalPin?.let { put("currentPin", it) }
             })
         }
-        if (!response.status.isSuccess()) throw ServerRequestException("Profile update returned HTTP ${response.status.value}", response.status.value)
+        if (!response.status.isSuccess()) throw serverMessage(response, "Profile update")
         return response.body<ProfileResponse>().profile
+    }
+
+    /** Returns when the server accepted [proof]. */
+    suspend fun unlockProfile(baseUrl: String, token: String, profileId: String, proof: PinProof) {
+        val response = client.post("$baseUrl/v1/profiles/$profileId/unlock") {
+            bearerAuth(token); contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { putProof(proof) })
+        }
+        // Only the server's own answer opens a profile, not a Wi-Fi sign-in page that says 200.
+        if (response.status != HttpStatusCode.NoContent) throw serverMessage(response, "Unlocking")
+    }
+
+    /** Sets the PIN at [path], or removes it with a null [pin]. Returns the household's profiles. */
+    suspend fun savePin(baseUrl: String, token: String, path: String, pin: String?, proof: PinProof): List<ProfileSummary> {
+        val response = client.put("$baseUrl$path") {
+            bearerAuth(token); contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("pin", pin); putProof(proof) })
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "PIN change")
+        return response.body<PinResponse>().household.profiles
+    }
+
+    private fun JsonObjectBuilder.putProof(proof: PinProof) {
+        when (proof) {
+            PinProof.None -> Unit
+            is PinProof.Pin -> put("currentPin", proof.pin)
+            is PinProof.Password -> put("accountPassword", proof.password)
+        }
     }
 
     suspend fun addonCount(baseUrl: String, token: String, profileId: String): Int {

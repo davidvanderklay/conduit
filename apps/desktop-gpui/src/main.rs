@@ -39,6 +39,7 @@ mod opening;
 mod page;
 mod party;
 mod party_dialog;
+mod pin;
 mod player;
 mod posters;
 mod preferences;
@@ -91,6 +92,7 @@ use library::Library;
 use library_page::{LibraryEvent, LibraryPage};
 use party::{Media, Party, PartyEvent};
 use party_dialog::PartyDialog;
+use pin::{LockEvent, LockScreen};
 use player::{Extras, PlayerEvent, PlayerView, Progress};
 use posters::{Collect, OpenTitle, Posters, Start};
 use profiles::{CreateEvent, CreateProfile, MenuEvent, ProfileMenu};
@@ -136,6 +138,8 @@ struct Conduit {
     party_dialog: Option<(Entity<PartyDialog>, Option<FocusHandle>)>,
     /// Opens a profile. Replacing it cancels the previous one.
     connecting: Task<()>,
+    /// The profile that was just added here, which opens without its PIN.
+    added: Option<String>,
     /// Home and Discover show add-ons or rows that have changed since.
     outdated: bool,
     /// The sidebar entry under the mouse, which shows its label.
@@ -148,6 +152,8 @@ enum Page {
     SignIn(Entity<SignIn>),
     /// The account has no profile yet.
     Household(Entity<HouseholdSetup>, Api),
+    /// The profile takes a PIN to open.
+    Locked(Entity<LockScreen>, Api),
     Home(Entity<Home>, Account),
 }
 
@@ -240,6 +246,7 @@ impl Conduit {
             add_to_collection: None,
             party_dialog: None,
             connecting: Task::ready(()),
+            added: None,
             outdated: false,
             hovered: None,
         };
@@ -327,12 +334,47 @@ impl Conduit {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(Some((accounts, profile, addons))) => {
                     profiles::remember(&profile.id);
-                    this.show_home(api, accounts, profile, addons, window, cx);
+                    let added = this.added.take().is_some_and(|id| id == profile.id);
+                    if profile.lock.is_some() && !added {
+                        this.show_lock(api, (accounts, profile, addons), window, cx);
+                    } else {
+                        this.show_home(api, accounts, profile, addons, window, cx);
+                    }
                 }
                 Ok(None) => this.show_household(api, window, cx),
                 Err(error) => this.connect_failed(format!("{error:#}").into(), window, cx),
             });
         });
+    }
+
+    /// Asks for the profile's PIN. Nothing of the profile that was open before stays behind it.
+    fn show_lock(&mut self, api: Api, open: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        let (accounts, profile, _) = open.clone();
+        let page = cx.new(|cx| LockScreen::new(api.clone(), accounts, profile, cx));
+        cx.subscribe_in(&page, window, move |this, _, event, window, cx| {
+            let Page::Locked(_, api) = &this.page else {
+                return;
+            };
+            let api = api.clone();
+            match event {
+                LockEvent::Opened => {
+                    let (accounts, profile, addons) = open.clone();
+                    this.show_home(api, accounts, profile, addons, window, cx);
+                }
+                LockEvent::Select(id) => this.connect(api, Some(id.clone()), window, cx),
+                LockEvent::SignOut => this.sign_out(window, cx),
+            }
+        })
+        .detach();
+        self.details = None;
+        self.queue_panel = None;
+        self.profile_menu = None;
+        self.create_profile = None;
+        self.party_dialog = None;
+        self.section = Section::Home;
+        window.focus(&page.focus_handle(cx), cx);
+        self.page = Page::Locked(page, api);
+        cx.notify();
     }
 
     fn show_household(&mut self, api: Api, window: &mut Window, cx: &mut Context<Self>) {
@@ -512,7 +554,10 @@ impl Conduit {
         self.connecting = cx.spawn_in(window, async move |this, cx| {
             let created = api.create_profile(&household, &values).await;
             let _ = this.update_in(cx, |this, window, cx| match created {
-                Ok(id) => this.connect(api, Some(id), window, cx),
+                Ok(id) => {
+                    this.added = Some(id.clone());
+                    this.connect(api, Some(id), window, cx);
+                }
                 Err(error) => {
                     if let Some(dialog) = &this.create_profile {
                         let error = format!("{error:#}").into();
@@ -687,6 +732,7 @@ impl Conduit {
                 self.set_collections(collections.clone(), cx);
             }
             SettingsEvent::Open(id) => {
+                self.added = Some(id.clone());
                 if let Page::Home(_, account) = &self.page {
                     self.connect(account.api.clone(), Some(id.clone()), window, cx);
                 }
@@ -1250,7 +1296,7 @@ impl Conduit {
     fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let api = match &self.page {
             Page::Home(_, account) => Some(&account.api),
-            Page::Household(_, api) => Some(api),
+            Page::Household(_, api) | Page::Locked(_, api) => Some(api),
             _ => None,
         };
         if let Some(api) = api {
@@ -1588,6 +1634,7 @@ impl Render for Conduit {
                 Page::Loading => div().size_full().bg(theme::background()).into_any_element(),
                 Page::SignIn(form) => form.clone().into_any_element(),
                 Page::Household(page, _) => page.clone().into_any_element(),
+                Page::Locked(page, _) => page.clone().into_any_element(),
                 Page::Home(home, account) => {
                     self.shell(home, account, window, cx).into_any_element()
                 }

@@ -8,6 +8,7 @@ import type { Database } from "../db/index.js"
 import {
   addonInstallations,
   householdMembers,
+  type households,
   profiles,
   rateLimitEntries,
   sessions,
@@ -139,7 +140,9 @@ export async function canAccessProfile(
   return Boolean(row)
 }
 
-export function toProfileSummary(profile: typeof profiles.$inferSelect) {
+type HouseholdPin = Pick<typeof households.$inferSelect, "parentalPinHash" | "parentalPinUpdatedAt">
+
+export function toProfileSummary(profile: typeof profiles.$inferSelect, household: HouseholdPin) {
   return {
     id: profile.id,
     name: profile.name,
@@ -151,7 +154,21 @@ export function toProfileSummary(profile: typeof profiles.$inferSelect) {
     avatarUrl: profile.avatarUrl,
     homeRows: profile.homeRows,
     collections: profile.collections,
+    hasPin: profile.pinHash !== null,
+    lock: profileLock(profile, household),
   }
+}
+
+/**
+ * Null when the profile opens without a PIN. A parental PIN also locks every profile that is not a
+ * kids profile. The value changes with either PIN, so clients ask again after a change.
+ */
+function profileLock(profile: typeof profiles.$inferSelect, household: HouseholdPin) {
+  if (!profile.pinHash && (profile.isKids || !household.parentalPinHash)) return null
+  return [profile, household]
+    .map((row) => ("pinUpdatedAt" in row ? row.pinUpdatedAt : row.parentalPinUpdatedAt))
+    .map((changed) => changed?.getTime() ?? 0)
+    .join(":")
 }
 
 export function normalizeManifestUrl(value: string): string {
