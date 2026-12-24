@@ -789,6 +789,7 @@ private fun LazyListScope.appearanceSettings(model: TvShellModel) {
         }
     }
     item { TvSettingToggle("Ratings on posters", "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { model.onPreferencesChanged(preferences.copy(posterRatings = it)) } }
+    if (tvPlaysTrailers) item { TvSettingToggle("Trailers on Home", "Play a muted YouTube trailer when you stay on a title", preferences.trailers) { model.onPreferencesChanged(preferences.copy(trailers = it)) } }
     item { TvSettingToggle("Reduce animations", "Use simpler transitions and motion", preferences.reduceAnimations) { model.onPreferencesChanged(preferences.copy(reduceAnimations = it)) } }
 }
 

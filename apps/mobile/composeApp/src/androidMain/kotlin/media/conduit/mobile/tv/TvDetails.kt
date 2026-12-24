@@ -184,9 +184,7 @@ internal fun TvDetails(model: TvDetailsModel) {
                             modifier = Modifier.tvRememberFocus(memory, "watched"),
                         )
                     }
-                    val trailerId = meta?.trailerStreams?.firstNotNullOfOrNull { it.youtubeId?.trim()?.takeIf(String::isNotBlank) }
-                        ?: meta?.trailers?.firstNotNullOfOrNull { it.source?.trim()?.takeIf(String::isNotBlank) }
-                    trailerId?.takeIf { id -> id.all { it.isLetterOrDigit() || it == '-' || it == '_' } }?.let { id ->
+                    trailerId(meta)?.let { id ->
                         TvButton(
                             "Trailer",
                             onClick = { uriHandler.openUri("https://www.youtube.com/watch?v=$id") },
