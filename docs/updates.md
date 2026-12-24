@@ -90,7 +90,7 @@ Nightlies use tags such as `desktop/v0.1.5-nightly.20261004.123`.
 
 After a component release succeeds, a reusable workflow commits only that
 component's metadata to the `update-feeds` branch. Clients read public HTTPS feeds
-at `raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/COMPONENT/TRACK`.
+at `raw.githubusercontent.com/conduit-media/conduit/update-feeds/COMPONENT/TRACK`.
 No access token ships in the app. Each component serializes its releases. Bounded
 retries preserve concurrent feed changes from other components, reject older
 candidates, and keep payloads in immutable GitHub releases.

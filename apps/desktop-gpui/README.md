@@ -137,7 +137,7 @@ certificate and notarization.
 ### Updates
 
 `CONDUIT_UPDATE_FEED` is the address of the feed without the track, such as
-`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop`. Without both variables the app
+`https://raw.githubusercontent.com/conduit-media/conduit/update-feeds/desktop`. Without both variables the app
 never looks for updates, so a build from source does not replace itself with a release.
 
 The app checks at the start and every 12 hours, downloads when asked to, and compares the SHA-512 sum. The AppImage

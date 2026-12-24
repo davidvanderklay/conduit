@@ -12,6 +12,6 @@
     </p>
   </description>
   <launchable type="desktop-id">media.conduit.desktop.desktop</launchable>
-  <url type="homepage">https://github.com/davidvanderklay/conduit</url>
+  <url type="homepage">https://github.com/conduit-media/conduit</url>
   <content_rating type="oars-1.1" />
 </component>

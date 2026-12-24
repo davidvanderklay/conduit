@@ -1003,7 +1003,7 @@ private fun LazyListScope.aboutSettings(model: TvShellModel) {
     }
     sectionLabel("Privacy")
     item { TvAboutLine("conduit stores account, profile, library, and viewing data on the server you choose.") }
-    item { TvAboutLine("github.com/davidvanderklay/conduit#data-and-privacy-model") }
+    item { TvAboutLine("github.com/conduit-media/conduit#data-and-privacy-model") }
     sectionLabel("Open source")
     item { TvAboutLine("Contributors are acknowledged through the project repository.") }
     items(licenseNotices(platform.name)) { notice -> TvAboutLine(notice.removePrefix("https://")) }

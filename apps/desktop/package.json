@@ -105,7 +105,7 @@
     "executableName": "conduit",
     "publish": {
       "provider": "generic",
-      "url": "https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop/stable/",
+      "url": "https://raw.githubusercontent.com/conduit-media/conduit/update-feeds/desktop/stable/",
       "channel": "latest"
     }
   },
