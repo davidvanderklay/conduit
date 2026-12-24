@@ -263,6 +263,14 @@ describe("the parental PIN", () => {
     expect((await setParentalPin({ pin: null, currentPin: "2222" })).statusCode).toBe(200)
   })
 
+  it("refuses a PIN it can't check, because the app that sent it opens the profile", async () => {
+    await setPin(kids, { pin: "1111" })
+    // The app that sends this has not heard that the parental PIN is gone.
+    expect((await patch(kids, { isKids: false, currentPin: "0000" })).statusCode).toBe(409)
+    expect(await isKids(kids)).toBe(true)
+    expect((await patch(kids, { isKids: false })).statusCode).toBe(200)
+  })
+
   it("keeps who is a kid through an import", async () => {
     const data = (isKids: boolean) => ({
       format: "conduit-profile",
