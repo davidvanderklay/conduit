@@ -139,5 +139,6 @@ class PlaybackEngineTest {
         assertEquals(8_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Automatic, NativePlaybackEngine.Libmpv))
         assertEquals(8_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Automatic, NativePlaybackEngine.MPVKit))
         assertEquals(8_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Media3, NativePlaybackEngine.Media3))
+        assertEquals(30_000, automaticSourceTimeoutMs(AndroidPlaybackEngine.Media3, NativePlaybackEngine.Media3, torrent = true))
     }
 }

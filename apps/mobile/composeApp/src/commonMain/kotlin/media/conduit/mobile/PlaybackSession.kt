@@ -103,7 +103,7 @@ data class PlaybackSessionState(
     val notice: String? = null,
 ) {
     /** True while a replacement has no source yet, so [request] and [playback] still describe the outgoing title. */
-    private val resolvingReplacement: Boolean
+    internal val resolvingReplacement: Boolean
         get() = transition != null && transition.loadingSessionId != sessionId
 
     /** The title being loaded or played, which the error panel acts on. */
@@ -702,11 +702,18 @@ class PlaybackSessionController(
         state = state.copy(transition = transition.copy(awaitingViewer = awaiting))
     }
 
-    /** Called when a load outlives [PlaybackLoadTimeoutMs]. Ignored once that load has moved on. */
+    /** Whether the title being loaded is a running torrent. */
+    val torrentLoading: Boolean
+        get() = isLoadingTorrent(p2p.activeRequestId, state)
+
+    /** Called when a load outlives [PlaybackLoadTimeoutMs] or [TorrentLoadTimeoutMs]. Ignored once that load has moved on. */
     fun loadTimedOut(attemptId: Long?) {
         if (state.transition?.attemptId != attemptId || state.transition?.awaitingViewer == true) return
         if (state.streamPicker != null || (state.transition == null && state.playback.readyToPresent)) return
-        failLoad("This video took too long to start. Try again or choose another source.")
+        failLoad(
+            if (torrentLoading) "This torrent is slow to start. Try again to keep waiting, or choose another source."
+            else "This video took too long to start. Try again or choose another source.",
+        )
     }
 
     /** Retry from the error panel. A load that never started has no player state worth keeping. */
@@ -714,6 +721,11 @@ class PlaybackSessionController(
         val request = state.request ?: return
         val neverStarted = state.transition != null || !state.started
         val last = state.lastPlayback
+        if (neverStarted && torrentLoading && (state.resolvingReplacement || state.playback.error == null)) {
+            // It still loads behind the panel. A new load would throw away the peers and data it has.
+            state = state.copy(recoveryError = null)
+            return
+        }
         if (!neverStarted && last != null) {
             // Load the source again where it stopped, because the player may have lost that position.
             state = state.copy(
@@ -808,6 +820,13 @@ internal fun sourceSwitchStartPosition(
     } else {
         savedPositionMs
     }
+}
+
+/** A torrent that a new title is replacing does not count, because it is not what loads. */
+internal fun isLoadingTorrent(activeRequestId: String?, state: PlaybackSessionState): Boolean {
+    if (activeRequestId == null) return false
+    val request = state.request ?: return true
+    return (activeRequestId != request.p2pRequestId) == state.resolvingReplacement
 }
 
 internal fun savedStreamStartupStalled(

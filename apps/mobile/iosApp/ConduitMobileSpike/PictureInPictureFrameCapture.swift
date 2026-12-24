@@ -3,8 +3,16 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Metal
+import MetalPerformanceShaders
 
 enum ConduitPictureInPictureCapturePolicy {
+    /// iOS 15 shows 10-bit RGB sample buffers as if they were wide-gamut ones,
+    /// where black is 384 and white is 895. Dark colors turn black and the rest
+    /// look oversaturated, so those frames are converted to 8-bit there.
+    static func capturedFormat(for source: MTLPixelFormat, misreadsTenBit: Bool) -> MTLPixelFormat {
+        source == .bgr10a2Unorm && misreadsTenBit ? .bgra8Unorm : source
+    }
+
     static func isArmed(
         isPriming: Bool,
         isActive: Bool,
@@ -31,6 +39,14 @@ final class ConduitPictureInPictureFrameCapture {
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private var textureCache: CVMetalTextureCache?
+    /// Changes only the pixel format, not the colors.
+    private lazy var formatConversion = MPSImageConversion(
+        device: device,
+        srcAlpha: .alphaIsOne,
+        destAlpha: .alphaIsOne,
+        backgroundColor: nil,
+        conversionInfo: nil
+    )
 
     private let stateLock = NSLock()
     private var pixelBufferPool: CVPixelBufferPool?
@@ -262,7 +278,11 @@ final class ConduitPictureInPictureFrameCapture {
         texture source: MTLTexture,
         presentationID: UInt64
     ) {
-        guard let pixelFormat = Self.pixelBufferFormat(for: source.pixelFormat) else {
+        let capturedFormat = ConduitPictureInPictureCapturePolicy.capturedFormat(
+            for: source.pixelFormat,
+            misreadsTenBit: Self.misreadsTenBit
+        )
+        guard let pixelFormat = Self.pixelBufferFormat(for: capturedFormat) else {
             stateLock.lock()
             let alreadyLogged = loggedUnsupportedFormat
             loggedUnsupportedFormat = true
@@ -284,26 +304,38 @@ final class ConduitPictureInPictureFrameCapture {
                 height: region.size.height,
                 format: pixelFormat
             ),
-            let destination = makeTexture(from: pixelBuffer, pixelFormat: source.pixelFormat),
-            let commandBuffer = commandQueue.makeCommandBuffer(),
-            let blit = commandBuffer.makeBlitCommandEncoder()
+            let destination = makeTexture(from: pixelBuffer, pixelFormat: capturedFormat),
+            let commandBuffer = commandQueue.makeCommandBuffer()
         else {
             completeCapture()
             return
         }
 
-        blit.copy(
-            from: source,
-            sourceSlice: 0,
-            sourceLevel: 0,
-            sourceOrigin: region.origin,
-            sourceSize: region.size,
-            to: destination,
-            destinationSlice: 0,
-            destinationLevel: 0,
-            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
-        )
-        blit.endEncoding()
+        if capturedFormat == source.pixelFormat {
+            guard let blit = commandBuffer.makeBlitCommandEncoder() else {
+                completeCapture()
+                return
+            }
+            blit.copy(
+                from: source,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: region.origin,
+                sourceSize: region.size,
+                to: destination,
+                destinationSlice: 0,
+                destinationLevel: 0,
+                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+            )
+            blit.endEncoding()
+        } else {
+            formatConversion.offset = MPSOffset(x: region.origin.x, y: region.origin.y, z: 0)
+            formatConversion.encode(
+                commandBuffer: commandBuffer,
+                sourceTexture: source,
+                destinationTexture: destination
+            )
+        }
         commandBuffer.addCompletedHandler { [weak self] _ in
             guard let self else { return }
             #if DEBUG
@@ -586,11 +618,14 @@ final class ConduitPictureInPictureFrameCapture {
     private func makeTexture(from pixelBuffer: CVPixelBuffer, pixelFormat: MTLPixelFormat) -> MTLTexture? {
         guard let textureCache else { return nil }
         var cvTexture: CVMetalTexture?
+        // The format conversion writes from a shader, which textures from the cache do not allow by default.
+        let usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+        let attributes = [kCVMetalTextureUsage: usage.rawValue] as CFDictionary
         let status = CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault,
             textureCache,
             pixelBuffer,
-            nil,
+            Self.misreadsTenBit ? attributes : nil,
             pixelFormat,
             CVPixelBufferGetWidth(pixelBuffer),
             CVPixelBufferGetHeight(pixelBuffer),
@@ -631,6 +666,11 @@ final class ConduitPictureInPictureFrameCapture {
             .shouldPropagate
         )
     }
+
+    private static let misreadsTenBit: Bool = {
+        if #available(iOS 16.0, *) { return false }
+        return true
+    }()
 
     private static func pixelBufferFormat(for format: MTLPixelFormat) -> OSType? {
         switch format {
