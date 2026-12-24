@@ -70,6 +70,8 @@ class DownloadsTest {
         val offline: suspend (List<RatedTitle>) -> List<Certification> = { error("offline") }
         assertEquals(listOf("tt1", "tt2"), visible(limit(14, offline)), "an unknown rating is never allowed")
         assertEquals(listOf("tt1"), visible(limit(10, offline)), "a lower limit counts right away")
+        // What is playing stops without waiting for the server, but only when its rating is known to be too high.
+        assertEquals(listOf("tt2"), downloads.items.value.filter { limit(10, offline).refuses(it.rated()) }.map(Download::id))
 
         // The server's answer wins, and is kept for the next time without a connection.
         val answers = mapOf("tt1" to "R", "tt2" to "PG", "tt3" to "G")

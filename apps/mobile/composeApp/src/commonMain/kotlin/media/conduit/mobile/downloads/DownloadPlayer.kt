@@ -83,6 +83,7 @@ internal class ProfileDownloads(
     @Composable
     fun ResumePrompt() {
         val (download, position) = asking ?: return
+        if (ageLimit?.allows(download.rated()) == false) return
         PlaybackResumeDialog(
             positionMs = position,
             onResume = { asking = null; start(download, position) },

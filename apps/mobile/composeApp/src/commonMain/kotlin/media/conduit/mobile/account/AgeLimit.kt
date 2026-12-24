@@ -98,6 +98,9 @@ internal class AgeLimit(
 
     fun allows(title: RatedTitle): Boolean = title.key.let { answers[it] ?: downloaded[it] ?: (it in saved) }
 
+    /** Whether the title is known to be above the limit, so that there is nothing to wait for. */
+    fun refuses(title: RatedTitle): Boolean = title.key.let { answers[it] ?: downloaded[it] } == false
+
     /** Null when the title has no rating, or was not checked yet. */
     fun rating(title: RatedTitle): String? = ratings[title.key]
 
@@ -129,7 +132,9 @@ internal class AgeLimit(
     private suspend fun ask(titles: List<RatedTitle>): Boolean {
         val certifications = coroutineScope { titles.chunked(MAX_TITLES).map { async { lookUp(it) } }.awaitAll().flatten() }
         if (certifications.isEmpty()) return false
-        answers = answers + withContext(Dispatchers.Default) { allowed(certifications) }
+        val checked = withContext(Dispatchers.Default) { allowed(certifications) }
+        // Another check may have finished meanwhile.
+        answers = answers + checked
         ratings = ratings + certifications.byTitle()
         onRated(certifications)
         val current = answers

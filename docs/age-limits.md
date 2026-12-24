@@ -50,7 +50,8 @@ were allowed, so those stay visible offline.
 A [download](mobile-development.md) keeps its rating on the device. Offline, the
 profile's current limit is held against that rating, so a title that fits still
 plays, and one above a lowered limit is hidden. A download without a known rating
-stays hidden until the server can be asked.
+stays hidden until the server can be asked, unless the profile was allowed to see
+the title under the same limit before.
 
 ## Who can change it
 
