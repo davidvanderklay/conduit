@@ -4210,7 +4210,7 @@ internal fun ProfileSettingsScreen(
         }
         item {
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth().height(48.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = .14f))) { Text("Sign out") }
+                ConduitButton(DialogAction("Sign out", onClick = onSignOut), Modifier.fillMaxWidth())
                 Text("${platform.name} ${platform.version} · ${profileSync.snapshot?.addons?.size ?: 0} add-ons", modifier = Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -4363,7 +4363,7 @@ private fun AccountSettingsScreen(state: AppState, account: AccountStatus.Signed
             SettingsAction("Generate new recovery codes", "Old unused codes will stop working") { scope.launch { runCatching { api.generateRecoveryCodes(state.endpoint!!.baseUrl, account.session.token) }.onSuccess { recoveryCodes = it }.onFailure { message = it.message } } }
         }
         message?.let { Text(it, color = if (it.contains("disabled")) Color(0xFF34D399) else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp)) }
-        OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Icon(Icons.Rounded.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out") }
+        ConduitButton(DialogAction("Sign out", icon = Icons.Rounded.Logout, destructive = true, onClick = onSignOut), Modifier.fillMaxWidth())
     }
     if (changingPassword) ConduitDialog(
         if (methods?.passwordEnabled == true) "Change password" else "Enable password",
@@ -4480,11 +4480,11 @@ private fun HomeRowsSettingsScreen(
 
     SettingsPage("Home rows", onBack, modifier) {
         SettingsGroup("Home rows", divided = false) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("$shown of ${rows.size} shown", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { rows = rows.map { it.copy(enabled = true) } }, enabled = shown < rows.size) { Text("Show all") }
-                TextButton(onClick = { rows = rows.map { it.copy(enabled = false) } }, enabled = shown > 0) { Text("Hide all") }
-                TextButton(onClick = { rows = arrangeHomeRows(addons) }) { Text("Reset") }
+            Text("$shown of ${rows.size} shown", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConduitButton(DialogAction("Show all", enabled = shown < rows.size) { rows = rows.map { it.copy(enabled = true) } }, Modifier.weight(1f))
+                ConduitButton(DialogAction("Hide all", enabled = shown > 0) { rows = rows.map { it.copy(enabled = false) } }, Modifier.weight(1f))
+                ConduitButton(DialogAction("Reset") { rows = arrangeHomeRows(addons) }, Modifier.weight(1f))
             }
             if (rows.isEmpty()) Text("No enabled add-on offers home catalogs.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
             LookaheadScope { Column { rows.forEachIndexed { index, row -> key(row.key) {
@@ -4496,15 +4496,15 @@ private fun HomeRowsSettingsScreen(
                         Text(row.title, fontWeight = FontWeight.Medium, color = if (row.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (row.title == row.defaultTitle) row.addonName else "${row.addonName} · ${row.defaultTitle}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Switch(checked = row.enabled, onCheckedChange = { enabled -> rows = rows.map { if (it.key == row.key) it.copy(enabled = enabled) else it } })
+                    ConduitSwitch(checked = row.enabled, onCheckedChange = { enabled -> rows = rows.map { if (it.key == row.key) it.copy(enabled = enabled) else it } })
                 }
             } } } }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = {
-                val endpoint = state.endpoint ?: return@Button
-                val profileId = profile?.id ?: return@Button
+        ConduitButton(
+            DialogAction("Save", enabled = dirty, busy = saving) {
+                val endpoint = state.endpoint ?: return@DialogAction
+                val profileId = profile?.id ?: return@DialogAction
                 scope.launch {
                     saving = true
                     error = null
@@ -4514,9 +4514,8 @@ private fun HomeRowsSettingsScreen(
                     saving = false
                 }
             },
-            enabled = dirty && !saving,
-            modifier = Modifier.fillMaxWidth().height(PrimaryButtonHeight),
-        ) { if (saving) LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Save") }
+            Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+        )
     }
     renaming?.let { target ->
         var title by remember(target.key) { mutableStateOf(target.title) }
