@@ -2,7 +2,6 @@ package media.conduit.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,9 +20,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -120,7 +117,10 @@ internal fun ConduitProgress(progress: () -> Float, modifier: Modifier = Modifie
         drawStopIndicator = {},
     )
 
-/** A text field with its [label] above it, where it stays while you type. */
+/** The sign-in fields' gray on a page, and still visible on a settings card, which has that gray itself. */
+private val FieldFill = Color.White.copy(alpha = .065f)
+
+/** The solid text field of the sign-in screen, with its [label] inside. */
 @Composable
 internal fun ConduitField(
     value: String,
@@ -136,35 +136,27 @@ internal fun ConduitField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     trailing: (@Composable () -> Unit)? = null,
-) {
-    val colors = MaterialTheme.colorScheme
-    Column(modifier) {
-        // Screen readers get the label from the field.
-        if (showLabel) Text(label, Modifier.padding(bottom = 6.dp).clearAndSetSemantics { }, color = SoftText, style = CreditTextStyle, fontWeight = FontWeight.Medium)
-        OutlinedTextField(
-            value, onValueChange,
-            Modifier.fillMaxWidth().semantics {
-                contentDescription = label
-                // What password managers fill in.
-                contentType?.let { this.contentType = it }
-            },
-            placeholder = placeholder?.let { { Text(it, maxLines = 1) } },
-            supportingText = note?.let { { Text(it) } },
-            isError = isError,
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            visualTransformation = visualTransformation,
-            keyboardOptions = keyboardOptions,
-            keyboardActions = keyboardActions,
-            trailingIcon = trailing,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.surfaceContainerLow,
-                unfocusedContainerColor = colors.surfaceContainerLow,
-                errorContainerColor = colors.surfaceContainerLow,
-                unfocusedBorderColor = colors.outlineVariant,
-                focusedPlaceholderColor = TertiaryText,
-                unfocusedPlaceholderColor = TertiaryText,
-            ),
-        )
-    }
-}
+) = TextField(
+    value, onValueChange,
+    modifier.semantics {
+        if (!showLabel) contentDescription = label
+        // What password managers fill in.
+        contentType?.let { this.contentType = it }
+    },
+    label = if (showLabel) { { Text(label) } } else null,
+    placeholder = placeholder?.let { { Text(it, maxLines = 1) } },
+    supportingText = note?.let { { Text(it) } },
+    isError = isError,
+    singleLine = true,
+    shape = RoundedCornerShape(12.dp),
+    visualTransformation = visualTransformation,
+    keyboardOptions = keyboardOptions,
+    keyboardActions = keyboardActions,
+    trailingIcon = trailing,
+    colors = conduitFilledFieldColors().copy(
+        focusedContainerColor = FieldFill,
+        unfocusedContainerColor = FieldFill,
+        errorContainerColor = FieldFill,
+        errorIndicatorColor = Color.Transparent,
+    ),
+)
