@@ -52,7 +52,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import media.conduit.mobile.ContinueWatchingCard
 import media.conduit.mobile.ContinueWatchingEntry
+import media.conduit.mobile.CHECKED_PER_HOME_ROW
 import media.conduit.mobile.KeepHomeAtTop
+import media.conduit.mobile.rememberAllowedRows
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
 import media.conduit.mobile.MediaActionTarget
@@ -119,7 +121,9 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     val loadedContinueWatching =
         rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)
     val continueWatching = loadedContinueWatching.orEmpty()
-    val catalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
+    val loadedCatalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
+    val allowed = rememberAllowedRows(loadedCatalogs, CHECKED_PER_HOME_ROW)
+    val catalogs = allowed.items
     val posterWatches = rememberPosterWatches(remember(catalogs) { catalogs.flatMap { it.items } }, sync.snapshot, metadataCache)
     val hasRows = continueWatching.isNotEmpty() || catalogs.isNotEmpty()
     // Focus waits until Continue Watching is known, because that row comes first.
@@ -226,7 +230,8 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                 }
                 if (!loading && sync.snapshot != null && result != null && loadedContinueWatching != null && !hasRows && catalogError == null) {
                     item(key = "empty") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (loadedCatalogs.isNotEmpty()) TvEmptyState(allowed.notice)
+                        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Your home is ready", color = Color.White, style = MaterialTheme.typography.titleLarge)
                             Text("Install or enable an add-on with catalogs in Settings to begin browsing.", color = TvColors.Muted)
                         }

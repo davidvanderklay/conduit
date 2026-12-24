@@ -15,7 +15,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 const val PIN_LENGTH = 4
-const val KIDS_DESCRIPTION = "Labels a child's profile. It does not hide any titles yet."
+const val KIDS_DESCRIPTION = "Marks a child's profile."
 const val NO_PASSWORD_HINT = "If your account has no password, sign out, sign in again, and leave this empty."
 
 /** Shows that a change is allowed. */
@@ -151,7 +151,7 @@ internal fun pinTargets(bootstrap: BootstrapResponse, profile: ProfileSummary?):
         },
         PinTarget(
             title = "Parental PIN",
-            description = "Opens every profile and locks the ones that are not for kids. Changing whether a profile is for kids takes it too.",
+            description = "Opens every profile, and locks those that are not for kids and have no age limit. Adding a profile or changing its limit takes it too.",
             path = "/v1/households/${household.id}/parental-pin",
             profileId = null,
             exists = hasParentalPin,
@@ -165,8 +165,8 @@ internal fun pinTargets(bootstrap: BootstrapResponse, profile: ProfileSummary?):
 internal fun BootstrapResponse.householdOf(profile: ProfileSummary?): HouseholdSummary =
     households.firstOrNull { household -> household.profiles.any { it.id == profile?.id } } ?: households.first()
 
-/** Whether saving takes the parental PIN: it guards which profiles are for kids, and adding one that is not. */
-internal fun needsParentalPin(bootstrap: BootstrapResponse, profile: ProfileSummary?, kids: Boolean): Boolean =
-    kids != (profile?.isKids ?: true) && bootstrap.householdOf(profile).hasParentalPin == true
+/** Whether saving takes the parental PIN: it guards adding a profile, which ones are for kids, and age limits. */
+internal fun needsParentalPin(bootstrap: BootstrapResponse, profile: ProfileSummary?, kids: Boolean, limitChanged: Boolean = false): Boolean =
+    (limitChanged || kids != profile?.isKids) && bootstrap.householdOf(profile).hasParentalPin == true
 
 internal fun pinDigits(text: String): String = text.filter { it in '0'..'9' }.take(PIN_LENGTH)

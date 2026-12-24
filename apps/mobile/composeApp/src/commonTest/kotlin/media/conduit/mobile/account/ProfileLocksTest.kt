@@ -105,7 +105,8 @@ class ProfileLocksTest {
         assertTrue(pinTargets(bootstrap(true), kid).all { it.asksForPin && !it.needsPassword })
         assertTrue(needsParentalPin(bootstrap(true), kid, kids = false))
         assertTrue(needsParentalPin(bootstrap(true), null, kids = false))
-        assertFalse(needsParentalPin(bootstrap(true), null, kids = true))
+        assertTrue(needsParentalPin(bootstrap(true), null, kids = true))
+        assertTrue(needsParentalPin(bootstrap(true), kid, kids = true, limitChanged = true))
         assertFalse(needsParentalPin(bootstrap(true), parent, kids = false))
         // Marking a profile for kids would take the parental PIN's lock off it.
         assertTrue(needsParentalPin(bootstrap(true), parent, kids = true))

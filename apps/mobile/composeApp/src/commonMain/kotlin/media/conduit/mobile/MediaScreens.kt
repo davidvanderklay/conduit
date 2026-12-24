@@ -145,7 +145,8 @@ internal fun MobileLibraryScreen(
     var sort by remember { mutableStateOf(LibrarySort.LastWatched) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
-    val filteredItems = snapshot?.library.orEmpty().filter { filter == "all" || it.type == filter }
+    val allowed = rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated)
+    val filteredItems = allowed.items.filter { filter == "all" || it.type == filter }
     val statusSort = sort == LibrarySort.Watched || sort == LibrarySort.NotWatched
     val statusKey = if (statusSort) {
         filteredItems.joinToString(prefix = sort.name, separator = "|") { "${it.type}:${it.id}:${it.updatedAt}" }
@@ -166,7 +167,7 @@ internal fun MobileLibraryScreen(
     val loadingStatus = statusKey != null && preparedStatusKey != statusKey
     // This tab stays composed behind Home, so ordering runs off the UI thread. Null until the first order is ready.
     var items by remember(snapshot?.profileId) { mutableStateOf<List<LibraryItemSummary>?>(null) }
-    LaunchedEffect(snapshot?.progressIndex, filter, sort, metadataCache) {
+    LaunchedEffect(snapshot?.progressIndex, allowed.items, filter, sort, metadataCache) {
         val history = snapshot?.progressIndex ?: return@LaunchedEffect
         // Only the watched sorts read episode lists.
         snapshotFlow { if (statusSort) metadataCache.loaded else emptyMap() }.collect { metadata ->
@@ -227,7 +228,7 @@ internal fun MobileLibraryScreen(
             Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { LoadingIndicator() }
         } else if (ordered.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(top = emptyTop).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.library_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (allowed.items.size < snapshot.library.size) allowed.notice else stringResource(Res.string.library_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyVerticalGrid(
@@ -483,7 +484,11 @@ internal fun SearchDiscoverScreen(
     var hasMore by remember(pages) { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
-    val shownItems = if (query.isBlank()) discoverItems else remember(results) { results.flatMap { it.items } }
+    val discovered = rememberAllowed(discoverItems, CatalogItem::rated)
+    val paging = rememberAgePaging(pages, discovered.items.size)
+    val holdPaging = discovered.limited && (discovered.checking || paging.paused)
+    val found = rememberAllowedRows(results)
+    val shownItems = if (query.isBlank()) discovered.items else remember(found.items) { found.items.flatMap { it.items } }
     val posterWatches = rememberPosterWatches(shownItems, snapshot, metadataCache)
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     LaunchedEffect(normalizedSelection) {
@@ -565,7 +570,7 @@ internal fun SearchDiscoverScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    items(discoverItems, key = { "${it.type}:${it.id}" }) { item ->
+                    items(discovered.items, key = { "${it.type}:${it.id}" }) { item ->
                         RichPosterCard(
                             item = item,
                             caption = item.releaseInfo ?: typeLabel(item.type),
@@ -577,10 +582,11 @@ internal fun SearchDiscoverScreen(
                     }
                     if (hasMore) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            LaunchedEffect(discoverItems.size, pages) {
-                                if (pages == null) return@LaunchedEffect
+                            LaunchedEffect(discoverItems.size, pages, holdPaging) {
+                                if (pages == null || holdPaging) return@LaunchedEffect
                                 try {
                                     discoverItems = discoverItems + pages.load()
+                                    paging.loadedPage()
                                     hasMore = pages.hasMore
                                 } catch (cause: Exception) {
                                     // A search or another catalog took over. This page loads again when the grid is back.
@@ -588,8 +594,13 @@ internal fun SearchDiscoverScreen(
                                     hasMore = false
                                 }
                             }
-                            Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(22.dp)) }
+                            Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
+                                if (holdPaging && !discovered.checking) TextButton(onClick = paging::lookFurther) { Text("Look further") }
+                                else LoadingIndicator(Modifier.size(22.dp))
+                            }
                         }
+                    } else if (discovered.items.isEmpty()) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { EmptyBrowseState(discovered.notice) }
                     }
                 }
             }
@@ -607,13 +618,15 @@ internal fun SearchDiscoverScreen(
                         LoadingIndicator()
                     }
                 }
-                if (!searchLoading && results.isEmpty()) item { EmptyBrowseState("No results for “$query”.") }
+                if (!searchLoading && found.items.isEmpty()) item {
+                    EmptyBrowseState(if (results.isEmpty()) "No results for “$query”." else found.notice)
+                }
                 // Name the source add-on only when results come from more than one, and title groups by media
                 // type ("Movies") unless two groups share a type, so they read as results, not browsing shelves.
-                val multipleSources = results.mapNotNullTo(mutableSetOf()) { it.source }.size > 1
-                val typeTitles = results.map { it.title.substringAfterLast(" · ") }
+                val multipleSources = found.items.mapNotNullTo(mutableSetOf()) { it.source }.size > 1
+                val typeTitles = found.items.map { it.title.substringAfterLast(" · ") }
                 val ambiguousTypes = typeTitles.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
-                results.forEach { catalog ->
+                found.items.forEach { catalog ->
                     item(key = "search-rail-${catalog.key}-$query") {
                       Shelf(catalog.title.substringAfterLast(" · ").takeUnless { it in ambiguousTypes } ?: catalog.title, source = catalog.source?.takeIf { multipleSources }) {
                         LazyRow(contentPadding = PaddingValues(horizontal = PageGutter), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -4830,7 +4843,9 @@ private fun WatchHistoryScreen(
     onRetry: () -> Unit,
 ) {
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
-    val history = progressHistoryForDisplay(snapshot?.history.orEmpty())
+    val watched = snapshot?.history.orEmpty()
+    val allowed = rememberAllowed(watched, ProgressSummary::rated)
+    val history = progressHistoryForDisplay(allowed.items)
     val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
     Column(modifier.fillMaxSize()) {
         ProfileHeader(stringResource(Res.string.history_title), onBack)
@@ -4838,7 +4853,7 @@ private fun WatchHistoryScreen(
         when {
             snapshot == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
             history.isEmpty() -> Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(stringResource(Res.string.history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (watched.isEmpty()) stringResource(Res.string.history_empty) else allowed.notice, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             else -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(170.dp),
@@ -4981,7 +4996,7 @@ private fun ProfileSwitcherScreen(profiles: List<ProfileSummary>, active: Profil
 
 @Composable
 private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary?, api: ConduitApi, state: AppState, account: AccountStatus.SignedIn, onBack: () -> Unit, onSaved: (String?) -> Unit, onProfileDataChanged: () -> Unit, modifier: Modifier) {
-    val scope = rememberCoroutineScope(); var name by remember { mutableStateOf(profile?.name.orEmpty()) }; var kids by remember { mutableStateOf(profile?.isKids ?: false) }; var color by remember { mutableStateOf(profile?.avatarColor ?: "#FFC107") }; var url by remember { mutableStateOf(profile?.avatarUrl.orEmpty()) }; var avatarMode by remember { mutableStateOf(if (profile?.avatarUrl.isNullOrBlank()) "color" else "image") }; var saving by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope(); var name by remember { mutableStateOf(profile?.name.orEmpty()) }; var kids by remember { mutableStateOf(profile?.isKids ?: false) }; var ageLimit by remember { mutableStateOf(profile?.ratingLimit) }; var color by remember { mutableStateOf(profile?.avatarColor ?: "#FFC107") }; var url by remember { mutableStateOf(profile?.avatarUrl.orEmpty()) }; var avatarMode by remember { mutableStateOf(if (profile?.avatarUrl.isNullOrBlank()) "color" else "image") }; var saving by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
     val colors = listOf("#FFC107", "#FF8F00", "#E53935", "#8E24AA", "#3949AB", "#039BE5", "#00897B", "#43A047")
     val profiles = account.bootstrap.addonProfiles(profile)
     // The route holds the profile as it was opened; a link or copy changes the one on the server.
@@ -4989,7 +5004,8 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
     var newAddons by remember { mutableStateOf<AddonChoice?>(null) }
     val locks = LocalProfileLocks.current
     var parentalPin by remember { mutableStateOf("") }
-    val asksForPin = needsParentalPin(account.bootstrap, target, kids)
+    val limitFields = ratingLimitFields(account.bootstrap, target, kids, ageLimit)
+    val asksForPin = needsParentalPin(account.bootstrap, target, kids, limitFields.isNotEmpty())
     val preview = ProfileSummary(profile?.id ?: "new", name.ifBlank { "P" }, kids, false, color.takeIf { avatarMode == "color" }, url.trim().ifBlank { null }.takeIf { avatarMode == "image" })
     Column(modifier.fillMaxSize()) {
         ProfileHeader(if (profile == null) "Add Profile" else "Edit Profile", onBack)
@@ -4997,7 +5013,8 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
         item { Column(Modifier.padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) { ProfileAvatar(preview, 104); Spacer(Modifier.height(10.dp)); Text(name.ifBlank { "New profile" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } }
         item { Card(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             OutlinedTextField(name, { name = it }, label = { Text("Profile name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Kids profile", fontWeight = FontWeight.Medium); Text(KIDS_DESCRIPTION, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Switch(kids, { kids = it }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Kids profile", fontWeight = FontWeight.Medium); Text(KIDS_DESCRIPTION, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Switch(kids, { kids = it; ageLimit = limitForKids(it) }) }
+            AgeLimitField(ageLimit, kids, account.bootstrap.canLimitRatings()) { ageLimit = it }
             if (asksForPin) PinField(parentalPin, "Parental PIN", Modifier.fillMaxWidth()) { parentalPin = it }
             AddonSourceRow(target, profiles, newAddons, api, requireNotNull(state.endpoint).baseUrl, account.session.token) { choice ->
                 if (target == null) newAddons = choice
@@ -5007,7 +5024,7 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
         item { Card(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { Text("Avatar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(selected = avatarMode == "color", onClick = { avatarMode = "color" }, label = { Text("Profile color") }); FilterChip(selected = avatarMode == "image", onClick = { avatarMode = "image" }, label = { Text("Custom image") }) }; if (avatarMode == "color") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { colors.forEach { option -> Surface(shape = CircleShape, color = profileColor(option), border = if (color.equals(option, ignoreCase = true)) BorderStroke(3.dp, Color.White) else null, modifier = Modifier.size(32.dp).clickable { color = option }) {} } }; CustomProfileColorPicker(color = color, onColorChange = { color = it }) } else { Text("Enter an HTTP or HTTPS image link.", color = MaterialTheme.colorScheme.onSurfaceVariant); OutlinedTextField(url, { url = it }, placeholder = { Text("https://example.com/avatar.png") }, singleLine = true, modifier = Modifier.fillMaxWidth()) } } } }
         item { PinSettingsCard(account, target, active?.id, api, { onSaved(null) }, Modifier.padding(horizontal = 10.dp)) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 18.dp)) } }
-        item { Button(onClick = { scope.launch { saving = true; error = null; runCatching { val endpoint = requireNotNull(state.endpoint); val pin = parentalPin.takeIf { asksForPin }; require(pin == null || pin.length == PIN_LENGTH) { "Enter the parental PIN" }; val cleanUrl = url.trim().ifBlank { null }.takeIf { avatarMode == "image" }; val cleanColor = color.takeIf { avatarMode == "color" }; require(cleanUrl == null || cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Avatar URL must begin with http:// or https://" }; require(avatarMode != "image" || cleanUrl != null) { "Enter a custom image URL" }; require(name.isNotBlank()) { "Enter a profile name" }; if (profile == null) { val household = account.bootstrap.households.first(); api.createProfile(endpoint.baseUrl, account.session.token, household.id, name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin) } else api.updateProfile(endpoint.baseUrl, account.session.token, profile.id, name, kids, cleanColor, cleanUrl, pin) }.onSuccess { if (asksForPin) locks?.markOpen(it); onSaved(it.id); onBack() }.onFailure { error = it.message ?: "Unable to save profile" }; saving = false } }, enabled = !saving, modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(PrimaryButtonHeight)) { if (saving) LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (profile == null) "Create profile" else "Save changes") } }
+        item { Button(onClick = { scope.launch { saving = true; error = null; runCatching { val endpoint = requireNotNull(state.endpoint); val pin = parentalPin.takeIf { asksForPin }; require(pin == null || pin.length == PIN_LENGTH) { "Enter the parental PIN" }; val cleanUrl = url.trim().ifBlank { null }.takeIf { avatarMode == "image" }; val cleanColor = color.takeIf { avatarMode == "color" }; require(cleanUrl == null || cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Avatar URL must begin with http:// or https://" }; require(avatarMode != "image" || cleanUrl != null) { "Enter a custom image URL" }; require(name.isNotBlank()) { "Enter a profile name" }; if (profile == null) { val household = account.bootstrap.households.first(); api.createProfile(endpoint.baseUrl, account.session.token, household.id, name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin, limitFields) } else api.updateProfile(endpoint.baseUrl, account.session.token, profile.id, name, kids, cleanColor, cleanUrl, pin, limitFields) }.onSuccess { if (asksForPin) locks?.markOpen(it); onSaved(it.id); onBack() }.onFailure { error = it.message ?: "Unable to save profile" }; saving = false } }, enabled = !saving, modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(PrimaryButtonHeight)) { if (saving) LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (profile == null) "Create profile" else "Save changes") } }
         }
     }
 }

@@ -39,10 +39,13 @@ import kotlinx.coroutines.launch
 import media.conduit.mobile.MobileCalendarRelease
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.TvShellModel
+import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.asCatalogItem
 import media.conduit.mobile.buildMobileCalendarReleases
 import media.conduit.mobile.foundation.AppAction
 import media.conduit.mobile.foundation.AppDestination
+import media.conduit.mobile.rated
+import media.conduit.mobile.rememberAllowed
 import media.conduit.mobile.rememberWatchMetadataCache
 import media.conduit.mobile.requestFocusWhenReady
 
@@ -54,11 +57,12 @@ private const val RecentDays = 14L
 internal fun TvCalendar(model: TvShellModel, memory: TvFocusMemory, active: Boolean) {
     val snapshot = model.sync.snapshot
     val metadataCache = rememberWatchMetadataCache(model.api, snapshot?.addons.orEmpty())
+    val library = rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated).items
     var releases by remember(snapshot?.profileId) { mutableStateOf<List<MobileCalendarRelease>?>(null) }
     val today = remember { LocalDate.now() }
     PlatformBackHandler(enabled = active, onBack = { model.dispatch(AppAction.Navigate(AppDestination.Library)) })
-    LaunchedEffect(snapshot?.library, metadataCache) {
-        val library = snapshot?.library ?: return@LaunchedEffect
+    LaunchedEffect(snapshot == null, library, metadataCache) {
+        if (snapshot == null) return@LaunchedEffect
         coroutineScope { library.forEach { launch { metadataCache.load(it.asCatalogItem(), includeMovies = true) } } }
         val earliest = today.minusDays(RecentDays).toString()
         releases = buildMobileCalendarReleases(

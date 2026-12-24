@@ -190,6 +190,18 @@ class ProfileSyncRepository(
         }
     }
 
+    fun cachedAgeLimit(profileId: String): SavedAgeLimit? = secureStore.get(ageLimitKey(profileId))
+        ?.let { runCatching { json.decodeFromString<SavedAgeLimit>(it) }.getOrNull() }
+
+    /** Best effort, like [save]. */
+    fun saveAgeLimit(profileId: String, limit: SavedAgeLimit) {
+        try {
+            secureStore.put(ageLimitKey(profileId), json.encodeToString(limit))
+        } catch (cause: Exception) {
+            logFailure("age-limit", cause)
+        }
+    }
+
     private fun logFailure(phase: String, cause: Throwable) {
         // Other messages can quote response bodies, which hold private add-on URLs.
         val detail = when (cause) {
@@ -213,9 +225,11 @@ class ProfileSyncRepository(
         secureStore.remove(cacheKey(profileId))
         secureStore.remove(timestampKey(profileId))
         secureStore.remove(homeKey(profileId))
+        secureStore.remove(ageLimitKey(profileId))
         clearPendingQueue(profileId)
     }
 
+    private fun ageLimitKey(profileId: String) = "profile.age-limit.v1.${scope.length}:$scope.$profileId"
     private fun homeKey(profileId: String) = "profile.home.v1.${scope.length}:$scope.$profileId"
     private fun cacheKey(profileId: String) = "profile.snapshot.v2.${scope.length}:$scope.$profileId"
     private fun timestampKey(profileId: String) = "profile.snapshot.time.v1.${scope.length}:$scope.$profileId"

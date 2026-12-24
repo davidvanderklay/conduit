@@ -68,6 +68,8 @@ import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.CatalogPages
 import media.conduit.mobile.account.HomeCatalog
+import media.conduit.mobile.account.LibraryItemSummary
+import media.conduit.mobile.account.ProgressSummary
 import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
 import media.conduit.mobile.account.withCollections
@@ -80,6 +82,10 @@ import media.conduit.mobile.latestUnfinishedProgress
 import media.conduit.mobile.orderLibraryItems
 import media.conduit.mobile.progressEpisodeUiKey
 import media.conduit.mobile.progressHistoryForDisplay
+import media.conduit.mobile.rated
+import media.conduit.mobile.rememberAgePaging
+import media.conduit.mobile.rememberAllowed
+import media.conduit.mobile.rememberAllowedRows
 import media.conduit.mobile.rememberPosterWatches
 import media.conduit.mobile.rememberWatchMetadataCache
 import media.conduit.mobile.resolveDiscoverSelection
@@ -220,8 +226,11 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     var hasMore by remember(pages) { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
-    val posterWatches = rememberPosterWatches(items, snapshot, metadataCache)
-    var focusedItem by remember(items.firstOrNull()) { mutableStateOf(items.firstOrNull()) }
+    val allowed = rememberAllowed(items, CatalogItem::rated)
+    val paging = rememberAgePaging(pages, allowed.items.size)
+    val holdPaging = allowed.limited && (allowed.checking || paging.paused)
+    val posterWatches = rememberPosterWatches(allowed.items, snapshot, metadataCache)
+    var focusedItem by remember(allowed.items.firstOrNull()) { mutableStateOf(allowed.items.firstOrNull()) }
     val gridState = rememberLazyGridState()
 
     LaunchedEffect(resolved.selection) {
@@ -294,7 +303,7 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(items, key = { "${it.type}:${it.id}" }) { item ->
+                items(allowed.items, key = { "${it.type}:${it.id}" }) { item ->
                     RichPosterCard(
                         item, item.releaseInfo ?: typeLabel(item.type), posterWatches[titleKey(item.type, item.id)], metadataCache,
                         onClick = { model.onOpenMedia(item, null) },
@@ -305,10 +314,11 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                 }
                 if (hasMore) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        LaunchedEffect(items.size, pages) {
-                            if (pages == null) return@LaunchedEffect
+                        LaunchedEffect(items.size, pages, holdPaging) {
+                            if (pages == null || holdPaging) return@LaunchedEffect
                             try {
                                 items = items + pages.load()
+                                paging.loadedPage()
                                 hasMore = pages.hasMore
                             } catch (cause: Exception) {
                                 // A search or another catalog took over. This page loads again when the grid is back.
@@ -316,8 +326,11 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                                 hasMore = false
                             }
                         }
-                        Text("Loading more…", color = TvColors.Dim, modifier = Modifier.padding(vertical = 12.dp))
+                        if (holdPaging && !allowed.checking) TvButton("Look further", onClick = paging::lookFurther, modifier = Modifier.tvRememberFocus(memory, "further"))
+                        else Text(if (allowed.checking) allowed.notice else "Loading more…", color = TvColors.Dim, modifier = Modifier.padding(vertical = 12.dp))
                     }
+                } else if (allowed.items.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { TvEmptyState(allowed.notice) }
                 }
             }
         }
@@ -344,7 +357,8 @@ internal fun TvSearch(model: TvShellModel, memory: TvFocusMemory) {
     var searched by remember(addons) { mutableStateOf<String?>(null) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
-    val posterWatches = rememberPosterWatches(remember(results) { results.flatMap { it.items } }, snapshot, metadataCache)
+    val found = rememberAllowedRows(results)
+    val posterWatches = rememberPosterWatches(remember(found.items) { found.items.flatMap { it.items } }, snapshot, metadataCache)
     val tileSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
     val firstResult = remember { FocusRequester() }
     LaunchedEffect(query, addons) {
@@ -366,14 +380,16 @@ internal fun TvSearch(model: TvShellModel, memory: TvFocusMemory) {
             imeAction = ImeAction.Search,
             // Down goes to the best match, not to whichever poster is under the middle of the field.
             modifier = Modifier.width(460.dp)
-                .focusProperties { if (results.isNotEmpty()) down = firstResult }
+                .focusProperties { if (found.items.isNotEmpty()) down = firstResult }
                 .tvRememberFocus(memory, "search"),
         )
         LazyColumn(verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 60.dp)) {
             if (results.isEmpty() && query.isNotBlank()) {
                 item { TvEmptyState(if (searched == query) "No results for “$query”." else "Searching…") }
+            } else if (found.items.isEmpty() && query.isNotBlank()) {
+                item { TvEmptyState(found.notice) }
             }
-            results.forEach { catalog ->
+            found.items.forEach { catalog ->
                 item(key = "search:${catalog.key}:$query") {
                     TvRow(listOfNotNull(catalog.title, catalog.source).joinToString(" · "), tileSpec) {
                         items(catalog.items, key = { "${catalog.key}:${it.type}:${it.id}" }) { item ->
@@ -385,7 +401,7 @@ internal fun TvSearch(model: TvShellModel, memory: TvFocusMemory) {
                                 onClick = { model.onOpenMedia(item, null) },
                                 onActions = openActions,
                                 modifier = Modifier.width(104.dp)
-                                    .then(if (catalog === results.first() && item === catalog.items.first()) Modifier.focusRequester(firstResult) else Modifier)
+                                    .then(if (catalog === found.items.first() && item === catalog.items.first()) Modifier.focusRequester(firstResult) else Modifier)
                                     .tvTile(memory, "search:${catalog.key}:${item.type}:${item.id}", onMenu = openActions),
                             )
                         }
@@ -440,11 +456,13 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
     }
 
     if (historyOpen) {
-        val history = progressHistoryForDisplay(snapshot?.history.orEmpty())
+        val watched = snapshot?.history.orEmpty()
+        val allowed = rememberAllowed(watched, ProgressSummary::rated)
+        val history = progressHistoryForDisplay(allowed.items)
         TvPage("Watch history", controls = {
             TvButton("Library", onClick = { historyOpen = false }, modifier = Modifier.tvRememberFocus(memory, "history-back"))
         }) {
-            if (history.isEmpty()) TvEmptyState("Nothing watched yet.") else LazyVerticalGrid(
+            if (history.isEmpty()) TvEmptyState(if (watched.isEmpty()) "Nothing watched yet." else allowed.notice) else LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 60.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -465,7 +483,8 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
             }
         }
     } else {
-        val filtered = snapshot?.library.orEmpty().filter { filter == "all" || it.type == filter }
+        val allowed = rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated)
+        val filtered = allowed.items.filter { filter == "all" || it.type == filter }
         val statusSort = sort == LibrarySort.Watched || sort == LibrarySort.NotWatched
         val statusKey = if (statusSort) {
             filtered.joinToString(prefix = sort.name, separator = "|") { "${it.type}:${it.id}:${it.updatedAt}" }
@@ -484,7 +503,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
         }
         val loadingStatus = statusKey != null && preparedStatusKey != statusKey
         // Ordered in place, not in the background, so the grid exists when focus returns to a tile.
-        val ordered = remember(snapshot, filter, sort, loadingStatus, if (statusSort) metadataCache.loaded else null) {
+        val ordered = remember(snapshot, allowed.items, filter, sort, loadingStatus, if (statusSort) metadataCache.loaded else null) {
             if (snapshot == null || loadingStatus) emptyList() else orderLibraryItems(filtered, snapshot.progressIndex, sort) { item ->
                 completionEpisodeIds(metadataCache.videosFor(item.asCatalogItem()))
             }
@@ -518,7 +537,7 @@ internal fun TvLibrary(model: TvShellModel, memory: TvFocusMemory, active: Boole
             when {
                 snapshot == null -> TvEmptyState("Loading…")
                 loadingStatus -> TvEmptyState("Loading…")
-                ordered.isEmpty() -> TvEmptyState("Nothing saved here yet.")
+                ordered.isEmpty() -> TvEmptyState(if (allowed.items.size < snapshot.library.size) allowed.notice else "Nothing saved here yet.")
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(PosterColumns),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 60.dp),

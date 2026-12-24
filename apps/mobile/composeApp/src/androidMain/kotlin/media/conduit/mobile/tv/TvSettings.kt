@@ -88,7 +88,13 @@ import media.conduit.mobile.account.homeRowSettings
 import media.conduit.mobile.account.withCollections
 import media.conduit.mobile.account.newProfileAddonFields
 import media.conduit.mobile.account.ProfileSummary
+import media.conduit.mobile.AGE_LIMIT_DESCRIPTION
+import media.conduit.mobile.AGE_LIMIT_UNAVAILABLE
 import media.conduit.mobile.account.KIDS_DESCRIPTION
+import media.conduit.mobile.account.canLimitRatings
+import media.conduit.mobile.account.limitForKids
+import media.conduit.mobile.account.ratingLimitFields
+import media.conduit.mobile.ageLimitOptions
 import media.conduit.mobile.account.LocalProfileLocks
 import media.conduit.mobile.account.PIN_LENGTH
 import media.conduit.mobile.account.needsParentalPin
@@ -293,10 +299,11 @@ private fun TvSettingChoice(
     value: String,
     options: List<Pair<String, String>>,
     selectedKey: String,
+    detail: String? = null,
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    TvSettingRow(title, null, onClick = { open = true }, value = value)
+    TvSettingRow(title, detail, onClick = { open = true }, value = value)
     if (open) {
         TvOptionDialog(title, options, selectedKey, onSelect = { open = false; onSelect(it) }, onDismiss = { open = false })
     }
@@ -373,6 +380,7 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
         val scope = rememberCoroutineScope()
         var name by remember { mutableStateOf(profile?.name.orEmpty()) }
         var kids by remember { mutableStateOf(profile?.isKids ?: false) }
+        var ageLimit by remember { mutableStateOf(profile?.ratingLimit) }
         var color by remember { mutableStateOf(profile?.avatarColor ?: profileColors.first()) }
         var url by remember { mutableStateOf(profile?.avatarUrl.orEmpty()) }
         var saving by remember { mutableStateOf(false) }
@@ -384,7 +392,8 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
         var newAddons by remember { mutableStateOf<AddonChoice?>(null) }
         val locks = LocalProfileLocks.current
         var parentalPin by remember { mutableStateOf("") }
-        val asksForPin = needsParentalPin(account.bootstrap, target, kids)
+        val limitFields = ratingLimitFields(account.bootstrap, target, kids, ageLimit)
+        val asksForPin = needsParentalPin(account.bootstrap, target, kids, limitFields.isNotEmpty())
         val first = remember { FocusRequester() }
         val saveFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { first.requestFocusWhenReady() }
@@ -392,7 +401,15 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TvSectionLabel(if (profile == null) "Add profile" else "Edit profile", Modifier.padding(top = 12.dp))
             TvTextField(name, { name = it }, "Profile name", Modifier.width(360.dp).focusRequester(first))
-            TvSettingToggle("Kids profile", KIDS_DESCRIPTION, kids) { kids = it }
+            TvSettingToggle("Kids profile", KIDS_DESCRIPTION, kids) { kids = it; ageLimit = limitForKids(it) }
+            if (account.bootstrap.canLimitRatings()) {
+                val limits = ageLimitOptions(kids)
+                TvSettingChoice(
+                    "Age limit", limits.firstOrNull { it.first == ageLimit }?.second.orEmpty(),
+                    limits.map { (limit, label) -> limit.toString() to label }, ageLimit.toString(),
+                    detail = AGE_LIMIT_DESCRIPTION,
+                ) { ageLimit = it.toIntOrNull() }
+            } else TvSettingRow("Age limit", AGE_LIMIT_UNAVAILABLE, onClick = {}, enabled = false)
             if (asksForPin) TvPinField(parentalPin, "Parental PIN", Modifier.width(360.dp)) { parentalPin = it }
             TvPinRows(model, target)
             TvAddonSourceRow(model, target, newAddons) { newAddons = it }
@@ -437,12 +454,12 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
                                 if (profile == null) {
                                     model.api.createProfile(
                                         endpoint.baseUrl, account.session.token, account.bootstrap.households.first().id,
-                                        name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin,
+                                        name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin, limitFields,
                                     )
                                 } else {
                                     model.api.updateProfile(
                                         endpoint.baseUrl, account.session.token, profile.id,
-                                        name, kids, cleanColor, cleanUrl, pin,
+                                        name, kids, cleanColor, cleanUrl, pin, limitFields,
                                     )
                                 }
                             }.onSuccess { saved ->
