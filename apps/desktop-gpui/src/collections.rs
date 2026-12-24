@@ -295,6 +295,27 @@ mod tests {
     }
 
     #[test]
+    fn profiles_do_not_share_what_a_collection_showed() {
+        let catalogs = |profile: &str| {
+            let profile = Profile {
+                id: profile.into(),
+                collections: Some(vec![Collection {
+                    id: "imported".into(),
+                    name: "Mine".into(),
+                    sources: Vec::new(),
+                }]),
+                ..Default::default()
+            };
+            Catalogs::new(&[], &profile)
+        };
+        let (one, other) = (catalogs("one"), catalogs("other"));
+        assert!(one.collection(0, "imported").is_some());
+        // `answers` keeps what a catalog showed by this id, and Home keeps its rows by the other.
+        assert_ne!(one.addons[0].id, other.addons[0].id);
+        assert_eq!(one.addons[0].manifest_id, other.addons[0].manifest_id);
+    }
+
+    #[test]
     fn titles_are_on_the_first_page_only() {
         let item = |id: &str| CatalogItem {
             id: id.into(),
