@@ -24,9 +24,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlin.math.min
-import kotlin.time.Clock
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.ConduitApi
 import media.conduit.mobile.account.LibraryItemSummary
@@ -47,6 +44,8 @@ internal fun MobileCalendarScreen(
     onBackCancelled: (() -> Unit)? = null,
     onSelect: (CatalogItem, String?) -> Unit,
     modifier: Modifier = Modifier,
+    metadataCache: WatchMetadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty()),
+    backLabel: String = "Back to library",
 ) {
     PlatformBackHandler(
         enabled = active,
@@ -54,40 +53,13 @@ internal fun MobileCalendarScreen(
         onBackCancelled = onBackCancelled,
         interactiveBack = onBackCancelled != null,
     )
-    val today = remember {
-        parseCalendarDate(Clock.System.now().toString().take(10)) ?: CalendarDate(2026, 1, 1)
-    }
+    val today = remember { calendarToday() }
     var month by remember(snapshot?.profileId) { mutableStateOf(today.calendarMonth) }
     var selectedDay by remember(snapshot?.profileId) { mutableStateOf(today.day) }
-    val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
     val library = rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated).items
-    val metadataKey = buildString {
-        library.forEach { append("${it.type}:${it.id}:${it.updatedAt}|") }
-        snapshot?.addons.orEmpty().forEach { append("${it.id}:${it.enabled}|") }
-    }
-    var preparedMetadataKey by remember(snapshot?.profileId) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(active, metadataKey, metadataCache, snapshot?.profileId) {
-        if (!active) return@LaunchedEffect
-        if (snapshot == null) return@LaunchedEffect
-        coroutineScope {
-            library.forEach { saved ->
-                launch { metadataCache.load(saved.asCatalogItem(), includeMovies = true) }
-            }
-        }
-        preparedMetadataKey = metadataKey
-    }
-
-    val loading = snapshot == null || preparedMetadataKey != metadataKey
-    val releases = if (loading) {
-        emptyList()
-    } else {
-        buildMobileCalendarReleases(
-            library.mapNotNull { saved ->
-                metadataCache.metadataFor(saved.asCatalogItem())?.let { saved to it }
-            },
-        )
-    }
+    val titles = rememberCalendarTitles(snapshot, library, metadataCache, active)
+    val loading = titles == null
+    val releases = remember(titles) { buildMobileCalendarReleases(titles.orEmpty()) }
     val monthKey = calendarMonthKey(month)
     val monthReleases = releases.filter { it.date.startsWith(monthKey) }
     val selectedDate = calendarDateKey(month, selectedDay)
@@ -107,7 +79,7 @@ internal fun MobileCalendarScreen(
                     .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                CalendarHeader(onBack = onBack)
+                CalendarHeader(backLabel, onBack)
                 Row(
                     Modifier
                         .weight(1f)
@@ -149,7 +121,7 @@ internal fun MobileCalendarScreen(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 44.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                item { CalendarHeader(onBack = onBack) }
+                item { CalendarHeader(backLabel, onBack) }
                 item {
                     CalendarMonthCard(
                         month = month,
@@ -203,10 +175,10 @@ internal fun MobileCalendarScreen(
 }
 
 @Composable
-private fun CalendarHeader(onBack: () -> Unit) {
+private fun CalendarHeader(backLabel: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
         IconButton(onClick = onBack, modifier = Modifier.focusRing(CircleShape)) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to library")
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, backLabel)
         }
         Column(Modifier.weight(1f).padding(top = 5.dp)) {
             Text("Calendar", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)

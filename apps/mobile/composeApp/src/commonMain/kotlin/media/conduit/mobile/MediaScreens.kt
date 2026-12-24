@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import coil3.compose.AsyncImage
@@ -4016,6 +4017,7 @@ internal fun ProfileSettingsScreen(
             ProfileRoute.Settings -> Unit
             ProfileRoute.History -> closeHistory()
             ProfileRoute.Overview -> route = ProfileRoute.Settings
+            ProfileRoute.Calendar,
             ProfileRoute.Switcher -> route = ProfileRoute.Overview
             ProfileRoute.Create -> route = ProfileRoute.Switcher
             is ProfileRoute.Edit -> route = ProfileRoute.Overview
@@ -4054,8 +4056,15 @@ internal fun ProfileSettingsScreen(
     val pageFade = rememberScreenFade(route)
     @Suppress("NAME_SHADOWING")
     val modifier = modifier.fadeBetween(pageFade)
+    // Shared, so that the calendar shows at once what the profile page has loaded.
+    val calendarMetadata = rememberWatchMetadataCache(api, profileSync.snapshot?.addons.orEmpty())
+    // Kept while the calendar is open, so that the number is still there on the way back.
+    val upcomingTitles = if (route == ProfileRoute.Overview || route == ProfileRoute.Calendar) {
+        rememberUpcomingTitleCount(profileSync.snapshot, calendarMetadata, active && route == ProfileRoute.Overview)
+    } else null
     when (val current = route) {
-        ProfileRoute.Overview -> return ProfileOverviewScreen(activeProfile, profileSync.snapshot, { route = ProfileRoute.Settings }, { route = ProfileRoute.Switcher }, { activeProfile?.let { route = ProfileRoute.Edit(it) } }, modifier)
+        ProfileRoute.Overview -> return ProfileOverviewScreen(activeProfile, profileSync.snapshot, upcomingTitles, { route = ProfileRoute.Settings }, { route = ProfileRoute.Switcher }, { activeProfile?.let { route = ProfileRoute.Edit(it) } }, { route = ProfileRoute.Calendar }, modifier)
+        ProfileRoute.Calendar -> return MobileCalendarScreen(profileSync.snapshot, api, active, ::navigateBack, ::cancelInteractiveBack, onSelectMedia, modifier, calendarMetadata, backLabel = "Back to profile")
         ProfileRoute.Switcher -> return ProfileSwitcherScreen(account.bootstrap.households.flatMap { it.profiles }, activeProfile, { route = ProfileRoute.Overview }, { route = ProfileRoute.Edit(it) }, { route = ProfileRoute.Create }, { dispatch(AppAction.SelectProfile(it.id)); route = ProfileRoute.Overview }, modifier)
         ProfileRoute.Create -> return ProfileEditorScreen(null, activeProfile, api, state, account, { route = ProfileRoute.Switcher }, onProfilesChanged, onProfileDataChanged, modifier)
         is ProfileRoute.Edit -> return ProfileEditorScreen(current.profile, activeProfile, api, state, account, { route = ProfileRoute.Overview }, onProfilesChanged, onProfileDataChanged, modifier)
@@ -4833,6 +4842,7 @@ private fun InformationalSettingsScreen(title: String, heading: String, paragrap
 private sealed interface ProfileRoute {
     data object Settings : ProfileRoute
     data object Overview : ProfileRoute
+    data object Calendar : ProfileRoute
     data object Switcher : ProfileRoute
     data object Create : ProfileRoute
     data object Addons : ProfileRoute
@@ -4957,7 +4967,10 @@ internal fun profileColor(hex: String): Color = runCatching {
 }.getOrDefault(Color(0xFFFFC107))
 
 @Composable
-private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSnapshot?, onBack: () -> Unit, onSwitch: () -> Unit, onEdit: () -> Unit, modifier: Modifier) {
+private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSnapshot?, upcomingTitles: Int?, onBack: () -> Unit, onSwitch: () -> Unit, onEdit: () -> Unit, onOpenCalendar: () -> Unit, modifier: Modifier) {
+    val upcoming = upcomingTitles?.toString() ?: "—"
+    val openCalendar = Modifier.focusRing().clip(RoundedCornerShape(12.dp))
+        .clickable(onClickLabel = stringResource(Res.string.calendar_open), role = Role.Button, onClick = onOpenCalendar)
     val continued = snapshot?.continueWatching?.distinctBy { "${it.mediaType}:${it.mediaId}" }?.size ?: 0
     val library = snapshot?.library?.size ?: 0
     val completed = snapshot?.progress?.filter { it.watched }?.distinctBy { "${it.mediaType}:${it.mediaId}" }?.size ?: 0
@@ -4986,7 +4999,7 @@ private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSna
         item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) { ProfileAvatar(profile, 76); Spacer(Modifier.width(16.dp)); Column { Text("${profile?.name ?: "Your"}'s profile", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Your viewing activity and saved content", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(Triple(continued, "Continue", Icons.Rounded.PlayArrow), Triple(library, "Library", Icons.Rounded.VideoLibrary), Triple(0, "Upcoming", Icons.Rounded.Event)).forEach { (value, label, _) -> Surface(color = Color.White.copy(.07f), shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Column(Modifier.padding(12.dp)) { Text("$value", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(label, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(Triple("$continued", "Continue", Modifier), Triple("$library", "Library", Modifier), Triple(upcoming, "Upcoming", openCalendar)).forEach { (value, label, tap) -> Surface(color = Color.White.copy(.07f), shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).then(tap)) { Column(Modifier.padding(12.dp)) { Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(label, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } } }
             }
         } }
         item { Text("Overview", modifier = Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -4994,14 +5007,14 @@ private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSna
             listOf(
                 listOf(StatCardData("$continued", "Continue watching", "Titles currently in progress", Icons.Rounded.PlayArrow), StatCardData("$completed", "Completed", "Movies and series you finished", Icons.Rounded.Favorite)),
                 listOf(StatCardData("$library", "Library", "Titles saved to your library", Icons.Rounded.VideoLibrary), StatCardData(trackedTime, "Tracked progress", "Unique video checkpoints", Icons.Rounded.AutoAwesome)),
-                listOf(StatCardData("${snapshot?.progress?.take(7)?.size ?: 0}", "Recent activity", "Latest history entries", Icons.Rounded.Notifications), StatCardData("0", "Upcoming", "Saved upcoming releases", Icons.Rounded.Event)),
-            ).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { pair.forEach { StatCard(it, Modifier.weight(1f)) } } }
+                listOf(StatCardData("${snapshot?.progress?.take(7)?.size ?: 0}", "Recent activity", "Latest history entries", Icons.Rounded.Notifications), StatCardData(upcoming, "Upcoming", "Saved upcoming releases", Icons.Rounded.Event, openCalendar)),
+            ).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { pair.forEach { StatCard(it, Modifier.weight(1f).then(it.tap)) } } }
         } }
         }
     }
 }
 
-private data class StatCardData(val value: String, val title: String, val detail: String, val icon: ImageVector)
+private data class StatCardData(val value: String, val title: String, val detail: String, val icon: ImageVector, val tap: Modifier = Modifier)
 @Composable private fun StatCard(data: StatCardData, modifier: Modifier) { Surface(color = Color.White.copy(.065f), shape = RoundedCornerShape(12.dp), modifier = modifier.height(154.dp)) { Column(Modifier.padding(16.dp)) { Row(verticalAlignment = Alignment.CenterVertically) { Text(data.value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Icon(data.icon, null, tint = MaterialTheme.colorScheme.primary) }; Spacer(Modifier.height(12.dp)); Text(data.title, style = MaterialTheme.typography.titleMedium); Text(data.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } }
 
 @Composable
