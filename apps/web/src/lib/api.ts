@@ -54,6 +54,8 @@ export interface Bootstrap {
   households: Household[]
   /** Missing on servers without TMDB. */
   tmdbEnabled?: boolean
+  /** Whether collections can have lists from TMDB. */
+  tmdbListsEnabled?: boolean
 }
 
 export interface AddonManifest {

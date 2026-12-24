@@ -166,6 +166,8 @@ pub struct Accounts {
     pub profiles: Vec<Profile>,
     /// Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not.
     pub tmdb: bool,
+    /// Whether collections can have lists from TMDB.
+    pub tmdb_lists: bool,
 }
 
 impl Accounts {
@@ -604,6 +606,8 @@ impl Api {
             households: Vec<Household>,
             #[serde(default, rename = "tmdbEnabled")]
             tmdb: bool,
+            #[serde(default, rename = "tmdbListsEnabled")]
+            tmdb_lists: bool,
         }
         let bootstrap: Bootstrap = self.get("/v1/bootstrap".into()).await?;
         let profiles = bootstrap.households.into_iter().flat_map(|household| {
@@ -617,6 +621,7 @@ impl Api {
         Ok(Accounts {
             email: bootstrap.user.email,
             tmdb: bootstrap.tmdb,
+            tmdb_lists: bootstrap.tmdb_lists,
             profiles: profiles.collect(),
         })
     }

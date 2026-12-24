@@ -190,6 +190,7 @@ export function SettingsView({
   householdId,
   hasParentalPin,
   tmdbEnabled = false,
+  tmdbListsEnabled = false,
   onSelectProfile,
   onNavigate,
   onSignedOut,
@@ -205,6 +206,7 @@ export function SettingsView({
   hasParentalPin?: boolean
   /** Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not. */
   tmdbEnabled?: boolean
+  tmdbListsEnabled?: boolean
   onSelectProfile: (profileId: string) => void
   onNavigate: (section: AppSection) => void
   onSignedOut: () => void
@@ -325,7 +327,7 @@ export function SettingsView({
               <ContentSettings
                 profile={profile}
                 addons={addons}
-                tmdbEnabled={tmdbEnabled}
+                tmdbListsEnabled={tmdbListsEnabled}
                 onAddons={() => onNavigate("addons")}
               />
             )}
@@ -899,12 +901,12 @@ function PlaybackSettings({ preferences, update }: PreferencePageProps) {
 function ContentSettings({
   profile,
   addons,
-  tmdbEnabled,
+  tmdbListsEnabled,
   onAddons,
 }: {
   profile: Profile
   addons: InstalledAddon[] | undefined
-  tmdbEnabled: boolean
+  tmdbListsEnabled: boolean
   onAddons: () => void
 }) {
   return (
@@ -931,7 +933,7 @@ function ContentSettings({
           key={`collections:${profile.id}`}
           profile={profile}
           addons={addons}
-          tmdbEnabled={tmdbEnabled}
+          tmdbListsEnabled={tmdbListsEnabled}
         />
       )}
       {addons && (

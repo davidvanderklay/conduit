@@ -21,11 +21,11 @@ import { TmdbListPicker } from "./tmdb-list-picker"
 export function CollectionsSettings({
   profile,
   addons,
-  tmdbEnabled,
+  tmdbListsEnabled,
 }: {
   profile: Profile
   addons: InstalledAddon[]
-  tmdbEnabled: boolean
+  tmdbListsEnabled: boolean
 }) {
   const { save, remove } = useCollectionChanges(profile.id)
   const [editing, setEditing] = useState<MediaCollection>()
@@ -112,7 +112,7 @@ export function CollectionsSettings({
           collection={editing}
           isNew={!collections.some(({ id }) => id === editing.id)}
           addons={addons}
-          tmdbEnabled={tmdbEnabled}
+          tmdbListsEnabled={tmdbListsEnabled}
           pending={pending}
           error={error}
           onSave={(collection) => void run(() => save(collection))}
@@ -127,7 +127,7 @@ function CollectionEditor({
   collection,
   isNew,
   addons,
-  tmdbEnabled,
+  tmdbListsEnabled,
   pending,
   error,
   onSave,
@@ -136,7 +136,7 @@ function CollectionEditor({
   collection: MediaCollection
   isNew: boolean
   addons: InstalledAddon[]
-  tmdbEnabled: boolean
+  tmdbListsEnabled: boolean
   pending: boolean
   error: string
   onSave: (collection: MediaCollection) => void
@@ -216,7 +216,7 @@ function CollectionEditor({
           )
         })}
       </div>
-      {tmdbEnabled && (
+      {tmdbListsEnabled && (
         <div className="mt-3 space-y-2 border-t border-zinc-800 pt-4">
           <Select
             label="Add from"
@@ -233,7 +233,7 @@ function CollectionEditor({
       )}
       {current && from === "catalog" && (
         <div
-          className={`flex flex-wrap gap-2 ${tmdbEnabled ? "mt-2" : "mt-3 border-t border-zinc-800 pt-4"}`}
+          className={`flex flex-wrap gap-2 ${tmdbListsEnabled ? "mt-2" : "mt-3 border-t border-zinc-800 pt-4"}`}
         >
           <Select
             label="Catalog"

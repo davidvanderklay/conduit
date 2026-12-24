@@ -122,6 +122,8 @@ data class BootstrapResponse(
     val user: AccountUser? = null,
     /** Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not. */
     val tmdbEnabled: Boolean = false,
+    /** Whether collections can have lists from TMDB. */
+    val tmdbListsEnabled: Boolean = false,
 )
 
 @Serializable

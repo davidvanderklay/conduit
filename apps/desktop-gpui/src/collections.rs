@@ -342,7 +342,8 @@ mod tests {
                 }]),
                 ..Default::default()
             };
-            Catalogs::new(&[], &profile)
+            let api = Api::new(Session::new(String::new(), String::new()));
+            Catalogs::new(&api, &[], &profile)
         };
         let (one, other) = (catalogs("one"), catalogs("other"));
         assert!(one.collection(0, "imported").is_some());

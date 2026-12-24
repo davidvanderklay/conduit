@@ -4005,7 +4005,7 @@ internal fun ProfileSettingsScreen(
                 collection = current.collection,
                 isNew = profile.collections.orEmpty().none { it.id == current.collection.id },
                 addons = profileSync.snapshot?.addons.orEmpty(),
-                onFindTmdbLists = api::findTmdbLists.takeIf { account.bootstrap.tmdbEnabled },
+                onFindTmdbLists = api::findTmdbLists.takeIf { account.bootstrap.tmdbListsEnabled },
                 onSave = { api.saveCollection(baseUrl, account.session.token, profile.id, it); onProfilesChanged(null) },
                 onDelete = { api.deleteCollection(baseUrl, account.session.token, profile.id, current.collection.id); onProfilesChanged(null) },
                 onBack = { route = ProfileRoute.Collections },

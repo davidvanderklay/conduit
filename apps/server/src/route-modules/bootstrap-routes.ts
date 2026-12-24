@@ -36,6 +36,7 @@ export function registerBootstrapRoutes(app: FastifyInstance, context: RouteCont
     return {
       user: { email: user.email },
       tmdbEnabled: Boolean(tmdb),
+      tmdbListsEnabled: Boolean(tmdb),
       households: memberships.map((membership) => ({
         id: membership.householdId,
         name: membership.householdName,
