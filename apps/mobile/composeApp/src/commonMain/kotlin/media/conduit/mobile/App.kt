@@ -841,8 +841,9 @@ private fun SignInScreen(
             confirm = DialogAction(if (serverPending) "Checking…" else "Connect", enabled = !serverPending && (useDefault || customServer.isNotBlank())) { onConnectServer(if (useDefault) DefaultServerEndpoint.baseUrl else customServer) },
             cancel = DialogAction("Cancel", enabled = !serverPending) { showServerDialog = false },
         ) {
-            DialogChoice("Default server", useDefault, DefaultServerEndpoint.baseUrl) { useDefault = true }
-            DialogChoice("Self-hosted server", !useDefault, "Connect directly to your own instance") { useDefault = false }
+            DialogChoice("Default server", useDefault, DefaultServerEndpoint.baseUrl, outlined = true) { useDefault = true }
+            Spacer(Modifier.height(8.dp))
+            DialogChoice("Self-hosted server", !useDefault, "Connect directly to your own instance", outlined = true) { useDefault = false }
             if (!useDefault) ConduitField(customServer, { customServer = it }, "Server address", Modifier.fillMaxWidth().padding(top = 12.dp), placeholder = "https://conduit.example.com")
             serverError?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }

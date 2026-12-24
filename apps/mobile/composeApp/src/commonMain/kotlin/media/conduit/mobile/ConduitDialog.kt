@@ -2,6 +2,7 @@ package media.conduit.mobile
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -103,14 +104,15 @@ internal fun DialogButtons(modifier: Modifier = Modifier, stackLargeText: Boolea
     }
 }
 
-/** One of several options, with a check on the [selected] one. */
+/** One of several options, with a check on the [selected] one. [outlined] for a short choice between big options. */
 @Composable
-internal fun DialogChoice(label: String, selected: Boolean, detail: String? = null, onClick: () -> Unit) {
+internal fun DialogChoice(label: String, selected: Boolean, detail: String? = null, outlined: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     val accent = MaterialTheme.colorScheme.primary
     Row(
         Modifier.fillMaxWidth().focusRing(shape).clip(shape)
             .background(if (selected) accent.copy(alpha = .12f) else Color.Transparent)
+            .then(if (outlined) Modifier.border(1.dp, if (selected) accent.copy(alpha = .6f) else MaterialTheme.colorScheme.outlineVariant, shape) else Modifier)
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
