@@ -476,10 +476,11 @@ internal fun SearchDiscoverScreen(
     val normalizedSelection = resolved.selection
     var results by remember(addons) { mutableStateOf<List<HomeCatalog>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
-    var discoverItems by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    var discoverLoading by remember { mutableStateOf(false) }
-    var discoverError by remember { mutableStateOf<String?>(null) }
-    var hasMore by remember { mutableStateOf(true) }
+    // These belong to one catalog, so the grid cannot ask a new one for more before its first page.
+    var discoverItems by remember(pages) { mutableStateOf<List<CatalogItem>>(emptyList()) }
+    var discoverLoading by remember(pages) { mutableStateOf(pages != null) }
+    var discoverError by remember(pages) { mutableStateOf<String?>(null) }
+    var hasMore by remember(pages) { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
     val shownItems = if (query.isBlank()) discoverItems else remember(results) { results.flatMap { it.items } }
@@ -496,10 +497,6 @@ internal fun SearchDiscoverScreen(
         searchLoading = false
     }
     LaunchedEffect(pages) {
-        discoverItems = emptyList()
-        discoverError = null
-        hasMore = true
-        discoverLoading = pages != null
         if (pages == null) return@LaunchedEffect
         try {
             discoverItems = pages.load()

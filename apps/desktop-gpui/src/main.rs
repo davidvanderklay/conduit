@@ -253,6 +253,7 @@ impl Conduit {
                 account
                     .library
                     .update(cx, |library, cx| library.refresh(cx).detach());
+                this.reload_collections(cx);
             }
         })
         .detach();
@@ -463,6 +464,38 @@ impl Conduit {
         account.discover.update(cx, |discover, cx| {
             discover.set_collections(profile, library, cx);
         });
+    }
+
+    /// Another device may have changed them.
+    fn reload_collections(&self, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let (api, before) = (account.api.clone(), account.profile.clone());
+        cx.spawn(async move |this, cx| {
+            let Ok(accounts) = api.accounts().await else {
+                return;
+            };
+            let mut profiles = accounts.profiles.into_iter();
+            let Some(profile) = profiles.find(|profile| profile.id == before.id) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                // A change made here in the meantime is newer.
+                let Page::Home(_, account) = &this.page else {
+                    return;
+                };
+                let same = account.profile.id == before.id
+                    && account.profile.collections == before.collections;
+                if let Some(collections) = profile.collections
+                    && same
+                    && before.collections.as_ref() != Some(&collections)
+                {
+                    this.set_collections(collections, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Adds a profile and opens it.

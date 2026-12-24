@@ -410,8 +410,10 @@ private fun AccountGate(
                         }
                     },
                     onRefreshAccount = {
-                        // Not when something else changed the account in the meantime.
-                        repository.refresh(current)?.let { if (account === current) account = it }
+                        // One job at a time, so an older answer never replaces a newer account.
+                        if (restoreJob?.isActive != true) {
+                            restoreJob = accountScope.launch { repository.refresh(current)?.let { account = it } }
+                        }
                     },
                     onProfilesChanged = { selectedId ->
                         // Tracked so that signing out cancels it before it can show the account again.
@@ -929,7 +931,7 @@ private fun AppShell(
     dispatch: (AppAction) -> Unit,
     onSignOutRequested: () -> Unit,
     onProfilesChanged: (String?) -> Unit,
-    onRefreshAccount: suspend () -> Unit,
+    onRefreshAccount: () -> Unit,
     onAuthenticationRequired: () -> Unit,
 ) {
     val profiles = account.bootstrap.households.flatMap { it.profiles }

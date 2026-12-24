@@ -213,10 +213,11 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     val selected = resolved.catalog
     val genre = resolved.genre
     val pages = remember(addons, selected, genre) { selected?.let { CatalogPages(api, addons, it, genre) } }
-    var items by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var hasMore by remember { mutableStateOf(true) }
+    // These belong to one catalog, so the grid cannot ask a new one for more before its first page.
+    var items by remember(pages) { mutableStateOf<List<CatalogItem>>(emptyList()) }
+    var loading by remember(pages) { mutableStateOf(pages != null) }
+    var error by remember(pages) { mutableStateOf<String?>(null) }
+    var hasMore by remember(pages) { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
     val posterWatches = rememberPosterWatches(items, snapshot, metadataCache)
@@ -227,10 +228,6 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
         if (model.discoverSelection != resolved.selection) model.onDiscoverSelectionChange(resolved.selection)
     }
     LaunchedEffect(pages) {
-        items = emptyList()
-        error = null
-        hasMore = true
-        loading = pages != null
         if (pages == null) return@LaunchedEffect
         try {
             items = pages.load()

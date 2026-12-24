@@ -89,7 +89,7 @@ internal fun CollectionEditorScreen(
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { move(index, -1) }, enabled = index > 0) { Icon(Icons.Rounded.ArrowUpward, "Move $title up") }
                     IconButton(onClick = { move(index, 1) }, enabled = index < sources.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Move $title down") }
-                    TwoLines(title, detail, Modifier.weight(1f))
+                    TwoLines(title, detail, Modifier.weight(1f).padding(vertical = 8.dp))
                     IconButton(onClick = { sources = sources.filterIndexed { other, _ -> other != index } }) { Icon(Icons.Rounded.Close, "Remove $title") }
                 }
             }
@@ -159,7 +159,7 @@ private fun PickerRow(title: String, detail: String? = null, onClick: () -> Unit
 @Composable
 private fun TwoLines(title: String, detail: String?, modifier: Modifier) {
     Column(modifier) {
-        Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }

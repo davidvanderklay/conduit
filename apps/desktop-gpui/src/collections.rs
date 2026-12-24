@@ -180,7 +180,7 @@ pub struct Catalogs {
 impl Catalogs {
     pub fn new(addons: &[Addon], profile: &Profile) -> Self {
         let collections: Arc<[_]> = profile.collections.iter().flatten().cloned().collect();
-        let own = (!collections.is_empty()).then(|| addon(&collections));
+        let own = (!collections.is_empty()).then(|| addon(&profile.id, &collections));
         Self {
             addons: addons.iter().cloned().chain(own).collect(),
             collections,
@@ -190,7 +190,7 @@ impl Catalogs {
     /// The collection that a catalog stands for.
     pub fn collection(&self, addon: usize, id: &str) -> Option<&Collection> {
         let mut collections = self.collections.iter();
-        let own = self.addons.get(addon)?.id == ADDON;
+        let own = self.addons.get(addon)?.manifest_id == ADDON;
         collections.find(|collection| own && collection.id == id)
     }
 
@@ -244,7 +244,7 @@ impl Catalogs {
     }
 }
 
-fn addon(collections: &[Collection]) -> Addon {
+fn addon(profile: &str, collections: &[Collection]) -> Addon {
     let catalogs = collections.iter().map(|collection| CatalogDescriptor {
         id: collection.id.clone(),
         media_type: MEDIA_TYPE.into(),
@@ -252,7 +252,8 @@ fn addon(collections: &[Collection]) -> Addon {
         extra: Vec::new(),
     });
     Addon {
-        id: ADDON.into(),
+        // An import can give two profiles a collection with the same id.
+        id: format!("{ADDON}:{profile}"),
         manifest_id: ADDON.into(),
         manifest_url: String::new(),
         manifest: AddonManifest {
