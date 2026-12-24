@@ -234,15 +234,11 @@ internal fun ProfileTransferScreen(
             }
         }
     }
-    if (confirmReplace) AlertDialog(
-        onDismissRequest = { confirmReplace = false },
-        title = { Text("Replace ${profile.name}?") },
-        text = {
-            val removed = if (archive?.preview?.counts?.collections == null) "library, watch history, and add-ons" else "library, watch history, add-ons, and collections"
-            Text("The existing $removed will be removed and replaced with this file.")
-        },
-        confirmButton = { TextButton(onClick = { confirmReplace = false; applyImport() }) { Text("Replace and import", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
+    if (confirmReplace) ConduitDialog(
+        "Replace ${profile.name}?",
+        onDismiss = { confirmReplace = false },
+        message = "The existing ${if (archive?.preview?.counts?.collections == null) "library, watch history, and add-ons" else "library, watch history, add-ons, and collections"} will be removed and replaced with this file.",
+        confirm = DialogAction("Replace and import", destructive = true) { confirmReplace = false; applyImport() },
     )
 }
 

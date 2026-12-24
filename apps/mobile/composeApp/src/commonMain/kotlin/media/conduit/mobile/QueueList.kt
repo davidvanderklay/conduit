@@ -428,13 +428,10 @@ private fun QueueItemMenuItems(onPlay: () -> Unit, onRemove: () -> Unit) {
 @Composable
 internal fun ClearQueueDialog(visible: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Clear queue?") },
-        text = { Text("This removes every waiting movie and episode. Current playback will continue.") },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Clear", color = MaterialTheme.colorScheme.error) }
-        },
+    ConduitDialog(
+        "Clear queue?",
+        onDismiss,
+        message = "This removes every waiting movie and episode. Current playback will continue.",
+        confirm = DialogAction("Clear", destructive = true, onClick = onConfirm),
     )
 }

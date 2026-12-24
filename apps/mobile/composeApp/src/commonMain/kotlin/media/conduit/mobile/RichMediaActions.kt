@@ -819,17 +819,14 @@ internal fun MediaActionSheet(
         }
     }
     if (removingHistory && progress != null) {
-        AlertDialog(
-            onDismissRequest = { removingHistory = false },
-            title = { Text("Remove from history?") },
-            text = { Text("This removes ${active.item.name} from this profile’s watch history.") },
-            dismissButton = { TextButton(onClick = { removingHistory = false }) { Text("Cancel") } },
-            confirmButton = {
-                TextButton(onClick = {
-                    removingHistory = false
-                    onDismiss()
-                    scope.launch { onMutation(ProfileMutation.RemoveProgress(progress)) }
-                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+        ConduitDialog(
+            "Remove from history?",
+            onDismiss = { removingHistory = false },
+            message = "This removes ${active.item.name} from this profile’s watch history.",
+            confirm = DialogAction("Remove", destructive = true) {
+                removingHistory = false
+                onDismiss()
+                scope.launch { onMutation(ProfileMutation.RemoveProgress(progress)) }
             },
         )
     }

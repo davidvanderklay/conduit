@@ -218,16 +218,11 @@ private fun AddonSourceSheet(
             }
         }
     }
-    if (confirming && source != null && text != null) AlertDialog(
-        onDismissRequest = { confirming = false },
-        title = { Text(text.confirmTitle) },
-        text = { Text(text.confirmMessage) },
-        confirmButton = {
-            TextButton(onClick = { confirming = false; apply(AddonChoice(AddonAction.Replace, source.id)) }) {
-                Text("Replace", color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+    if (confirming && source != null && text != null) ConduitDialog(
+        text.confirmTitle,
+        onDismiss = { confirming = false },
+        message = text.confirmMessage,
+        confirm = DialogAction("Replace", destructive = true) { confirming = false; apply(AddonChoice(AddonAction.Replace, source.id)) },
     )
 }
 

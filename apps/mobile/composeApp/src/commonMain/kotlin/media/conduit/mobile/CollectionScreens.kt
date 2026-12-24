@@ -127,11 +127,10 @@ internal fun CollectionEditorScreen(
         }
     }
     if (deleting) {
-        AlertDialog(
-            onDismissRequest = { deleting = false },
-            title = { Text("Delete ${collection.name}?") },
-            confirmButton = { TextButton(onClick = { deleting = false; change(onDelete) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
+        ConduitDialog(
+            "Delete ${collection.name}?",
+            onDismiss = { deleting = false },
+            confirm = DialogAction("Delete", destructive = true) { deleting = false; change(onDelete) },
         )
     }
 }

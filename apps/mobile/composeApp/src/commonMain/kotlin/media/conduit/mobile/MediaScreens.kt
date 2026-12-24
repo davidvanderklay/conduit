@@ -5239,12 +5239,11 @@ private fun AddonManagerScreen(
         }
     }
     removeTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { removeTarget = null },
-            title = { Text("Remove add-on?") },
-            text = { Text("${target.manifest["name"]?.jsonPrimitive?.contentOrNull ?: target.manifestId} will stop providing catalogs and streams for this profile.") },
-            confirmButton = { TextButton(onClick = { removeTarget = null; runMutation { base, token, id -> api.removeAddon(base, token, id, target.id) } }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { removeTarget = null }) { Text("Cancel") } },
+        ConduitDialog(
+            "Remove add-on?",
+            onDismiss = { removeTarget = null },
+            message = "${target.manifest["name"]?.jsonPrimitive?.contentOrNull ?: target.manifestId} will stop providing catalogs and streams for this profile.",
+            confirm = DialogAction("Remove", destructive = true) { removeTarget = null; runMutation { base, token, id -> api.removeAddon(base, token, id, target.id) } },
         )
     }
     val activeCount = addons.count { it.enabled }
