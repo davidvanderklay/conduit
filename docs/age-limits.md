@@ -22,7 +22,7 @@ was chosen earlier is kept and works again once the token is back.
 
 ## What it hides
 
-With a limit, a title is left out of Home, Discover, search, the library,
+With a limit, a title is left out of Home and its banner, Discover, search, the library,
 Continue Watching, watch history, and the calendar when it is rated above the
 limit or has no known rating. That includes titles without an IMDb or TMDB id,
 such as most channels. Opening such a title some other way, for example from the
