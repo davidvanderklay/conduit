@@ -1,9 +1,9 @@
-version: 0.1.9-nightly.20261224.97
+version: 0.1.9-nightly.20261224.98
 files:
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.9-nightly.20261224.97/conduit-0.1.9-nightly.20261224.97-macos-arm64.zip
-    sha512: LSOG46eRJMYcGoovesbHZmX78zruWs6fjuR6XqzHhnD8LmiE2vVVK9H2eOlhKjT+mahjT/F+yRc/pyzewzMutA==
-    size: 41312009
-  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.9-nightly.20261224.97/conduit-0.1.9-nightly.20261224.97-macos-x64.zip
-    sha512: gGL0J/DW4fpK7hJeIqdmVGJl9dLxcyH2faEs/Z73yys1zACP/vA7RbgxcIXrx+pJlHukE5vp8jCS0kbYvt6cig==
-    size: 45587504
-releaseDate: 2026-12-24T08:08:19Z
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.9-nightly.20261224.98/conduit-0.1.9-nightly.20261224.98-macos-arm64.zip
+    sha512: HZFPqyIzc7YmJrmpQGpyYvNmyOnWakt9Vbnh/bI37cHdVJV5BS4s6QZgpOHHo94I+Ozagof280WZWAsehVmtwg==
+    size: 41570033
+  - url: https://github.com/davidvanderklay/conduit/releases/download/desktop/v0.1.9-nightly.20261224.98/conduit-0.1.9-nightly.20261224.98-macos-x64.zip
+    sha512: 4Wfs+W2J4Sgi5Ip7z6Z1KELBrTl2SREtCr8cFZIlNdErxIrFbkmhrQrZp6zjOp2vfTz9p3s+zxImB4sjHYPkpg==
+    size: 45864620
+releaseDate: 2026-12-24T14:02:11Z
