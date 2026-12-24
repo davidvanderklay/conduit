@@ -130,7 +130,7 @@ internal fun AgeGate(item: CatalogItem, playbackSession: PlaybackSessionControll
 @Composable
 internal fun CloseWhenRefused(playing: PlaybackIdentity, playbackSession: PlaybackSessionController) {
     val check = rememberAllowed(remember(playing) { listOf(RatedTitle(playing.mediaType, playing.mediaId)) }) { it }
-    val refused = check.items.isEmpty() && !check.checking && !check.failed
+    val refused = check.items.isEmpty() && !check.checking
     LaunchedEffect(refused) { if (refused) playbackSession.close() }
 }
 

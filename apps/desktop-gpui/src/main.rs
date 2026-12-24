@@ -265,7 +265,7 @@ impl Conduit {
                 account
                     .library
                     .update(cx, |library, cx| library.refresh(cx).detach());
-                this.reload_profile(cx);
+                this.reload_profile(window, cx);
             }
         })
         .detach();
@@ -516,44 +516,42 @@ impl Conduit {
     }
 
     /// Another device may have changed its collections or age limit.
-    fn reload_profile(&self, cx: &mut Context<Self>) {
+    fn reload_profile(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Page::Home(_, account) = &self.page else {
             return;
         };
         let (api, before) = (account.api.clone(), account.profile.clone());
-        cx.spawn(async move |this, cx| {
+        let accounts_before = account.accounts.clone();
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(accounts) = api.accounts().await else {
                 return;
             };
-            let mut profiles = accounts.profiles.into_iter();
+            let mut profiles = accounts.profiles.iter().cloned();
             let Some(profile) = profiles.find(|profile| profile.id == before.id) else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 // A change made here in the meantime is newer.
                 let Page::Home(_, account) = &this.page else {
                     return;
                 };
                 let same = account.profile.id == before.id
                     && account.profile.collections == before.collections;
-                if let Some(collections) = profile.collections
+                if let Some(collections) = profile.collections.clone()
                     && same
                     && before.collections.as_ref() != Some(&collections)
                 {
                     this.set_collections(collections, cx);
                 }
-                let Page::Home(_, account) = &mut this.page else {
+                let Page::Home(_, account) = &this.page else {
                     return;
                 };
-                if account.profile.id == before.id
-                    && account.profile.rating_limit == before.rating_limit
+                if Arc::ptr_eq(&account.accounts, &accounts_before)
+                    && account.profile.collections == profile.collections
                     && before.rating_limit != profile.rating_limit
                 {
-                    let current = Arc::make_mut(&mut account.profile);
-                    current.is_kids = profile.is_kids;
-                    current.rating_limit = profile.rating_limit;
-                    let (library, profile) = (account.library.clone(), account.profile.clone());
-                    library.update(cx, |library, cx| library.set_profile(profile, cx));
+                    this.set_accounts(Arc::new(accounts), cx);
+                    this.recheck_details(window, cx);
                 }
             });
         })
@@ -931,19 +929,45 @@ impl Conduit {
         self.opening = cx.spawn_in(window, async move |this, cx| {
             let verdict = check.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Err(reason) = verdict else {
-                    return this.open_details(open, window, cx);
-                };
-                // It waits for the title that does not come.
-                if let Some(player) = this.player.clone() {
-                    player.update(cx, |player, cx| player.close(window, cx));
-                }
-                if let Page::Home(_, account) = &this.page {
-                    let queue = account.queue.clone();
-                    queue.update(cx, |queue, cx| queue.show_notice(reason, cx));
+                match verdict {
+                    Ok(()) => this.open_details(open, window, cx),
+                    // The player waits for the title that does not come.
+                    Err(reason) => this.refuse(reason, window, cx),
                 }
             });
         });
+    }
+
+    /// Closes the open title if a changed age limit rules it out.
+    fn recheck_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Page::Home(_, account), Some(details)) = (&self.page, self.details.clone()) else {
+            return;
+        };
+        if !account.library.read(cx).is_limited() {
+            return;
+        }
+        let item = details.read(cx).item();
+        let library = account.library.clone();
+        let check = library.update(cx, |library, cx| library.may_open(&item, cx));
+        self.opening = cx.spawn_in(window, async move |this, cx| {
+            if let Err(reason) = check.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.details = None;
+                    this.refuse(reason, window, cx);
+                });
+            }
+        });
+    }
+
+    fn refuse(&mut self, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = self.player.clone() {
+            player.update(cx, |player, cx| player.close(window, cx));
+        }
+        if let Page::Home(_, account) = &self.page {
+            let queue = account.queue.clone();
+            queue.update(cx, |queue, cx| queue.show_notice(reason, cx));
+        }
+        cx.notify();
     }
 
     fn open_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
