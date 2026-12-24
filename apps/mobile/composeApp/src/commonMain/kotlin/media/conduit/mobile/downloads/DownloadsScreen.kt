@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,7 +35,6 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -55,6 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import media.conduit.mobile.ConduitDialog
+import media.conduit.mobile.DialogAction
 import media.conduit.mobile.PageGutter
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.ProfileHeader
@@ -122,17 +122,11 @@ internal fun DownloadsScreen(
         }
     }
     removing?.let { download ->
-        AlertDialog(
-            containerColor = Color.Black,
-            onDismissRequest = { removing = null },
-            title = { Text("Remove download?") },
-            text = { Text(listOfNotNull(download.name, download.episodeLabel).joinToString("\n")) },
-            confirmButton = {
-                TextButton(onClick = { downloads.remove(download.id); removing = null }) {
-                    Text("Remove", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        ConduitDialog(
+            "Remove download?",
+            onDismiss = { removing = null },
+            message = listOfNotNull(download.name, download.episodeLabel).joinToString("\n"),
+            confirm = DialogAction("Remove", destructive = true) { downloads.remove(download.id); removing = null },
         )
     }
 }
@@ -360,13 +354,11 @@ internal fun savedSource(download: Download, sources: List<StreamSource>): Strea
 internal fun confirmSignOut(account: String, signOut: () -> Unit): () -> Unit {
     val downloads = rememberDownloads()
     var asking by remember { mutableStateOf(false) }
-    if (asking) AlertDialog(
-        containerColor = Color.Black,
-        onDismissRequest = { asking = false },
-        title = { Text("Sign out?") },
-        text = { Text("Videos this account downloaded will be deleted from this device.") },
-        confirmButton = { TextButton(onClick = { asking = false; signOut() }) { Text("Sign out") } },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    if (asking) ConduitDialog(
+        "Sign out?",
+        onDismiss = { asking = false },
+        message = "Videos this account downloaded will be deleted from this device.",
+        confirm = DialogAction("Sign out", destructive = true) { asking = false; signOut() },
     )
     return { if (downloads?.items?.value.orEmpty().any { it.account == account }) asking = true else signOut() }
 }
