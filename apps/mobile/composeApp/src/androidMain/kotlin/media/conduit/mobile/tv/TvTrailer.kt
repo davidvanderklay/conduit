@@ -77,14 +77,17 @@ private fun TrailerPlayer(id: String, modifier: Modifier) {
     )
 }
 
+private const val Player = "https://www.youtube-nocookie.com"
+
 private fun trailerPage(id: String) = """
     <!doctype html><meta name="viewport" content="width=device-width"><meta name="referrer" content="strict-origin-when-cross-origin">
     <style>body{margin:0;background:#000}iframe{display:block;width:100vw;height:100vh;border:0}</style>
-    <iframe allow="autoplay; encrypted-media" src="https://www.youtube-nocookie.com/embed/$id?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&enablejsapi=1"></iframe>
+    <iframe allow="autoplay; encrypted-media" src="$Player/embed/$id?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&enablejsapi=1"></iframe>
     <script>
       const frame = document.querySelector("iframe")
-      frame.onload = () => frame.contentWindow.postMessage('{"event":"listening"}', "*")
-      onmessage = ({ data }) => {
+      frame.onload = () => frame.contentWindow.postMessage('{"event":"listening"}', "$Player")
+      onmessage = ({ data, origin }) => {
+        if (origin !== "$Player") return
         try {
           const { info } = JSON.parse(data)
           if (info === 1 || info?.playerState === 1) document.title = "playing"

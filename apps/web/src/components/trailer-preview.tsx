@@ -43,15 +43,11 @@ export function TrailerPreview() {
       if (!document.documentElement.classList.contains("poster-trailers")) return
       opening = window.setTimeout(() => {
         const id = poster.getAttribute("data-trailer")
-        if (!id || !poster.isConnected) return
+        const screen = { width: window.innerWidth, height: window.innerHeight }
+        const box = trailerBox(poster.getBoundingClientRect(), screen)
+        if (!id || !box || !poster.isConnected) return
         playing = poster
-        setShown({
-          id,
-          box: trailerBox(poster.getBoundingClientRect(), {
-            width: window.innerWidth,
-            height: window.innerHeight,
-          }),
-        })
+        setShown({ id, box })
       }, REST_MS)
     }
     const leave = () => {
@@ -60,13 +56,15 @@ export function TrailerPreview() {
     }
     document.addEventListener("pointerover", move)
     document.documentElement.addEventListener("pointerleave", leave)
-    // A press opens the title, and scrolling moves the poster away.
+    // A press or a key opens the title, and scrolling moves the poster away.
     document.addEventListener("pointerdown", close)
+    document.addEventListener("keydown", close)
     document.addEventListener("scroll", close, { capture: true, passive: true })
     return () => {
       document.removeEventListener("pointerover", move)
       document.documentElement.removeEventListener("pointerleave", leave)
       document.removeEventListener("pointerdown", close)
+      document.removeEventListener("keydown", close)
       document.removeEventListener("scroll", close, { capture: true })
       window.clearTimeout(opening)
       window.clearTimeout(closing)
