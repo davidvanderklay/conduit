@@ -28,15 +28,24 @@ limit or has no known rating. That includes titles without an IMDb or TMDB id,
 such as most channels. Opening such a title some other way, for example from the
 queue or a watch party, shows a message instead.
 
-Ratings are looked up while you browse, so titles can take a moment to appear.
 Discover stops after a few pages in which nothing fits, and offers to look
 further.
 
 Ratings from other countries are compared by the age they stand for: FSK 12 fits
 **Teens**, FSK 16 does not. A show has one rating for all of its episodes.
 
-Android, Android TV, and iOS remember which titles were allowed, so those stay
-visible offline. Others stay hidden until the server can be reached.
+## When a rating is missing
+
+| What happens | What a profile with a limit sees |
+| --- | --- |
+| The server has no TMDB token | **Everything.** Age limits are off for all profiles, and the profile editor says so. |
+| TMDB has no rating for a title | The title stays hidden, and does not open from the queue or a watch party. |
+| TMDB is slow | Titles stay hidden until their rating arrives. |
+| TMDB is down, or rejects the server's token | Titles that were not checked before stay hidden, so lists can be empty. Once TMDB answers again, they return when the app checks again, for example after you leave it and come back. |
+
+A title that was checked before keeps its rating while TMDB is down, because the
+server saves the answers. Android, Android TV, and iOS also remember which titles
+were allowed, so those stay visible offline.
 
 ## Who can change it
 
