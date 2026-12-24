@@ -480,9 +480,13 @@ impl Render for ContinuePage {
             let view = page::view(&self.scroll, top, window);
             let start = self.page * PAGE;
             let count = (self.cards.len() - start).min(PAGE);
-            let (grid, _) = posters::lay_out(count, BADGE_LINE, width, view, |index, width| {
-                self.poster(start + index, width, cx)
-            });
+            let (grid, _) = posters::lay_out(
+                count,
+                posters::CAPTION + BADGE_LINE,
+                width,
+                view,
+                |index, width| self.poster(start + index, width, cx),
+            );
             let pages = self.cards.len().div_ceil(PAGE);
             let turn = cx.listener(|this, page: &usize, _, cx| this.turn_to(*page, cx));
             div()

@@ -78,7 +78,7 @@ export function PosterActionMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         // Hidden at rest on hover-capable devices so posters lead; touch keeps it visible.
-        className={`-mr-1.5 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 focus-visible:bg-zinc-800 focus-visible:text-zinc-100 ${
+        className={`-mr-1.5 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 untitled:bg-zinc-950/80 focus-visible:bg-zinc-800 focus-visible:text-zinc-100 ${
           open ? "bg-zinc-800 text-zinc-100" : "pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
         }`}
         onClick={(event) => {

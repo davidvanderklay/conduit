@@ -34,6 +34,17 @@ pub enum ResumeBehavior {
     Restart,
 }
 
+/// The color of buttons, progress and highlights. `theme` has the shades.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    Amber,
+    Blue,
+    Purple,
+    Pink,
+    Green,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -55,6 +66,9 @@ pub struct Preferences {
     pub read_ahead_seconds: u32,
     pub remember_last_profile: bool,
     pub amoled_black: bool,
+    pub accent: Accent,
+    /// Titles under posters. Continue Watching always has them, for the episode.
+    pub poster_titles: bool,
     /// The size of everything, in percent. Not in the web app: browsers have it.
     pub zoom: u32,
     /// Whose sources a title's page lists. `None` lists everyone's.
@@ -84,6 +98,8 @@ impl Default for Preferences {
             read_ahead_seconds: 120,
             remember_last_profile: true,
             amoled_black: false,
+            accent: Accent::Amber,
+            poster_titles: true,
             zoom: 100,
             last_stream_addon_id: None,
         }
@@ -149,6 +165,14 @@ pub fn get() -> Preferences {
     CURRENT.read().clone()
 }
 
+pub fn accent() -> Accent {
+    CURRENT.read().accent
+}
+
+pub fn poster_titles() -> bool {
+    CURRENT.read().poster_titles
+}
+
 pub fn update(change: impl FnOnce(&mut Preferences)) {
     change(&mut CURRENT.write());
 }
@@ -190,12 +214,16 @@ mod tests {
             "secondarySubtitleLanguage": "de",
             "volume": 400,
             "autoplay": "yes",
+            "accent": "blue",
+            "posterTitles": false,
             "theme": "dark",
         });
         preferences.import(values.as_object().unwrap());
         let expected = Preferences {
             audio_language: "ja".into(),
             secondary_subtitle_language: Some("de".into()),
+            accent: Accent::Blue,
+            poster_titles: false,
             ..Default::default()
         };
         assert_eq!(preferences, expected);

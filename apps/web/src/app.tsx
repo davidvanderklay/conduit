@@ -1,7 +1,7 @@
 import { API_LEVEL } from "@conduit/updates"
 import { useUpdates } from "./lib/updates"
 import { UpdatesView } from "./components/updates-view"
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Check, Film, Globe2, Search, Server, Shield, X, ChevronRight } from "lucide-react"
 import {
@@ -22,7 +22,13 @@ import {
 } from "./lib/server"
 import { loadCatalog, type CatalogItem } from "./lib/core"
 import { readLastProfileId, rememberLastProfileId } from "./lib/profile-preference"
-import { posterColumnsForWidth, posterCoverClass, posterTitleClass } from "./lib/poster-layout"
+import {
+  posterCaptionButtonClass,
+  posterCaptionClass,
+  posterColumnsForWidth,
+  posterCoverClass,
+  posterTitleClass,
+} from "./lib/poster-layout"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
 import { ProfileSwitcher } from "./components/profile-switcher"
 import { Button } from "./components/ui/button"
@@ -69,7 +75,7 @@ import { cn } from "./lib/utils"
 
 export function App() {
   const session = authClient.useSession()
-  useEffect(() => applyPreferences(readPreferences()), [])
+  useLayoutEffect(() => applyPreferences(readPreferences()), [])
   useEffect(() => {
     if (!session.isPending && !session.error && DESKTOP_SESSION_TOKEN && !session.data?.user) {
       clearDesktopSessionToken()
@@ -442,10 +448,10 @@ function AuthScreen() {
           </div>
           {authConfig.isPending && (
             <div
-              className="flex items-center justify-center gap-2 border-t border-zinc-800/80 bg-zinc-950/40 px-6 py-3 text-xs text-amber-300"
+              className="flex items-center justify-center gap-2 border-t border-zinc-800/80 bg-zinc-950/40 px-6 py-3 text-xs text-warning-300"
               role="status"
             >
-              <span className="size-1.5 rounded-full bg-amber-400" />
+              <span className="size-1.5 rounded-full bg-warning-400" />
               Waking server…
             </div>
           )}
@@ -506,7 +512,7 @@ function AuthScreen() {
           <span
             className={`size-1.5 shrink-0 rounded-full shadow-[0_0_8px_rgba(52,211,153,.5)] ${
               authConfig.isPending
-                ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,.5)]"
+                ? "bg-warning-400 shadow-[0_0_8px_rgba(251,191,36,.5)]"
                 : authConfig.isError
                   ? "bg-red-400 shadow-[0_0_8px_rgba(248,113,113,.5)]"
                   : "bg-emerald-400"
@@ -1001,8 +1007,8 @@ function AuthenticatedApp({
           </div>
         </div>
       </header>
-      {updates.server.data && updates.server.data.apiLevel < API_LEVEL && <div role="alert" className="border-b border-amber-400/20 bg-amber-400/10 px-5 py-2 text-sm text-amber-100 md:ml-16">
-        This server needs an update. <button className="ml-3 font-medium text-amber-300 hover:underline" onClick={() => navigate("updates")}>View details</button>
+      {updates.server.data && updates.server.data.apiLevel < API_LEVEL && <div role="alert" className="border-b border-warning-400/20 bg-warning-400/10 px-5 py-2 text-sm text-warning-100 md:ml-16">
+        This server needs an update. <button className="ml-3 font-medium text-warning-300 hover:underline" onClick={() => navigate("updates")}>View details</button>
       </div>}
       <AppSidebar active={searchInput ? undefined : section} onNavigate={navigate} updateCount={updates.count} />
       <div
@@ -1667,7 +1673,11 @@ function CatalogShelf({
       >
         {visible.map((item) => (
           <div className="group relative" key={`${item.type}:${item.id}`}>
-            <button className="w-full text-left" onClick={() => onSelect(item)}>
+            <button
+              className="w-full text-left"
+              aria-label={`View ${item.name}`}
+              onClick={() => onSelect(item)}
+            >
               <div className={posterCoverClass}>
                 {item.poster ? (
                   <img
@@ -1686,8 +1696,8 @@ function CatalogShelf({
                 )}
               </div>
             </button>
-            <div className="mt-2 flex items-start gap-1">
-              <button className="min-w-0 flex-1 text-left" onClick={() => onSelect(item)}>
+            <div className={posterCaptionClass}>
+              <button className={posterCaptionButtonClass} onClick={() => onSelect(item)}>
                 {/* Shelves are one row, so captions take only the height they need. */}
                 <p className={cn(posterTitleClass, "h-auto min-h-4 sm:h-auto sm:min-h-5")}>{item.name}</p>
               </button>

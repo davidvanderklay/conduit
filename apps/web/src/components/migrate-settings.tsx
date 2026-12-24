@@ -290,7 +290,7 @@ export function MigrateSettings({
                 replaced by newer progress.
               </p>
               {snapshot.warnings.map((warning) => (
-                <p className="mt-2 text-xs text-amber-300" key={warning}>
+                <p className="mt-2 text-xs text-warning-300" key={warning}>
                   {warning}
                 </p>
               ))}

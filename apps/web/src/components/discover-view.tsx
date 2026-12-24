@@ -4,7 +4,12 @@ import { Compass, Film, LoaderCircle } from "lucide-react"
 import type { InstalledAddon } from "../lib/api"
 import { loadCatalog, type CatalogItem } from "../lib/core"
 import { genreFilterOptions } from "../lib/discover"
-import { posterCoverClass, posterTitleClass } from "../lib/poster-layout"
+import {
+  posterCaptionButtonClass,
+  posterCaptionClass,
+  posterCoverClass,
+  posterTitleClass,
+} from "../lib/poster-layout"
 import { Card } from "./ui/card"
 import { BrowsePosterMenu } from "./browse-poster-menu"
 import { PosterWatchStatus } from "./poster-watch-status"
@@ -195,7 +200,11 @@ export function DiscoverView({
               itemKey={(item) => `${item.type}:${item.id}`}
               renderItem={(item) => (
                 <>
-                  <button className="w-full text-left" onClick={() => onSelect(item)}>
+                  <button
+                    className="w-full text-left"
+                    aria-label={`View ${item.name}`}
+                    onClick={() => onSelect(item)}
+                  >
                     <div className={posterCoverClass}>
                       {item.poster ? (
                         <img
@@ -214,8 +223,8 @@ export function DiscoverView({
                       )}
                     </div>
                   </button>
-                  <div className="mt-2 flex items-start gap-1">
-                    <button className="min-w-0 flex-1 text-left" onClick={() => onSelect(item)}>
+                  <div className={posterCaptionClass}>
+                    <button className={posterCaptionButtonClass} onClick={() => onSelect(item)}>
                       <p className={posterTitleClass}>{item.name}</p>
                     </button>
                     <BrowsePosterMenu

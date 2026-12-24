@@ -208,7 +208,7 @@ impl DataSettings {
                             .mt(px(4.))
                             .text_size(px(12.))
                             .line_height(px(16.))
-                            .text_color(theme::amber_300())
+                            .text_color(theme::warning_300())
                             .child("URLs can contain credentials. Store this file securely."),
                     ),
             )
@@ -319,7 +319,7 @@ impl DataSettings {
             let warnings = warnings.iter().map(|warning| {
                 div()
                     .mt(px(8.))
-                    .text_color(theme::amber_300())
+                    .text_color(theme::warning_300())
                     .child(warning.clone())
             });
             div()

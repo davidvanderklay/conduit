@@ -1,7 +1,7 @@
 //! Colors, fonts and small pieces shared by every screen. The values are the
 //! Tailwind ones `apps/web` uses.
 
-use crate::preferences;
+use crate::preferences::{self, Accent};
 use crate::zoom::px;
 use anyhow::Result;
 use gpui::{
@@ -33,10 +33,10 @@ colors! {
     zinc_100 = 0xf4f4f5,
     white = 0xffffff,
     black = 0x000000,
-    amber_100 = 0xfef3c6,
-    amber_300 = 0xffd230,
-    amber_400 = 0xffb900,
-    amber_950 = 0x461901,
+    // Tailwind's amber, for warnings. They stay amber with every accent color.
+    warning_100 = 0xfef3c6,
+    warning_300 = 0xffd230,
+    warning_400 = 0xffb900,
     blue_600 = 0x155dfc,
     emerald_300 = 0x5ee9b5,
     emerald_400 = 0x00d492,
@@ -57,6 +57,35 @@ colors! {
 
 pub fn alpha(color: Rgba, a: f32) -> Rgba {
     Rgba { a, ..color }
+}
+
+/// The 300, 400 and 950 shades of a color.
+fn shades(accent: Accent) -> [u32; 3] {
+    match accent {
+        Accent::Amber => [0xffd230, 0xffb900, 0x461901],
+        Accent::Blue => [0x8ec5ff, 0x51a2ff, 0x162456],
+        Accent::Purple => [0xc4b4ff, 0xa684ff, 0x2f0d68],
+        Accent::Pink => [0xfda5d5, 0xfb64b6, 0x510424],
+        Accent::Green => [0x7bf1a8, 0x05df72, 0x032e15],
+    }
+}
+
+/// How an accent color looks where it is picked.
+pub fn swatch(accent: Accent) -> Rgba {
+    rgb(shades(accent)[1])
+}
+
+// The accent is written as amber everywhere. The setting gives it another color.
+pub fn amber_300() -> Rgba {
+    rgb(shades(preferences::accent())[0])
+}
+
+pub fn amber_400() -> Rgba {
+    rgb(shades(preferences::accent())[1])
+}
+
+pub fn amber_950() -> Rgba {
+    rgb(shades(preferences::accent())[2])
 }
 
 /// What the pages are on.

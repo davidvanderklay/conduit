@@ -2,6 +2,20 @@ export type ThemePreference = "dark" | "system"
 export type ResumeBehavior = "ask" | "always" | "restart"
 export type SkipButtonPlacement = "left" | "right"
 
+/** Their colors are in `styles.css`. */
+export const accents = {
+  amber: "Amber",
+  blue: "Blue",
+  purple: "Purple",
+  pink: "Pink",
+  green: "Green",
+}
+export type Accent = keyof typeof accents
+
+export function isAccent(value: unknown): value is Accent {
+  return typeof value === "string" && Object.hasOwn(accents, value)
+}
+
 export interface DevicePreferences {
   audioLanguage: string
   subtitleLanguage: string
@@ -26,6 +40,9 @@ export interface DevicePreferences {
   theme: ThemePreference
   reducedMotion: boolean
   amoledBlack: boolean
+  accent: Accent
+  /** Titles under posters. Continue Watching always has them, for the episode. */
+  posterTitles: boolean
   subtitleOutline: boolean
   rememberLastProfile: boolean
   debugLogging: boolean
@@ -53,6 +70,8 @@ export const defaultPreferences: DevicePreferences = {
   theme: "dark",
   reducedMotion: false,
   amoledBlack: false,
+  accent: "amber",
+  posterTitles: true,
   subtitleOutline: true,
   rememberLastProfile: true,
   debugLogging: false,
@@ -79,6 +98,7 @@ export function readPreferences(storage: Storage = localStorage): DevicePreferen
         10,
         120,
       ),
+      accent: isAccent(value.accent) ? value.accent : defaultPreferences.accent,
       volume: clamp(Number(value.volume ?? defaultPreferences.volume), 0, 100),
     }
   } catch {
@@ -106,6 +126,8 @@ export function applyPreferences(preferences: DevicePreferences): void {
   )
   document.documentElement.classList.toggle("reduce-motion", preferences.reducedMotion)
   document.documentElement.classList.toggle("amoled-black", preferences.amoledBlack)
+  document.documentElement.classList.toggle("hide-poster-titles", !preferences.posterTitles)
+  document.documentElement.dataset.accent = preferences.accent
   document.documentElement.classList.toggle("subtitle-outline", preferences.subtitleOutline)
 }
 

@@ -3,7 +3,13 @@ import { useQuery } from "@tanstack/react-query"
 import { AlertCircle, Film, LoaderCircle, Search } from "lucide-react"
 import type { InstalledAddon } from "../lib/api"
 import type { CatalogItem } from "../lib/core"
-import { posterCoverClass, posterGridClass, posterTitleClass } from "../lib/poster-layout"
+import {
+  posterCaptionButtonClass,
+  posterCaptionClass,
+  posterCoverClass,
+  posterGridClass,
+  posterTitleClass,
+} from "../lib/poster-layout"
 import { searchAddons, searchableCatalogs, type SearchResult } from "../lib/search"
 import { BrowsePosterMenu } from "./browse-poster-menu"
 import { PosterWatchStatus } from "./poster-watch-status"
@@ -41,7 +47,7 @@ export function SearchView({
         }
         actions={
           search.data?.failedSources ? (
-            <p className="flex items-center gap-1.5 text-xs text-amber-300">
+            <p className="flex items-center gap-1.5 text-xs text-warning-300">
               <AlertCircle size={14} />
               {search.data.failedSources} source
               {search.data.failedSources === 1 ? "" : "s"} unavailable
@@ -89,6 +95,7 @@ export function SearchView({
                   <div className="group relative" key={key}>
                     <button
                       className="w-full rounded-xl text-left outline-none"
+                      aria-label={`View ${item.name}`}
                       onClick={() => onSelect(item)}
                     >
                       <div className={posterCoverClass}>
@@ -109,8 +116,8 @@ export function SearchView({
                         )}
                       </div>
                     </button>
-                    <div className="mt-2 flex items-start gap-1">
-                      <button className="min-w-0 flex-1 text-left" onClick={() => onSelect(item)}>
+                    <div className={posterCaptionClass}>
+                      <button className={posterCaptionButtonClass} onClick={() => onSelect(item)}>
                         <p className={posterTitleClass}>{item.name}</p>
                       </button>
                       <BrowsePosterMenu

@@ -24,6 +24,13 @@ export const posterGridClass =
 export const posterCoverClass =
   "poster-cover aspect-[2/3] overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/[0.06] transition group-hover:-translate-y-1 group-hover:ring-white/30 group-has-[:focus-visible]:ring-2 group-has-[:focus-visible]:ring-amber-400/80"
 
+/** The row under a poster. Without titles, only its menu is left, on the poster. */
+export const posterCaptionClass =
+  "mt-2 flex items-start gap-1 untitled:absolute untitled:bottom-2 untitled:right-3.5 untitled:mt-0"
+
+/** Around the title. */
+export const posterCaptionButtonClass = "min-w-0 flex-1 text-left untitled:hidden"
+
 export const posterTitleClass =
   "h-8 overflow-hidden text-[13px] font-medium leading-4 text-zinc-100 line-clamp-2 sm:h-10 sm:text-sm sm:leading-5"
 

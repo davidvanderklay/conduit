@@ -52,7 +52,8 @@ import {
 } from "../lib/integrations"
 import { arrangeHomeRows, homeRowSettings, type HomeRow } from "../lib/home-rows"
 import { playbackLanguages } from "../lib/languages"
-import { readPreferences, writePreferences, type DevicePreferences } from "../lib/preferences"
+import { isAccent, readPreferences, writePreferences, type DevicePreferences } from "../lib/preferences"
+import { AccentPicker } from "./accent-picker"
 import { serverDisplayName as formatServerDisplayName } from "../lib/server"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
@@ -116,7 +117,7 @@ const settingsEntries: SettingsEntry[] = [
     group: "General",
     title: "Appearance & layout",
     description: "Theme, motion, and display",
-    keywords: "amoled black animation language",
+    keywords: "amoled black accent color poster titles labels animation language",
     icon: Palette,
   },
   {
@@ -649,8 +650,23 @@ function AppearanceSettings({ preferences, update }: PreferencePageProps) {
           checked={preferences.amoledBlack}
           onChange={(value) => update("amoledBlack", value)}
         />
+        <Divider />
+        <SettingRow
+          icon={Palette}
+          title="Accent color"
+          description="Buttons, progress, and highlights"
+        >
+          <AccentPicker value={preferences.accent} onChange={(value) => update("accent", value)} />
+        </SettingRow>
       </Section>
       <Section title="Display">
+        <SettingToggle
+          label="Poster titles"
+          description="Show titles under posters."
+          checked={preferences.posterTitles}
+          onChange={(value) => update("posterTitles", value)}
+        />
+        <Divider />
         <SettingToggle
           label="Reduce animations"
           description="Use simpler transitions and less interface motion."
@@ -1550,7 +1566,7 @@ function DataSettings({
           <label className="mt-4 flex max-w-2xl cursor-pointer items-center justify-between gap-6 text-sm text-zinc-200">
             <span>
               Include add-on URLs
-              <span className="mt-1 block text-xs text-amber-300">
+              <span className="mt-1 block text-xs text-warning-300">
                 URLs can contain credentials. Store this file securely.
               </span>
             </span>
@@ -1617,7 +1633,7 @@ function DataSettings({
                 {preview.importableAddons}/{preview.counts.addons} add-ons importable
               </p>
               {preview.warnings.map((warning) => (
-                <p className="mt-2 text-amber-300" key={warning}>
+                <p className="mt-2 text-warning-300" key={warning}>
                   {warning}
                 </p>
               ))}
@@ -1983,6 +1999,7 @@ function importedPreferences(
     "webEngine",
     "reducedMotion",
     "amoledBlack",
+    "posterTitles",
     "subtitleOutline",
     "rememberLastProfile",
     "debugLogging",
@@ -1994,5 +2011,6 @@ function importedPreferences(
     next.skipButtonPlacement = value.skipButtonPlacement as DevicePreferences["skipButtonPlacement"]
   if (["dark", "system"].includes(String(value.theme)))
     next.theme = value.theme as DevicePreferences["theme"]
+  if (isAccent(value.accent)) next.accent = value.accent
   return next
 }
