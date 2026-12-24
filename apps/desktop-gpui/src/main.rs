@@ -370,6 +370,7 @@ impl Conduit {
         self.queue_panel = None;
         self.profile_menu = None;
         self.create_profile = None;
+        self.add_to_collection = None;
         self.party_dialog = None;
         self.section = Section::Home;
         window.focus(&page.focus_handle(cx), cx);

@@ -411,11 +411,7 @@ private fun AccountGate(
                     ProfileGate(
                         locks, current, state.activeProfileId,
                         onSelect = { dispatch(AppAction.SelectProfile(it)) },
-                        onSwitched = {
-                            if (restoreJob?.isActive != true) restoreJob = accountScope.launch {
-                                repository.restore(endpoint).takeIf { it !is AccountStatus.Error }?.let { account = it }
-                            }
-                        },
+                        onSwitched = refreshAccount,
                         onSignOut = signOut,
                         onAuthenticationRequired = requireAuthentication,
                     ) {

@@ -34,9 +34,9 @@ the collections when the archive has no `collections`, as older exports do. An
 import that would leave more than 50 collections fails. `additive` never overwrites:
 it inserts missing library titles, updates progress only where the archive
 entry is newer, skips add-ons whose manifest ID is already installed, appends
+new add-ons after existing ones, adds collections whose ID is new, and keeps the
 profile name and kids setting.
 While the household has a [parental PIN](profile-pins.md), no import changes
-the kids setting.
 the kids setting.
 A failed transaction leaves the target unchanged. The target profile ID and
 household membership are always retained.

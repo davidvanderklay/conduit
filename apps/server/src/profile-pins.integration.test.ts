@@ -20,6 +20,7 @@ import {
 } from "./db/schema.js"
 import { MAX_PIN_FAILURES } from "./profile-pins.js"
 import { registerBootstrapRoutes } from "./route-modules/bootstrap-routes.js"
+import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerPinRoutes } from "./route-modules/pin-routes.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
@@ -64,6 +65,7 @@ beforeAll(async () => {
     db: database.db,
   } as RouteContext
   registerProfileRoutes(app, context)
+  registerCollectionRoutes(app, context)
   registerPinRoutes(app, context)
   registerBootstrapRoutes(app, context)
 }, 120_000)
@@ -187,6 +189,17 @@ describe("profile PINs", () => {
     expect((await setParentalPin({ pin: "1234" })).statusCode).toBe(403)
   })
 
+  it("keeps the lock on a profile whose collections change", async () => {
+    await setPin(adult, { pin: "1234" })
+    const { Adult: lock } = await locks()
+    const url = `/v1/profiles/${adult}/collections/list`
+    const payload = { name: "List", sources: [] }
+    const saved = await app.inject({ method: "PUT", url, payload })
+    const deleted = await app.inject({ method: "DELETE", url })
+    expect(saved.json().profile).toMatchObject({ hasPin: true, lock })
+    expect(deleted.json().profile).toMatchObject({ hasPin: true, lock })
+  })
+
   it("never returns, exports, or logs a PIN or its hash", async () => {
     logs = ""
     const responses = [
@@ -197,6 +210,7 @@ describe("profile PINs", () => {
       await app.inject({ method: "GET", url: "/v1/bootstrap" }),
       await app.inject({ method: "GET", url: `/v1/profiles/${adult}/export?includeSecrets=true` }),
       await patch(adult, { name: "Renamed" }),
+      await app.inject({ method: "DELETE", url: `/v1/profiles/${adult}/collections/list` }),
     ]
     const [stored] = await database.db.select().from(profiles).where(eq(profiles.id, adult))
     expect(stored!.pinHash).toMatch(/^[0-9a-f]{32}:[0-9a-f]{128}$/)
