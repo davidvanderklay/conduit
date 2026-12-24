@@ -13,7 +13,8 @@ Version 1 contains:
 - `progress`: watch progress, watched state, and history timestamps.
 - `addons`: manifest snapshots, enabled state, and order.
 - `collections`: optional. Each has an `id`, a `name`, and `sources`, which are
-  add-on catalogs (`kind: "catalog"`) and single titles (`kind: "title"`).
+  add-on catalogs (`kind: "catalog"`), single titles (`kind: "title"`), and lists
+  on TMDB (`kind: "tmdb"`), whose `type` is `franchise`, `person`, or `network`.
   Sources of other kinds, from a newer server, are kept as they are.
 
 By default, `addons[].manifestUrl` is omitted because configured URLs can carry

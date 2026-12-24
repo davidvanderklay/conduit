@@ -29,10 +29,12 @@ class AccountRepository(
     private val api: ConduitApi,
     private val vault: SessionVault,
 ) {
-    fun cachedAccount(serverBaseUrl: String): AccountStatus.SignedIn? = vault.cachedAccount(serverBaseUrl)
+    fun cachedAccount(serverBaseUrl: String): AccountStatus.SignedIn? =
+        vault.cachedAccount(serverBaseUrl)?.also { api.session = it.session }
 
     /** Caches the account for offline use. Callers have already stored the session itself. */
     private suspend fun saveSignedIn(session: StoredSession, bootstrap: BootstrapResponse): AccountStatus.SignedIn {
+        api.session = session
         vault.saveBootstrap(session, bootstrap)
         return AccountStatus.SignedIn(refreshExpiry(session), bootstrap)
     }

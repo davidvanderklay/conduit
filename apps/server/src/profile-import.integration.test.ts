@@ -155,6 +155,7 @@ describe("profile routes", () => {
       sources: [
         { kind: "catalog", addon: "cinemeta", type: "movie", id: "top", genre: "Crime" },
         { kind: "title", type: "movie", id: "tt0113277", name: "Heat" },
+        { kind: "tmdb", type: "person", id: "1158", name: "Al Pacino" },
         { kind: "from-a-newer-version", id: 10 },
       ],
     }

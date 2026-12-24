@@ -325,6 +325,7 @@ export function SettingsView({
               <ContentSettings
                 profile={profile}
                 addons={addons}
+                tmdbEnabled={tmdbEnabled}
                 onAddons={() => onNavigate("addons")}
               />
             )}
@@ -898,10 +899,12 @@ function PlaybackSettings({ preferences, update }: PreferencePageProps) {
 function ContentSettings({
   profile,
   addons,
+  tmdbEnabled,
   onAddons,
 }: {
   profile: Profile
   addons: InstalledAddon[] | undefined
+  tmdbEnabled: boolean
   onAddons: () => void
 }) {
   return (
@@ -924,7 +927,12 @@ function ContentSettings({
         </button>
       </Section>
       {addons && profile.collections && (
-        <CollectionsSettings key={`collections:${profile.id}`} profile={profile} addons={addons} />
+        <CollectionsSettings
+          key={`collections:${profile.id}`}
+          profile={profile}
+          addons={addons}
+          tmdbEnabled={tmdbEnabled}
+        />
       )}
       {addons && (
         // A new or deleted collection is a row that appears or goes.

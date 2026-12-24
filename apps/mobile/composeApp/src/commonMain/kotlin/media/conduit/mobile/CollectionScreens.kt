@@ -19,6 +19,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import media.conduit.mobile.account.*
@@ -57,6 +60,8 @@ internal fun CollectionEditorScreen(
     collection: MediaCollection,
     isNew: Boolean,
     addons: List<InstalledAddonSummary>,
+    /** Searches one of the [TmdbLists]. Null when the server cannot. */
+    onFindTmdbLists: (suspend (type: String, query: String) -> List<TmdbList>)?,
     onSave: suspend (MediaCollection) -> Unit,
     onDelete: suspend () -> Unit,
     onBack: () -> Unit,
@@ -66,6 +71,7 @@ internal fun CollectionEditorScreen(
     var name by remember(collection.id) { mutableStateOf(collection.name) }
     var sources by remember(collection.id) { mutableStateOf(collection.sources) }
     var adding by remember { mutableStateOf(false) }
+    var addingList by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -94,6 +100,7 @@ internal fun CollectionEditorScreen(
                 }
             }
             SettingsAction("Add a catalog", "Add single titles by holding their posters") { adding = true }
+            if (onFindTmdbLists != null) SettingsAction("Add from TMDB", "A franchise, person, or network") { addingList = TmdbLists.keys.first() }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
@@ -110,6 +117,12 @@ internal fun CollectionEditorScreen(
     if (adding) {
         CatalogPicker(addons, onDismiss = { adding = false }) { source ->
             adding = false
+            if (source !in sources) sources = sources + source
+        }
+    }
+    addingList?.let { type ->
+        if (onFindTmdbLists != null) TmdbListPicker(type, { addingList = it }, onFindTmdbLists, onDismiss = { addingList = null }) { source ->
+            addingList = null
             if (source !in sources) sources = sources + source
         }
     }
@@ -148,6 +161,60 @@ private fun CatalogPicker(addons: List<InstalledAddonSummary>, onDismiss: () -> 
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = { if (picked != null) picked = null else onDismiss() }) { Text(if (picked != null) "Back" else "Cancel") } },
+    )
+}
+
+/** Searches TMDB for a franchise, person, or network. */
+@Composable
+private fun TmdbListPicker(
+    type: String,
+    onType: (String) -> Unit,
+    onFind: suspend (type: String, query: String) -> List<TmdbList>,
+    onDismiss: () -> Unit,
+    onPick: (JsonObject) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<Result<List<TmdbList>>?>(null) }
+    LaunchedEffect(type, query) {
+        found = null
+        if (query.isBlank()) return@LaunchedEffect
+        delay(350)
+        found = try {
+            Result.success(onFind(type, query.trim()))
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            Result.failure(cause)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.dismissKeyboardOnOutsideTouch(),
+        title = { Text("Add from TMDB") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TmdbLists.forEach { (key, label) -> FilterChip(key == type, { onType(key) }, { Text(label) }) }
+                }
+                OutlinedTextField(query, { query = it.take(100) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+                found?.onSuccess { lists ->
+                    if (lists.isEmpty()) Text("Nothing found.", Modifier.padding(top = 12.dp))
+                    LazyColumn(Modifier.fillMaxWidth()) {
+                        items(lists, key = { it.id }) { list ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onPick(list.asCollectionSource(type)) }.padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AsyncImage(list.image, null, Modifier.size(width = 56.dp, height = 44.dp))
+                                TwoLines(list.name, list.detail, Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }?.onFailure { Text(it.message ?: "Unable to search TMDB", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

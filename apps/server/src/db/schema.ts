@@ -218,6 +218,8 @@ export interface MediaCollection {
   sources: Array<
     | { kind: "catalog"; addon: string; type: string; id: string; genre?: string }
     | { kind: "title"; type: string; id: string; name: string; poster?: string }
+    /** A list on TMDB. The type is "franchise", "person", or "network". */
+    | { kind: "tmdb"; type: string; id: string; name: string }
   >
 }
 

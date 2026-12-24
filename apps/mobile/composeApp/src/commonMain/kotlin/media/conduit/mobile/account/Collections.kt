@@ -24,6 +24,23 @@ data class MediaCollection(val id: String, val name: String, val sources: List<J
 
 private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
 
+/** The kinds of lists on TMDB, and what to call them. */
+internal val TmdbLists = linkedMapOf("franchise" to "Franchise", "person" to "Person", "network" to "Network")
+
+/** A franchise, person, or network on TMDB. [detail] tells lists with the same name apart. */
+@Serializable
+internal data class TmdbList(val id: String, val name: String, val detail: String? = null, val image: String? = null) {
+    fun asCollectionSource(type: String): JsonObject = buildJsonObject {
+        put("kind", "tmdb")
+        put("type", type)
+        put("id", id)
+        put("name", name)
+    }
+}
+
+@Serializable
+internal data class TmdbListsResponse(val lists: List<TmdbList>)
+
 internal fun CatalogItem.asCollectionSource(): JsonObject = buildJsonObject {
     put("kind", "title")
     put("type", type)
@@ -91,6 +108,7 @@ internal fun collectionCatalogs(addons: List<InstalledAddonSummary>): List<Colle
 /** What to call a source, and where it is from. */
 internal fun collectionSourceLabel(source: JsonObject, addons: List<InstalledAddonSummary>): Pair<String, String> {
     if (source.isTitle()) return source.text("name").orEmpty() to "Title"
+    if (source.text("kind") == "tmdb") return source.text("name").orEmpty() to source.text("type").orEmpty().let { TmdbLists[it] ?: it }
     if (source.text("kind") != "catalog") return "Unknown source" to "Update conduit to see what this is"
     val type = source.text("type").orEmpty()
     val id = source.text("id").orEmpty()
@@ -103,11 +121,12 @@ internal fun collectionSourceLabel(source: JsonObject, addons: List<InstalledAdd
 
 internal fun collectionSummary(collection: MediaCollection): String {
     val titles = collection.sources.count { it.isTitle() }
-    val catalogs = collection.sources.size - titles
-    return listOfNotNull(
-        catalogs.takeIf { it > 0 }?.let { if (it == 1) "1 catalog" else "$it catalogs" },
-        titles.takeIf { it > 0 }?.let { if (it == 1) "1 title" else "$it titles" },
-    ).joinToString(" · ").ifEmpty { "Empty" }
+    val lists = collection.sources.count { it.text("kind") == "tmdb" }
+    // Sources only a newer version knows count as catalogs.
+    return listOf(collection.sources.size - titles - lists to "catalog", lists to "TMDB list", titles to "title")
+        .filter { (count) -> count > 0 }
+        .joinToString(" · ") { (count, name) -> if (count == 1) "1 $name" else "$count ${name}s" }
+        .ifEmpty { "Empty" }
 }
 
 /** One page of a collection, and the titles each source has sent so far. That is null for a source that has ended. */
@@ -153,6 +172,7 @@ private suspend fun ConduitApi.loadCollectionSource(addons: List<InstalledAddonS
             val addon = addons.firstOrNull { it.enabled && it.manifestId == source.text("addon") } ?: return emptyList()
             loadCatalog(addon.manifestUrl, type, id, name = id, genre = source.text("genre"), skip = skip)
         }
+        "tmdb" -> loadTmdbTitles(type, id, skip)
         else -> emptyList()
     }
 }

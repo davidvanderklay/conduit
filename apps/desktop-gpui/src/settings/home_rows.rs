@@ -82,7 +82,7 @@ impl HomeRows {
     }
 
     fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let addons = Catalogs::new(&self.addons, &self.profile).addons;
+        let addons = Catalogs::new(&self.api, &self.addons, &self.profile).addons;
         let sources = home_sources(&addons, &self.profile.home_rows);
         let rows = sources.into_iter().map(|source| {
             let title = cx.new(|cx| {

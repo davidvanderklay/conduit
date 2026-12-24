@@ -71,7 +71,7 @@ impl Discover {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
-        let source = Catalogs::new(&library.read(cx).addons(), profile);
+        let source = library.read(cx).catalogs(profile);
         let mut discover = Self {
             catalogs: browsable(&source),
             source,
@@ -98,7 +98,7 @@ impl Discover {
         library: &Entity<Library>,
         cx: &mut Context<Self>,
     ) {
-        let source = Catalogs::new(&library.read(cx).addons(), profile);
+        let source = library.read(cx).catalogs(profile);
         let shown = self.catalogs.get(self.chosen).cloned();
         let catalogs = browsable(&source);
         let place = shown.and_then(|(addon, shown)| {

@@ -83,7 +83,7 @@ impl Home {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |this, _, cx| this.update_continue_cards(cx))
             .detach();
-        let catalogs = Catalogs::new(&library.read(cx).addons(), profile);
+        let catalogs = library.read(cx).catalogs(profile);
         let rows = home_rows(profile, &catalogs.addons);
         let list = ListState::new(rows.len() + 1, ListAlignment::Top, px(400.)).measure_all();
         let mut home = Self {
@@ -149,7 +149,7 @@ impl Home {
 
     /// Takes over changed collections. The other rows stay as they are.
     pub fn set_collections(&mut self, profile: &Profile, cx: &mut Context<Self>) {
-        let catalogs = Catalogs::new(&self.library.read(cx).addons(), profile);
+        let catalogs = self.library.read(cx).catalogs(profile);
         let old = std::mem::replace(&mut self.catalogs, catalogs);
         let before = std::mem::take(&mut self.rows);
         self.rows = home_rows(profile, &self.catalogs.addons);
