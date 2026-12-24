@@ -1,6 +1,7 @@
 package media.conduit.mobile.downloads
 
 import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -23,7 +25,6 @@ import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLErrorAppTransportSecurityRequiresSecureConnection
 import platform.Foundation.NSURLErrorBadURL
-import platform.Foundation.NSURLErrorCancelled
 import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.NSURLErrorUnsupportedURL
 import platform.Foundation.NSURLSession
@@ -35,7 +36,7 @@ import platform.Foundation.NSURLSessionTask
 import platform.Foundation.base64EncodedStringWithOptions
 import platform.Foundation.closeFile
 import platform.Foundation.create
-import platform.Foundation.dataTaskWithRequest
+import platform.Foundation.downloadTaskWithRequest
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.fileHandleForReadingAtPath
 import platform.Foundation.readDataOfLength
@@ -46,7 +47,7 @@ import platform.darwin.NSObject
 import platform.posix.memcpy
 
 private const val ReportEveryMs = 500L
-private const val MaxSmallFileBytes = 5_242_880uL
+private const val MaxSmallFileBytes = 5 * 1024 * 1024
 
 /**
  * Hands queued downloads to iOS, which transfers them itself while the app is suspended or was closed by the
@@ -61,7 +62,7 @@ internal class IosTransfers(
 ) : NSObject(), NSURLSessionDownloadDelegateProtocol {
     private val queue = NSOperationQueue().apply { maxConcurrentOperationCount = 1 }
     private val tasks = mutableMapOf<String, NSURLSessionDownloadTask>()
-    /** Every transfer this run of the app started or found. iOS reports others from before it was closed. */
+    /** Every transfer this run of the app started or heard of. */
     private val known = mutableSetOf<ULong>()
     private val stopping = mutableSetOf<String>()
     private val finishing = mutableSetOf<String>()
@@ -150,18 +151,27 @@ internal class IosTransfers(
         downloads.update(id) { if (it.state == DownloadState.Queued) it.copy(state = DownloadState.Failed, error = message) else it }
     }
 
+    /** A transfer that went on while the app was closed. */
     private fun adopt(task: NSURLSessionDownloadTask) {
         val id = task.taskDescription ?: return
-        known += task.taskIdentifier
-        if (id in tasks) return
+        // Already reported on, and possibly over by now.
+        if (!known.add(task.taskIdentifier)) return
+        if (id in tasks) return task.cancel()
         tasks[id] = task
         if (task.countOfBytesReceived > 0) downloads.saved(id, task.countOfBytesReceived)
     }
 
-    /** The download [task] is the current transfer of. iOS can report on a transfer before it lists it. */
+    /**
+     * The download [task] is the current transfer of. One from before the app was closed can be reported without
+     * being listed first, and then takes over from a transfer that started in its place.
+     */
     private fun idOf(task: NSURLSessionTask): String? {
-        if (!restored && task is NSURLSessionDownloadTask) adopt(task)
         val id = task.taskDescription ?: return null
+        if (known.add(task.taskIdentifier) && downloads.find(id).let { it != null && it.state != DownloadState.Done }) {
+            tasks[id]?.cancel()
+            forget(id)
+            tasks[id] = task as NSURLSessionDownloadTask
+        }
         return id.takeIf { tasks[it]?.taskIdentifier == task.taskIdentifier }
     }
 
@@ -199,7 +209,7 @@ internal class IosTransfers(
         val status = response?.statusCode?.toInt() ?: 200
         val problem = when {
             status !in 200..299 -> DownloadProblem.refusal(status)
-            isNotVideo(response?.MIMEType.orEmpty(), startOf(didFinishDownloadingToURL)) -> DownloadProblem.NotAFile
+            isNotVideo(response?.MIMEType.orEmpty(), start(didFinishDownloadingToURL, PlaylistMark.length).decodeToString()) -> DownloadProblem.NotAFile
             files.keep(id, didFinishDownloadingToURL) -> null
             else -> DownloadProblem.StorageFull
         }
@@ -209,9 +219,14 @@ internal class IosTransfers(
     /** Also follows a finished file, without an error. */
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
         val partial = didCompleteWithError?.userInfo?.get(NSURLSessionDownloadTaskResumeData) as? NSData
-        val id = idOf(task) ?: return continueFromBefore(task, partial)
-        // Stopped on purpose, which keeps the partial file itself.
-        if (id in stopping && didCompleteWithError != null) return
+        val id = idOf(task) ?: return
+        if (id in stopping && didCompleteWithError != null) {
+            // It failed just before it could stop, and only this has the partial file. Otherwise stop() keeps it.
+            if (partial == null) return
+            keepPartial(id, partial)
+            forget(id)
+            return followList()
+        }
         val received = downloads.savedBytes.value[id] ?: 0
         val before = downloads.find(id)?.receivedBytes ?: 0
         forget(id)
@@ -220,9 +235,7 @@ internal class IosTransfers(
             if (files.savedBytes(id) > 0) return finish(id)
         } else {
             keepPartial(id, partial)
-            // Closing the app from the app switcher cancels its transfers. They go on once it is open again.
             val code = didCompleteWithError.code.takeIf { didCompleteWithError.domain == NSURLErrorDomain }
-            if (code == NSURLErrorCancelled) return followList()
             if (code in setOf(NSURLErrorAppTransportSecurityRequiresSecureConnection, NSURLErrorUnsupportedURL, NSURLErrorBadURL)) {
                 return fail(id, DownloadProblem.NotAFile)
             }
@@ -231,17 +244,6 @@ internal class IosTransfers(
         val gotFurther = partial != null && received > before
         attempts[id] = if (gotFurther) 1 else (attempts[id] ?: 0) + 1
         if (attempts.getValue(id) > MaxTransferAttempts) fail(id, DownloadProblem.StoppedResponding) else followList()
-    }
-
-    /** A transfer cut off when the app was closed can be reported after its download already started over. */
-    private fun continueFromBefore(task: NSURLSessionTask, partial: NSData?) {
-        val id = task.taskDescription ?: return
-        if (partial == null || !known.add(task.taskIdentifier) || downloads.find(id)?.state != DownloadState.Queued) return
-        if (id in finishing) return
-        tasks[id]?.cancel()
-        forget(id)
-        keepPartial(id, partial)
-        followList()
     }
 
     override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
@@ -273,25 +275,28 @@ internal class IosTransfers(
     }
 
     /** A poster or subtitle file. */
-    private suspend fun fetch(url: String, headers: Map<String, String>): ByteArray? = suspendCancellableCoroutine { waiting ->
-        val target = NSURL.URLWithString(url) ?: return@suspendCancellableCoroutine waiting.resume(null)
-        val request = request(target, headers).apply { setTimeoutInterval(20.0) }
-        val task = NSURLSession.sharedSession.dataTaskWithRequest(request) { data, response, _ ->
-            val found = (response as? NSHTTPURLResponse)?.statusCode in 200L..299L
-            waiting.resume(data?.takeIf { found && it.length > 0u && it.length <= MaxSmallFileBytes }?.toByteArray())
+    private suspend fun fetch(url: String, headers: Map<String, String>): ByteArray? = withTimeoutOrNull(20.seconds) {
+        suspendCancellableCoroutine { waiting ->
+            val target = NSURL.URLWithString(url) ?: return@suspendCancellableCoroutine waiting.resume(null)
+            val task = NSURLSession.sharedSession.downloadTaskWithRequest(request(target, headers)) { file, response, _ ->
+                val found = (response as? NSHTTPURLResponse)?.statusCode in 200L..299L
+                waiting.resume(file?.takeIf { found }?.let { start(it, MaxSmallFileBytes + 1) }?.takeIf { it.size in 1..MaxSmallFileBytes })
+            }
+            waiting.invokeOnCancellation { task.cancel() }
+            task.resume()
         }
-        waiting.invokeOnCancellation { task.cancel() }
-        task.resume()
     }
 
     private fun request(url: NSURL, headers: Map<String, String>) = NSMutableURLRequest(uRL = url).apply {
         setValue("conduit Mobile", forHTTPHeaderField = "User-Agent")
-        headers.forEach { (name, value) -> setValue(value, forHTTPHeaderField = name) }
+        // The whole file, or with resume data the part iOS asks for.
+        headers.filterKeys { !it.equals("Range", ignoreCase = true) }
+            .forEach { (name, value) -> setValue(value, forHTTPHeaderField = name) }
     }
 
-    private fun startOf(file: NSURL): String {
-        val handle = file.path?.let { NSFileHandle.fileHandleForReadingAtPath(it) } ?: return ""
-        return handle.readDataOfLength(PlaylistMark.length.convert()).toByteArray().decodeToString().also { handle.closeFile() }
+    private fun start(file: NSURL, bytes: Int): ByteArray {
+        val handle = file.path?.let { NSFileHandle.fileHandleForReadingAtPath(it) } ?: return ByteArray(0)
+        return handle.readDataOfLength(bytes.convert()).toByteArray().also { handle.closeFile() }
     }
 
     private fun NSData.toByteArray() = ByteArray(length.toInt()).also { target ->

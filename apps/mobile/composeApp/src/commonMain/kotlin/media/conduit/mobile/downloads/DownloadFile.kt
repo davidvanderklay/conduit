@@ -70,7 +70,7 @@ internal suspend fun Downloads.finish(
 /** A stream's headers may hold credentials, which only its own server should get. */
 private fun sameOrigin(first: String, second: String) = runCatching {
     val (a, b) = Url(first) to Url(second)
-    a.protocol == b.protocol && a.host == b.host && a.port == b.port
+    a.protocol == b.protocol && a.host.equals(b.host, ignoreCase = true) && a.port == b.port
 }.getOrDefault(false)
 
 /** Players pick the subtitle format by extension, which not every link has. */
