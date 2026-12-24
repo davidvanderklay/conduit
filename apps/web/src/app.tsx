@@ -1730,7 +1730,9 @@ function MediaHome({
 function useShelfColumns() {
   const ref = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(6)
-  useEffect(() => {
+  // Before paint: a row that scrolls back in at the wrong height pushes the page down, so Home
+  // cannot be scrolled up.
+  useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const update = () => {
