@@ -47,6 +47,11 @@ A title that was checked before keeps its rating while TMDB is down, because the
 server saves the answers. Android, Android TV, and iOS also remember which titles
 were allowed, so those stay visible offline.
 
+A [download](mobile-development.md) keeps its rating on the device. Offline, the
+profile's current limit is held against that rating, so a title that fits still
+plays, and one above a lowered limit is hidden. A download without a known rating
+stays hidden until the server can be asked.
+
 ## Who can change it
 
 Anyone in the household, unless it has a
