@@ -4374,8 +4374,25 @@ private fun AccountSettingsScreen(state: AppState, account: AccountStatus.Signed
         message?.let { Text(it, color = if (it.contains("disabled")) Color(0xFF34D399) else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp)) }
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Icon(Icons.Rounded.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out") }
     }
-    if (changingPassword) AlertDialog(onDismissRequest = { changingPassword = false }, modifier = Modifier.dismissKeyboardOnOutsideTouch(), title = { Text(if (methods?.passwordEnabled == true) "Change password" else "Enable password") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { if (methods?.passwordEnabled == true) OutlinedTextField(currentPassword, { currentPassword = it }, label = { Text("Current password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true); OutlinedTextField(password, { password = it }, label = { Text("New password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true) } }, dismissButton = { TextButton({ changingPassword = false }) { Text("Cancel") } }, confirmButton = { Button(enabled = password.length >= 8, onClick = { scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, true, password, currentPassword.takeIf { methods?.passwordEnabled == true && it.isNotEmpty() }) }.onSuccess { methods = methods?.copy(passwordEnabled = it); changingPassword = false; password = ""; currentPassword = ""; message = "Password updated" }.onFailure { message = it.message } } }) { Text("Save") } })
-    if (recoveryCodes.isNotEmpty()) AlertDialog(onDismissRequest = {}, title = { Text("Save your recovery codes") }, text = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("Each code can be used once. Store them somewhere safe.", color = MaterialTheme.colorScheme.onSurfaceVariant); recoveryCodes.forEach { code -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(code, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); IconButton({ clipboard.setText(AnnotatedString(code)) }) { Icon(Icons.Rounded.ContentCopy, "Copy code") } } }; OutlinedButton({ clipboard.setText(AnnotatedString(recoveryCodes.joinToString("\n"))) }, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("Copy all") } } }, confirmButton = { Button({ recoveryCodes = emptyList() }) { Text("I saved them") } })
+    if (changingPassword) ConduitDialog(
+        if (methods?.passwordEnabled == true) "Change password" else "Enable password",
+        onDismiss = { changingPassword = false },
+        confirm = DialogAction("Save", enabled = password.length >= 8) { scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, true, password, currentPassword.takeIf { methods?.passwordEnabled == true && it.isNotEmpty() }) }.onSuccess { methods = methods?.copy(passwordEnabled = it); changingPassword = false; password = ""; currentPassword = ""; message = "Password updated" }.onFailure { message = it.message } } },
+    ) {
+        if (methods?.passwordEnabled == true) ConduitField(currentPassword, { currentPassword = it }, "Current password", Modifier.fillMaxWidth().padding(bottom = 12.dp), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        ConduitField(password, { password = it }, "New password", Modifier.fillMaxWidth(), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+    }
+    if (recoveryCodes.isNotEmpty()) ConduitDialog(
+        "Save your recovery codes",
+        onDismiss = {},
+        message = "Each code can be used once. Store them somewhere safe.",
+        confirm = DialogAction("I saved them") { recoveryCodes = emptyList() },
+        cancel = DialogAction("Copy all") { clipboard.setText(AnnotatedString(recoveryCodes.joinToString("\n"))) },
+    ) {
+        LazyColumn {
+            items(recoveryCodes) { code -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(code, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); IconButton({ clipboard.setText(AnnotatedString(code)) }) { Icon(Icons.Rounded.ContentCopy, "Copy code") } } }
+        }
+    }
 }
 
 @Composable
@@ -4517,21 +4534,16 @@ private fun HomeRowsSettingsScreen(
     }
     renaming?.let { target ->
         var title by remember(target.key) { mutableStateOf(target.title) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            modifier = Modifier.dismissKeyboardOnOutsideTouch(),
-            title = { Text("Rename row") },
-            text = {
-                OutlinedTextField(title, { title = it.take(120) }, singleLine = true, placeholder = { Text(target.defaultTitle) }, supportingText = { Text("Leave empty to use ${target.defaultTitle}") })
+        ConduitDialog(
+            "Rename row",
+            onDismiss = { renaming = null },
+            confirm = DialogAction("Done") {
+                rows = rows.map { if (it.key == target.key) it.copy(title = title.trim().ifEmpty { target.defaultTitle }) else it }
+                renaming = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    rows = rows.map { if (it.key == target.key) it.copy(title = title.trim().ifEmpty { target.defaultTitle }) else it }
-                    renaming = null
-                }) { Text("Done") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
-        )
+        ) {
+            ConduitField(title, { title = it.take(120) }, "Name", Modifier.fillMaxWidth(), placeholder = target.defaultTitle, note = "Leave empty to use ${target.defaultTitle}", showLabel = false)
+        }
     }
 }
 

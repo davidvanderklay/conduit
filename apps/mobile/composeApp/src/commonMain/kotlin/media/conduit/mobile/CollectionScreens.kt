@@ -185,36 +185,29 @@ private fun TmdbListPicker(
             Result.failure(cause)
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.dismissKeyboardOnOutsideTouch(),
-        title = { Text("Add from TMDB") },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TmdbLists.forEach { (key, label) -> FilterChip(key == type, { onType(key) }, { Text(label) }) }
-                }
-                OutlinedTextField(query, { query = it.take(100) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
-                found?.onSuccess { lists ->
-                    if (lists.isEmpty()) Text("Nothing found.", Modifier.padding(top = 12.dp))
-                    LazyColumn(Modifier.fillMaxWidth()) {
-                        items(lists, key = { it.id }) { list ->
-                            Row(
-                                Modifier.fillMaxWidth().clickable { onPick(list.asCollectionSource(type)) }.padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AsyncImage(list.image, null, Modifier.size(width = 56.dp, height = 44.dp))
-                                TwoLines(list.name, list.detail, Modifier.weight(1f))
-                            }
+    ConduitDialog("Add from TMDB", onDismiss) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TmdbLists.forEach { (key, label) -> FilterChip(key == type, { onType(key) }, { Text(label) }) }
+            }
+            OutlinedTextField(query, { query = it.take(100) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+            found?.onSuccess { lists ->
+                if (lists.isEmpty()) Text("Nothing found.", Modifier.padding(top = 12.dp))
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    items(lists, key = { it.id }) { list ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(list.asCollectionSource(type)) }.padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(list.image, null, Modifier.size(width = 56.dp, height = 44.dp))
+                            TwoLines(list.name, list.detail, Modifier.weight(1f))
                         }
                     }
-                }?.onFailure { Text(it.message ?: "Unable to search TMDB", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+                }
+            }?.onFailure { Text(it.message ?: "Unable to search TMDB", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp)) }
+        }
+    }
 }
 
 @Composable
@@ -268,32 +261,19 @@ private fun AddToCollectionDialog(
             saving = false
         }
     }
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        modifier = Modifier.dismissKeyboardOnOutsideTouch(),
-        title = { Text("Add ${item.name} to a collection") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                collections.forEach { collection ->
-                    val on = collection.sources.any { it.isTitle(item) }
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, enabled = !saving, role = Role.Checkbox) {
-                            val others = collection.sources.filterNot { it.isTitle(item) }
-                            save(collection.copy(sources = if (on) others else others + item.asCollectionSource()))
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(on, null)
-                        Text(collection.name, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
-                    }
-                }
-                OutlinedTextField(
-                    name, { name = it.take(NameLength) }, singleLine = true, label = { Text("New collection") },
-                    trailingIcon = {
-                        TextButton(
-                            onClick = { save(newCollection(name.trim(), listOf(item.asCollectionSource()))) { name = "" } },
-                            enabled = !saving && name.isNotBlank(),
-                        ) { Text("Create") }
+    ConduitDialog(
+        "Add ${item.name} to a collection",
+        onDismiss = { if (!saving) onDismiss() },
+        confirm = DialogAction("Done", enabled = !saving, onClick = onDismiss),
+        cancel = null,
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            collections.forEach { collection ->
+                val on = collection.sources.any { it.isTitle(item) }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, enabled = !saving, role = Role.Checkbox) {
+                        val others = collection.sources.filterNot { it.isTitle(item) }
+                        save(collection.copy(sources = if (on) others else others + item.asCollectionSource()))
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )

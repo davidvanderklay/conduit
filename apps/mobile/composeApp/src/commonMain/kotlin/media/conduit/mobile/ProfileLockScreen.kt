@@ -22,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -283,34 +282,29 @@ internal fun PinDialog(target: PinTarget, onSubmit: suspend (form: PinForm, remo
     val scope = rememberCoroutineScope()
     val form = remember(target.path) { PinForm(target) }
     fun submit(remove: Boolean) { scope.launch { if (onSubmit(form, remove)) onDismiss() } }
-    AlertDialog(
-        onDismissRequest = { if (!form.pending) onDismiss() },
-        title = { Text(target.title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (form.withPin) PinField(form.current, target.currentLabel, Modifier.fillMaxWidth()) { form.current = it }
-                if (form.withPassword) {
-                    OutlinedTextField(
-                        form.password, { form.password = it }, label = { Text("Account password") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(NO_PASSWORD_HINT, style = MaterialTheme.typography.bodySmall)
-                }
-                PinField(form.new, "New PIN, 4 digits", Modifier.fillMaxWidth()) { form.new = it }
-                form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (target.asksForPin) TextButton(onClick = { form.forgot = !form.forgot; form.error = null }) { Text(if (form.forgot) "Use PIN" else "Forgot PIN?") }
+    ConduitDialog(
+        target.title,
+        onDismiss = { if (!form.pending) onDismiss() },
+        confirm = DialogAction("Save PIN", enabled = form.canSave) { submit(remove = false) },
+        cancel = DialogAction("Cancel", enabled = !form.pending, onClick = onDismiss),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (form.withPin) PinField(form.current, target.currentLabel, Modifier.fillMaxWidth()) { form.current = it }
+            if (form.withPassword) {
+                OutlinedTextField(
+                    form.password, { form.password = it }, label = { Text("Account password") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(NO_PASSWORD_HINT, style = MaterialTheme.typography.bodySmall)
             }
-        },
-        confirmButton = { TextButton(onClick = { submit(remove = false) }, enabled = form.canSave) { Text("Save PIN") } },
-        dismissButton = {
-            Row {
-                if (target.exists) TextButton(onClick = { submit(remove = true) }, enabled = form.canRemove) { Text("Remove PIN", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss, enabled = !form.pending) { Text("Cancel") }
-            }
-        },
-    )
+            PinField(form.new, "New PIN, 4 digits", Modifier.fillMaxWidth()) { form.new = it }
+            form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (target.asksForPin) TextButton(onClick = { form.forgot = !form.forgot; form.error = null }) { Text(if (form.forgot) "Use PIN" else "Forgot PIN?") }
+            if (target.exists) ConduitButton(DialogAction("Remove PIN", enabled = form.canRemove, destructive = true) { submit(remove = true) }, Modifier.fillMaxWidth())
+        }
+    }
 }
 
 /** The profile's PIN and the parental PIN, in the profile editor. Nothing on servers without PINs. */
