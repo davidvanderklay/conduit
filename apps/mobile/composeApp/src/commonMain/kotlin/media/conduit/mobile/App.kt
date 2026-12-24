@@ -4,6 +4,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
@@ -64,7 +66,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
@@ -722,9 +728,15 @@ private fun SignInScreen(
         serverSnackbar.showSnackbar(notice)
         onDismissServerNotice()
     }
-    // Top-aligned like the household and recovery steps, so the flow doesn't jump between screens.
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).widthIn(max = 460.dp).fillMaxWidth().padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val form = remember { BringIntoViewRequester() }
+    var typing by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+      BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        // What the keyboard leaves. Keeps the button in view with the fields while it opens.
+        val room = maxHeight
+        LaunchedEffect(typing, room) { if (typing) form.bringIntoView() }
+        // At least as tall as the room there is, so the weighted spacers share what the form leaves over.
+        Column(Modifier.verticalScroll(rememberScrollState()).widthIn(max = 460.dp).fillMaxWidth().heightIn(min = room).padding(start = PageGutter, end = PageGutter, top = 6.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(bottom = 16.dp).height(OnboardingHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
                 OnboardingBrand()
                 Spacer(Modifier.weight(1f))
@@ -742,6 +754,7 @@ private fun SignInScreen(
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
             // The form sits directly on the page; heading, subtitle and links center over the full-width fields.
             Box(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -763,12 +776,13 @@ private fun SignInScreen(
                 Button(enabled = authenticationReady && !pending && !oauthLaunching, onClick = onOAuth, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF202124), disabledContainerColor = Color(0xFFE6E6E6), disabledContentColor = Color(0xFF5F6368)), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(PrimaryButtonHeight)) { GoogleMark(); Spacer(Modifier.width(12.dp)); Text(if (oauthLaunching) "Opening sign-in…" else if (oauthPending) "Resume sign-in" else it.displayName ?: "Continue with Google", fontWeight = FontWeight.SemiBold) }
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(.1f)); Text("or", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp)); HorizontalDivider(Modifier.weight(1f), color = Color.White.copy(.1f)) }
             }
+            Column(Modifier.bringIntoViewRequester(form).onFocusChanged { typing = it.hasFocus }.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             TextField(
                 value = email,
                 onValueChange = { email = it; error = null },
                 label = { Text("Email address") }, placeholder = { Text("you@example.com") },
                 singleLine = true, shape = RoundedCornerShape(12.dp), colors = conduitFilledFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username + ContentType.EmailAddress },
             )
             if (recovering) TextField(value = recoveryCode, onValueChange = { recoveryCode = it; error = null }, label = { Text("Recovery code") }, placeholder = { Text("XXXX-XXXX-XXXX-XXXX") }, singleLine = true, shape = RoundedCornerShape(12.dp), colors = conduitFilledFieldColors(), modifier = Modifier.fillMaxWidth())
             TextField(
@@ -777,7 +791,7 @@ private fun SignInScreen(
                 label = { Text(if (recovering) "New password" else "Password") }, placeholder = { Text(if (registering || recovering) "At least 8 characters" else "Enter your password") },
                 singleLine = true, shape = RoundedCornerShape(12.dp), colors = conduitFilledFieldColors(),
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentType = if (registering || recovering) ContentType.NewPassword else ContentType.Password },
             )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
             val canSubmit = authenticationReady && !pending && email.isNotBlank() && password.length >= 8 && (!recovering || recoveryCode.isNotBlank())
@@ -796,6 +810,7 @@ private fun SignInScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+            }
             if (password.isNotEmpty() && password.length < 8) {
                 Text(
                     "Password must contain at least 8 characters.",
@@ -803,8 +818,8 @@ private fun SignInScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            // Pulled up 8dp so the links' text sits about 22dp under the button, despite TextButton's touch padding.
-            Column(Modifier.fillMaxWidth().offset(y = (-8).dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // Pulled up 18dp so the links' text sits about 22dp under the button, despite TextButton's touch padding.
+            Column(Modifier.fillMaxWidth().offset(y = (-18).dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // Secondary links share one style: gray lead-in, white action.
                 if (authenticationReady && !recovering && !registering) TextButton(onClick = { recovering = true; error = null; password = "" }) { OnboardingLink("Lost your password?", "Use recovery code") }
                 if (recovering) TextButton(onClick = { recovering = false; error = null; password = "" }) { OnboardingLink("Remembered it?", "Back to sign in") }
@@ -816,22 +831,21 @@ private fun SignInScreen(
             }
                 }
             }
+            Spacer(Modifier.weight(2f))
         }
-        if (showServerDialog) Dialog(onDismissRequest = { if (!serverPending) showServerDialog = false }) {
-            Surface(Modifier.dismissKeyboardOnOutsideTouch().fillMaxWidth().widthIn(max = 440.dp), shape = RoundedCornerShape(12.dp), color = Color(0xFF18181B), contentColor = Color.White, border = BorderStroke(1.dp, Color.White.copy(.12f)), tonalElevation = 8.dp) {
-              Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.Public, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp)); Column { Text("Choose your server", fontWeight = FontWeight.Bold); Text("Your choice stays on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } }
-                ServerChoiceRow("Default server", DefaultServerEndpoint.baseUrl, useDefault) { useDefault = true }
-                ServerChoiceRow("Self-hosted server", "Connect directly to your own instance", !useDefault) { useDefault = false }
-                if (!useDefault) OutlinedTextField(value = customServer, onValueChange = { customServer = it }, label = { Text("Server address") }, placeholder = { Text("https://conduit.example.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                serverError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-                    TextButton(onClick = { showServerDialog = false }, enabled = !serverPending) { Text("Cancel", color = Color.White.copy(.7f)) }
-                    Button(onClick = { onConnectServer(if (useDefault) DefaultServerEndpoint.baseUrl else customServer) }, enabled = !serverPending && (useDefault || customServer.isNotBlank())) { if (serverPending) { LoadingIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }; Text(if (serverPending) "Checking…" else "Connect") }
-                }
-              }
-            }
-          }
+      }
+        if (showServerDialog) ConduitDialog(
+            "Choose your server",
+            onDismiss = { if (!serverPending) showServerDialog = false },
+            message = "Your choice stays on this device.",
+            confirm = DialogAction(if (serverPending) "Checking…" else "Connect", enabled = !serverPending && (useDefault || customServer.isNotBlank())) { onConnectServer(if (useDefault) DefaultServerEndpoint.baseUrl else customServer) },
+            cancel = DialogAction("Cancel", enabled = !serverPending) { showServerDialog = false },
+        ) {
+            DialogChoice("Default server", useDefault, DefaultServerEndpoint.baseUrl) { useDefault = true }
+            DialogChoice("Self-hosted server", !useDefault, "Connect directly to your own instance") { useDefault = false }
+            if (!useDefault) ConduitField(customServer, { customServer = it }, "Server address", Modifier.fillMaxWidth().padding(top = 12.dp), placeholder = "https://conduit.example.com")
+            serverError?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        }
         SnackbarHost(
             hostState = serverSnackbar,
             modifier = Modifier.align(Alignment.BottomCenter).safeContentPadding().padding(12.dp),
@@ -869,11 +883,6 @@ private fun GoogleMark() {
 }
 
 @Composable
-private fun ServerChoiceRow(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = if (selected) MaterialTheme.colorScheme.primary.copy(.12f) else Color.White.copy(.035f), contentColor = Color.White, border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(.6f) else Color.White.copy(.08f)), shape = RoundedCornerShape(12.dp)) { Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontWeight = FontWeight.SemiBold); Text(detail, color = Color.White.copy(.55f), style = MaterialTheme.typography.bodySmall, maxLines = 1) }; if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary) } }
-}
-
-@Composable
 private fun ConnectionError(message: String, onRetry: () -> Unit, onChangeServer: () -> Unit) {
     LocalTvPresentation.current?.let { it.ConnectionError(message, onRetry, onChangeServer); return }
     Surface(Modifier.fillMaxSize()) {
@@ -884,7 +893,7 @@ private fun ConnectionError(message: String, onRetry: () -> Unit, onChangeServer
             Text("Server unavailable", style = OnboardingTitleStyle)
             Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
             Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(PrimaryButtonHeight), shape = RoundedCornerShape(12.dp)) { Text("Retry", fontWeight = FontWeight.SemiBold) }
-            TextButton(onClick = onChangeServer, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) { Text("Use another server") }
+            ConduitButton(DialogAction("Use another server", onClick = onChangeServer), Modifier.fillMaxWidth().padding(top = 8.dp), minHeight = PrimaryButtonHeight)
         }
     }
 }
@@ -912,35 +921,24 @@ private fun ServerSetup(state: AppState, dispatch: (AppAction) -> Unit) {
                 Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text("conduit", style = MaterialTheme.typography.displaySmall)
-                Text("Connect to your server", style = MaterialTheme.typography.headlineSmall)
+                OnboardingBrand()
+                Text("Connect to your server", style = OnboardingTitleStyle)
                 Text(
                     "Use HTTPS for hosted or self-hosted instances. HTTP is limited to local development hosts.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedTextField(
-                    value = state.setupInput,
-                    onValueChange = { dispatch(AppAction.SetupInputChanged(it)) },
-                    label = { Text("Server URL") },
-                    placeholder = { Text("https://conduit.example") },
-                    supportingText = state.setupError?.let { message -> { Text(message) } },
+                ConduitField(
+                    state.setupInput, { dispatch(AppAction.SetupInputChanged(it)) }, "Server URL", Modifier.fillMaxWidth(),
+                    placeholder = "https://conduit.example",
+                    note = state.setupError,
                     isError = state.setupError != null,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
                 )
-                Button(
-                    onClick = { dispatch(AppAction.ConnectRequested) },
-                    enabled = state.pendingEndpoint == null,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (state.pendingEndpoint != null) {
-                        LoadingIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Checking server…")
-                    } else {
-                        Text("Continue")
-                    }
-                }
+                val checking = state.pendingEndpoint != null
+                ConduitButton(
+                    DialogAction(if (checking) "Checking server…" else "Continue", enabled = !checking) { dispatch(AppAction.ConnectRequested) },
+                    Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+                )
                 Text(
                     "conduit checks server health and authentication capabilities before saving it.",
                     style = MaterialTheme.typography.bodySmall,
