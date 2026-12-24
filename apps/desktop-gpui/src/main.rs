@@ -265,7 +265,7 @@ impl Conduit {
                 account
                     .library
                     .update(cx, |library, cx| library.refresh(cx).detach());
-                this.reload_collections(cx);
+                this.reload_profile(cx);
             }
         })
         .detach();
@@ -515,8 +515,8 @@ impl Conduit {
         });
     }
 
-    /// Another device may have changed them.
-    fn reload_collections(&self, cx: &mut Context<Self>) {
+    /// Another device may have changed its collections or age limit.
+    fn reload_profile(&self, cx: &mut Context<Self>) {
         let Page::Home(_, account) = &self.page else {
             return;
         };
@@ -541,6 +541,19 @@ impl Conduit {
                     && before.collections.as_ref() != Some(&collections)
                 {
                     this.set_collections(collections, cx);
+                }
+                let Page::Home(_, account) = &mut this.page else {
+                    return;
+                };
+                if account.profile.id == before.id
+                    && account.profile.rating_limit == before.rating_limit
+                    && before.rating_limit != profile.rating_limit
+                {
+                    let current = Arc::make_mut(&mut account.profile);
+                    current.is_kids = profile.is_kids;
+                    current.rating_limit = profile.rating_limit;
+                    let (library, profile) = (account.library.clone(), account.profile.clone());
+                    library.update(cx, |library, cx| library.set_profile(profile, cx));
                 }
             });
         })

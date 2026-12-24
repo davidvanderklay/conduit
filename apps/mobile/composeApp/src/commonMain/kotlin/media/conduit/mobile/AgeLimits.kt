@@ -126,6 +126,14 @@ internal fun AgeGate(item: CatalogItem, playbackSession: PlaybackSessionControll
     }
 }
 
+/** Ends playback that goes on outside the details, as in the mini player, when a changed limit rules the title out. */
+@Composable
+internal fun CloseWhenRefused(playing: PlaybackIdentity, playbackSession: PlaybackSessionController) {
+    val check = rememberAllowed(remember(playing) { listOf(RatedTitle(playing.mediaType, playing.mediaId)) }) { it }
+    val refused = check.items.isEmpty() && !check.checking && !check.failed
+    LaunchedEffect(refused) { if (refused) playbackSession.close() }
+}
+
 internal const val AGE_LIMIT_DESCRIPTION = "Hides titles rated above it, and titles without a known rating."
 internal const val AGE_LIMIT_UNAVAILABLE = "Not available on this server, because it can't look up age ratings. All titles are shown."
 

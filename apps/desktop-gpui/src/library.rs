@@ -259,6 +259,7 @@ impl Library {
     /// Asks the server again. Resolves when it has answered.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
         self.refreshes += 1;
+        self.ratings.try_again();
         let (refresh, changes) = (self.refreshes, self.changes);
         let (api, profile) = (self.api.clone(), self.profile.clone());
         cx.spawn(async move |this, cx| {

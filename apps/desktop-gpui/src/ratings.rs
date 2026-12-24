@@ -108,6 +108,11 @@ impl Ratings {
         failed
     }
 
+    /// Forgets how often titles could not be checked, so that they come back after an outage.
+    pub fn try_again(&mut self) {
+        self.tries.clear();
+    }
+
     /// Lets titles be asked about again.
     pub fn retry(&mut self, keys: &[Key]) {
         for key in keys {
@@ -247,6 +252,8 @@ mod tests {
         }
         ratings.retry(&failed);
         assert!(ratings.missing(keys.iter()).is_empty());
+        ratings.try_again();
+        assert_eq!(ratings.missing(keys.iter()), failed);
 
         ratings.set_limit(&limited(None));
         assert!(keys.iter().all(|key| ratings.allows(key)));

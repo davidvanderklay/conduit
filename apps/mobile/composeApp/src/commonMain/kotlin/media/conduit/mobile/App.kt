@@ -1882,6 +1882,7 @@ private fun BoxScope.PlaybackSessionHost(
     val miniplayerOnBack = preferences.miniplayerOnBack && tv == null
     val engineBridge = remember { PlayerEngineBridge() }
     val request = session.request ?: return
+    CloseWhenRefused(request.identity, controller)
     val upNext = playbackUpNext(request, snapshot?.queue.orEmpty())
     SideEffect {
         controller.updateQueuedNext(request.identity, upNext?.queuedItem)
