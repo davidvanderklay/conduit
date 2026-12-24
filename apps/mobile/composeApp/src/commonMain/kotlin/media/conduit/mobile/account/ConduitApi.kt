@@ -210,6 +210,8 @@ sealed interface ProgressOperation {
         val playbackSource: PlaybackSource? = null,
         val checkpointSessionId: String,
         val checkpointSequence: Long,
+        /** How long this waited to be sent. Set only when it waited, so the server can keep newer progress. */
+        val checkpointAgeMs: Long? = null,
     ) : ProgressOperation
 
     @Serializable

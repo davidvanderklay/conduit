@@ -57,6 +57,7 @@ class PlaybackHandoffTest {
         controller.minimize()
         advanceUntilIdle()
         saved.clear()
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 50_000, durationMs = 100_000))
 
         val attempt = controller.beginPlaybackIntent(replacement.identity, replacement.title, null)
 
@@ -70,7 +71,7 @@ class PlaybackHandoffTest {
         assertNotNull(controller.state.transition)
         advanceUntilIdle()
         assertEquals(old.identity, saved.single().first.identity)
-        assertEquals(42_000, saved.single().second.positionMs)
+        assertEquals(50_000, saved.single().second.positionMs)
     }
 
     @Test
