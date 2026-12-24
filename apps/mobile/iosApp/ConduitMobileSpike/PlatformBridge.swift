@@ -310,6 +310,7 @@ enum ConduitPlatformRegistration {
         #if CONDUIT_P2P
         IosP2pEnvironmentFactory.shared.register(value: ConduitP2pEnvironment())
         #endif
+        IosEpisodeNotifications.shared.start()
         IosPlatformBridgeFactory.shared.registerAppEvents(bridge: ConduitAppEventsBridge())
         IosPlatformBridgeFactory.shared.register(
             secureStore: ConduitKeychainStore(),

@@ -59,5 +59,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: media.conduit.mobile.tests
         GENERATE_INFOPLIST_FILE: YES
+        FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/conduit.app/conduit"
         BUNDLE_LOADER: "$(TEST_HOST)"

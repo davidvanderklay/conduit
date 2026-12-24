@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import media.conduit.mobile.account.MobileOAuthCallbacks
+import media.conduit.mobile.notifications.captureEpisodeNotificationTap
 import media.conduit.mobile.tv.ConduitTvPresentation
 import media.conduit.mobile.tv.isTelevision
 import java.lang.ref.WeakReference
@@ -44,6 +45,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         MobileOAuthCallbacks.capture(intent)
+        // A restored or reopened activity gets its old intent again.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) captureEpisodeNotificationTap(intent)
         val tv = ConduitTvPresentation.takeIf { isTelevision() }
         setContent { CompositionLocalProvider(LocalTvPresentation provides tv) { App() } }
     }
@@ -77,6 +80,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         MobileOAuthCallbacks.capture(intent)
+        captureEpisodeNotificationTap(intent)
     }
 
     override fun onUserLeaveHint() {

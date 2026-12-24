@@ -3,6 +3,7 @@ package media.conduit.mobile
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.account.MetaItem
+import media.conduit.mobile.account.VideoItem
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,11 +20,13 @@ internal data class MobileCalendarRelease(
     val key: String,
     val date: String,
     val item: CatalogItem,
-    val videoId: String? = null,
+    val video: VideoItem? = null,
     val image: String? = null,
     val title: String,
     val subtitle: String,
-)
+) {
+    val videoId: String? get() = video?.id
+}
 
 internal fun buildMobileCalendarReleases(
     items: List<Pair<LibraryItemSummary, MetaItem>>,
@@ -49,7 +52,7 @@ internal fun buildMobileCalendarReleases(
                 key = "series:${saved.id}:${video.id}:$date",
                 date = date,
                 item = item,
-                videoId = video.id,
+                video = video,
                 image = video.thumbnail ?: meta.background ?: meta.poster,
                 title = meta.name,
                 subtitle = buildString {
