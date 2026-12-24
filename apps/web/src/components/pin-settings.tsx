@@ -41,7 +41,7 @@ export function PinSettings({
         )}
         <PinRow
           title="Parental PIN"
-          description="Opens every profile and locks the ones that are not for kids. Changing whether a profile is for kids takes it too."
+          description="Opens every profile, and locks those that are not for kids and have no age limit. Adding a profile or changing its limit takes it too."
           path={`/v1/households/${householdId}/parental-pin`}
           activeProfileId={activeProfileId}
           exists={hasParentalPin}

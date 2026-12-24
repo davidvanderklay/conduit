@@ -301,10 +301,10 @@ export function DiscoverView({
               )}
             />
             <div ref={loadMoreRef} className="flex min-h-28 items-center justify-center">
-              {results.isFetchingNextPage && (
+              {(results.isFetchingNextPage || (results.hasNextPage && allowed.checking)) && (
                 <span className="flex items-center gap-2 text-sm text-zinc-400">
                   <LoaderCircle className="animate-spin text-amber-400" size={18} />
-                  Loading more…
+                  {results.isFetchingNextPage ? "Loading more…" : "Checking age ratings…"}
                 </span>
               )}
               {results.hasNextPage && !results.isFetchingNextPage && paused && !allowed.checking && (
