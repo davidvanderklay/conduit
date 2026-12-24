@@ -61,6 +61,7 @@ import media.conduit.mobile.ProfileHeader
 import media.conduit.mobile.SettingsTitleStyle
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.playbackSourceForStream
+import media.conduit.mobile.rememberAllowed
 
 @Composable
 internal fun DownloadsScreen(
@@ -76,7 +77,9 @@ internal fun DownloadsScreen(
     val savedBytes by downloads.savedBytes.collectAsState()
     val activeId by downloads.activeId.collectAsState()
     var removing by remember { mutableStateOf<Download?>(null) }
-    val (finished, pending) = all.filter(profile::belongsHere).partition { it.state == DownloadState.Done }
+    val own = all.filter(profile::belongsHere)
+    val allowed = rememberAllowed(own, Download::rated)
+    val (finished, pending) = allowed.items.partition { it.state == DownloadState.Done }
     val items = pending + finished.sortedWith(compareBy({ it.name.lowercase() }, { it.season ?: 0 }, { it.episode ?: 0 }))
 
     PlatformBackHandler(enabled = active, onBack = onBack, onBackCancelled = onBackCancelled, interactiveBack = true)
@@ -85,7 +88,8 @@ internal fun DownloadsScreen(
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "Nothing downloaded yet. Tap the download icon next to a source to save it for offline viewing.",
+                    if (own.isEmpty()) "Nothing downloaded yet. Tap the download icon next to a source to save it for offline viewing."
+                    else allowed.notice,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
@@ -223,12 +227,12 @@ internal fun rememberSavedDownload(mediaId: String, videoId: String): Download? 
     return profile.find(items, mediaId, videoId)
 }
 
-/** Everything the active profile saved or is saving. */
+/** Everything the active profile saved or is saving, and may see. */
 @Composable
 internal fun rememberProfileDownloads(): List<Download> {
     val profile = LocalDownloads.current ?: return emptyList()
     val items by profile.downloads.items.collectAsState()
-    return items.filter(profile::belongsHere)
+    return rememberAllowed(items.filter(profile::belongsHere), Download::rated).items
 }
 
 /** The way into Downloads from the library, there once something has been saved. */
@@ -295,7 +299,7 @@ internal fun SourceDownloadButton(source: StreamSource, onDownload: (StreamSourc
 internal fun SourceDownloadProgress(download: Download, source: StreamSource, onDownload: ((StreamSource) -> Unit)?) {
     val profile = LocalDownloads.current ?: return
     val savedBytes by profile.downloads.savedBytes.collectAsState()
-    val transfers by profile.downloads.active.collectAsState()
+    val activeId by profile.downloads.activeId.collectAsState()
     val saved = savedBytes[download.id] ?: 0L
     val total = download.totalBytes?.takeIf { it > 0 }
     val part = total?.let { (saved.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
@@ -326,7 +330,7 @@ internal fun SourceDownloadProgress(download: Download, source: StreamSource, on
                 DownloadState.Failed -> "Failed"
                 DownloadState.Paused -> "Paused"
                 DownloadState.Queued -> when {
-                    download.id !in transfers -> "Waiting"
+                    download.id != activeId -> "Waiting"
                     total == null && saved > 0 -> formatBytes(saved)
                     else -> "${(part * 100).toInt()}%"
                 }

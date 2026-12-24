@@ -12,7 +12,10 @@ import kotlinx.coroutines.test.runTest
 import media.conduit.mobile.PlaybackSessionCallbacks
 import media.conduit.mobile.PlaybackSessionController
 import media.conduit.mobile.PlaybackState
+import media.conduit.mobile.account.AgeLimit
+import media.conduit.mobile.account.Certification
 import media.conduit.mobile.account.PlaybackSource
+import media.conduit.mobile.account.RatedTitle
 import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.SubtitleItem
@@ -50,6 +53,30 @@ class DownloadsTest {
         val restarted = downloads()
         assertEquals("one", restarted.next()?.id)
         assertEquals(2, platform.starts, "a restart continues what was queued")
+    }
+
+    @Test
+    fun anAgeLimitHoldsForDownloadsWithoutAConnection() = runTest {
+        val downloads = downloads()
+        fun movie(id: String, rating: String?) = download(id).copy(rating = rating)
+        listOf(movie("tt1", "PG"), movie("tt2", "PG-13"), movie("tt3", null)).forEach(downloads::add)
+        fun limit(maxAge: Int, lookUp: suspend (List<RatedTitle>) -> List<Certification>) = AgeLimit(
+            maxAge, downloaded = downloads.ratings("a", "p"), onRated = { downloads.rated("a", "p", it) }, lookUp = lookUp,
+        )
+        suspend fun visible(limit: AgeLimit): List<String> {
+            limit.check(downloads.items.value.map(Download::rated))
+            return downloads.items.value.filter { limit.allows(it.rated()) }.map(Download::id)
+        }
+        val offline: suspend (List<RatedTitle>) -> List<Certification> = { error("offline") }
+        assertEquals(listOf("tt1", "tt2"), visible(limit(14, offline)), "an unknown rating is never allowed")
+        assertEquals(listOf("tt1"), visible(limit(10, offline)), "a lower limit counts right away")
+
+        // The server's answer wins, and is kept for the next time without a connection.
+        val answers = mapOf("tt1" to "R", "tt2" to "PG", "tt3" to "G")
+        val online = visible(limit(10) { titles -> titles.map { Certification(it.type, it.id, answers[it.id]) } })
+        assertEquals(listOf("tt2", "tt3"), online)
+        assertEquals(listOf("tt2", "tt3"), visible(limit(10, offline)))
+        assertEquals(emptyList(), downloads.ratings("a", "other"), "ratings stay with their profile")
     }
 
     @Test

@@ -11,6 +11,7 @@ import media.conduit.mobile.PlaybackResumeDecision
 import media.conduit.mobile.PlaybackResumeDialog
 import media.conduit.mobile.PlaybackSessionCallbacks
 import media.conduit.mobile.PlaybackSessionController
+import media.conduit.mobile.account.AgeLimit
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.ConduitApi
 import media.conduit.mobile.account.InstalledAddonSummary
@@ -29,6 +30,7 @@ import media.conduit.mobile.displayTitle
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.playbackResumeDecision
 import media.conduit.mobile.playbackStartPosition
+import media.conduit.mobile.rated
 import media.conduit.mobile.resolveProgressState
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -41,6 +43,7 @@ internal class ProfileDownloads(
     val downloads: Downloads,
     private val account: String,
     private val profileId: String,
+    private val ageLimit: AgeLimit?,
     private val session: PlaybackSessionController,
     private val outbox: PlaybackProgressOutbox,
     private val baseUrl: String,
@@ -59,7 +62,7 @@ internal class ProfileDownloads(
     fun belongsHere(download: Download) = download.account == account && download.profileId == profileId
 
     fun find(items: List<Download>, mediaId: String, videoId: String): Download? =
-        items.firstOrNull { belongsHere(it) && it.mediaId == mediaId && it.videoId == videoId }
+        items.firstOrNull { belongsHere(it) && it.mediaId == mediaId && it.videoId == videoId && ageLimit?.allows(it.rated()) != false }
 
     /** Plays the finished download of this title or episode, if there is one, from where the viewer left off. */
     fun playSaved(item: CatalogItem, videoId: String?): Boolean {
@@ -120,6 +123,7 @@ internal class ProfileDownloads(
                 poster = meta?.poster ?: item.poster,
                 artwork = video?.thumbnail ?: meta?.background ?: item.background,
                 logo = meta?.logo,
+                rating = ageLimit?.rating(item.rated()),
                 subtitles = offered,
             ),
         )

@@ -17,10 +17,13 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import media.conduit.mobile.PlaybackIdentity
 import media.conduit.mobile.PlaybackRequest
+import media.conduit.mobile.account.Certification
 import media.conduit.mobile.account.LifecycleDiagnostics
 import media.conduit.mobile.account.PlaybackSource
+import media.conduit.mobile.account.RatedTitle
 import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.account.SubtitleItem
+import media.conduit.mobile.account.key
 import media.conduit.mobile.foundation.SecureStore
 import media.conduit.mobile.playbackTitle
 import media.conduit.mobile.sameLanguage
@@ -56,6 +59,8 @@ data class Download(
     /** Subtitles on this device, with the file name in place of the link. */
     val savedSubtitles: List<SubtitleItem> = emptyList(),
     val posterSaved: Boolean = false,
+    /** The age rating last heard from the server, for a profile with an age limit that is offline. */
+    val rating: String? = null,
     val state: DownloadState = DownloadState.Queued,
     val totalBytes: Long? = null,
     val etag: String? = null,
@@ -159,6 +164,21 @@ class Downloads(
 
     fun removeAccount(account: String) = _items.value.filter { it.account == account }.forEach { remove(it.id) }
 
+    /** The known ratings of what a profile saved. A title without one stays hidden until the server can be asked. */
+    internal fun ratings(account: String, profileId: String): List<Certification> = _items.value
+        .filter { it.account == account && it.profileId == profileId && it.rating != null }
+        .map { Certification(it.mediaType, it.mediaId, it.rating) }
+
+    internal fun rated(account: String, profileId: String, titles: List<Certification>) {
+        val ratings = titles.associate { RatedTitle(it.type, it.id).key to it.rating }
+        _items.update { items ->
+            items.map { item ->
+                val key = item.rated().key
+                if (item.account == account && item.profileId == profileId && key in ratings) item.copy(rating = ratings[key]) else item
+            }
+        }
+    }
+
     fun update(id: String, change: (Download) -> Download) =
         _items.update { items -> items.map { if (it.id == id) change(it) else it } }
 
@@ -230,6 +250,8 @@ expect fun rememberDownloads(): Downloads?
 /** Asks once for whatever the platform needs to show transfer progress outside the app. */
 @Composable
 internal expect fun rememberDownloadPermission(): () -> Unit
+
+internal fun Download.rated() = RatedTitle(mediaType, mediaId)
 
 internal fun Download.isSameVideo(other: Download) =
     account == other.account && profileId == other.profileId && mediaId == other.mediaId && videoId == other.videoId

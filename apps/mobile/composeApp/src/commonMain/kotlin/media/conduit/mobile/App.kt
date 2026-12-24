@@ -1022,9 +1022,13 @@ private fun AppShell(
     val titles = rememberTitlePreloader(api, profileSync.snapshot?.addons.orEmpty())
     var queueManagerOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     val maxAge = activeProfile?.ratingLimit?.takeIf { account.bootstrap.canLimitRatings() }
-    val ageLimit = remember(syncRepository, endpoint.baseUrl, account.session.token, activeProfile?.id, maxAge) {
+    val ageLimit = remember(syncRepository, downloads, endpoint.baseUrl, account.session.token, activeProfile?.id, maxAge) {
         if (maxAge == null) return@remember null
-        AgeLimit(maxAge, syncRepository.cachedAgeLimit(activeProfile.id), { syncRepository.saveAgeLimit(activeProfile.id, it) }) {
+        AgeLimit(
+            maxAge, syncRepository.cachedAgeLimit(activeProfile.id), { syncRepository.saveAgeLimit(activeProfile.id, it) },
+            downloaded = downloads?.ratings(profileCacheScope, activeProfile.id).orEmpty(),
+            onRated = { downloads?.rated(profileCacheScope, activeProfile.id, it) },
+        ) {
             api.certifications(endpoint.baseUrl, account.session.token, it)
         }
     }
@@ -1147,10 +1151,10 @@ private fun AppShell(
         selectedMediaOpenMode = MediaOpenMode.Details
     }
     val latestPreferences by rememberUpdatedState(preferences)
-    val profileDownloads = remember(downloads, activeProfile?.id, account.session.token) {
+    val profileDownloads = remember(downloads, activeProfile?.id, account.session.token, ageLimit) {
         if (downloads == null || activeProfile == null) return@remember null
         ProfileDownloads(
-            downloads, profileCacheScope, activeProfile.id, playbackSession, progressOutbox,
+            downloads, profileCacheScope, activeProfile.id, ageLimit, playbackSession, progressOutbox,
             endpoint.baseUrl, account.session.token, accountId,
             snapshot = { profileSync.snapshot },
             preferences = { latestPreferences },
