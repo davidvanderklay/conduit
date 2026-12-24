@@ -826,7 +826,7 @@ private fun TvAccountSettings(model: TvShellModel) {
                     .onFailure { message = it.message }
             }
         })
-        message?.let { Text(it, color = TvColors.AmberSoft, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp)) }
+        message?.let { Text(it, color = TvColors.Warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 14.dp)) }
         TvSectionLabel("Session", Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp))
         TvSettingRow("Sign out", "Removes this account and its cached data from this TV", destructive = true, onClick = { confirmSignOut = true })
     }

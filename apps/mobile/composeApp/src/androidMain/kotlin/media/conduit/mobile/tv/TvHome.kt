@@ -406,7 +406,8 @@ internal fun TvFacts(facts: List<String>, imdbRating: String?, modifier: Modifie
                     color = TvColors.OnAmber,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Black,
-                    modifier = Modifier.background(TvColors.Amber, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    // IMDb's own yellow, whatever the accent.
+                    modifier = Modifier.background(Color(0xFFFBBF24), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
                 )
                 Text(rating, color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             }

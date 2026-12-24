@@ -321,7 +321,7 @@ internal fun TvEpisodeList(
                             Icon(Icons.Rounded.CheckCircle, "Watched", tint = TvColors.Amber, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
                         } else if (fraction > 0f) {
                             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .22f)))
-                            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(fraction.coerceIn(0f, 1f)).height(3.dp).background(Color(0xFFFFBD00)))
+                            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(fraction.coerceIn(0f, 1f)).height(3.dp).background(TvColors.Amber))
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
