@@ -5012,7 +5012,7 @@ private fun ProfileSwitcherScreen(profiles: List<ProfileSummary>, active: Profil
             items(profiles, key = { it.id }) { profile -> Column(Modifier.clickable { if (managing) onEdit(profile) else onSelect(profile) }, horizontalAlignment = Alignment.CenterHorizontally) { ProfileAvatar(profile, 116, edit = managing); Spacer(Modifier.height(10.dp)); Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Text(profile.name, fontWeight = if (profile.id == active?.id) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false)); if (profile.lock != null) ProfileLockIcon(size = 14.dp) } } }
             item { Column(Modifier.clickable(onClick = onCreate), horizontalAlignment = Alignment.CenterHorizontally) { Surface(shape = CircleShape, color = Color.White.copy(.06f), border = BorderStroke(2.dp, Color.White.copy(.18f)), modifier = Modifier.size(116.dp)) { Icon(Icons.Rounded.Add, "Add profile", Modifier.padding(35.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.height(10.dp)); Text("Add profile", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium) } }
         }
-        ConduitButton(DialogAction(if (managing) "Done" else "Manage profiles") { managing = !managing }, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 34.dp).widthIn(min = 210.dp))
+        ConduitButton(DialogAction(if (managing) "Done" else "Manage profiles") { managing = !managing }, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 112.dp).widthIn(min = 210.dp))
     }
 }
 
