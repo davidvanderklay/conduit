@@ -1053,6 +1053,7 @@ function AuthenticatedApp({
           profiles={activeHousehold.profiles}
           householdId={activeHousehold.id}
           hasParentalPin={activeHousehold.hasParentalPin}
+          tmdbEnabled={bootstrap.data!.tmdbEnabled}
           section={section}
           onNavigate={navigate}
           onSelectProfile={selectProfile}
@@ -1227,6 +1228,7 @@ function ProfileApp({
   profiles,
   householdId,
   hasParentalPin,
+  tmdbEnabled,
   section,
   onNavigate,
   onSelectProfile,
@@ -1251,6 +1253,7 @@ function ProfileApp({
   profiles: Profile[]
   householdId: string
   hasParentalPin?: boolean
+  tmdbEnabled?: boolean
   queueOpen: boolean
   onQueueClose: () => void
   section: AppSection
@@ -1398,6 +1401,7 @@ function ProfileApp({
           addons={addons.data?.addons}
           householdId={householdId}
           hasParentalPin={hasParentalPin}
+          tmdbEnabled={tmdbEnabled}
           onSelectProfile={onSelectProfile}
           onNavigate={onNavigate}
           onSignedOut={onSignedOut}

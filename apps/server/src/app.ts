@@ -10,6 +10,7 @@ import { users } from "./db/schema.js"
 import { createIntegrationSync } from "./integrations/service.js"
 import { loadRuntimeAuthSettings } from "./instance-auth.js"
 import { registerRoutes } from "./routes.js"
+import { Tmdb } from "./tmdb.js"
 
 export async function buildApp(config: Config, db: Database) {
   const app = Fastify({ logger: true, trustProxy: config.trustProxy })
@@ -90,6 +91,17 @@ export async function buildApp(config: Config, db: Database) {
   app.addHook("onListen", async () => integrations.start())
   app.addHook("onClose", async () => integrations.stop())
 
-  await registerRoutes(app, { auth, authSettings, config, db, integrations })
+  const tmdb = new Tmdb(db, config.tmdbReadAccessToken, app.log)
+  app.addHook("onListen", async () => tmdb.start())
+  app.addHook("onClose", async () => tmdb.stop())
+
+  await registerRoutes(app, {
+    auth,
+    authSettings,
+    config,
+    db,
+    integrations,
+    tmdb: config.tmdbReadAccessToken ? tmdb : undefined,
+  })
   return app
 }

@@ -164,6 +164,8 @@ fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>
 pub struct Accounts {
     pub email: String,
     pub profiles: Vec<Profile>,
+    /// Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not.
+    pub tmdb: bool,
 }
 
 impl Accounts {
@@ -589,6 +591,8 @@ impl Api {
         struct Bootstrap {
             user: User,
             households: Vec<Household>,
+            #[serde(default, rename = "tmdbEnabled")]
+            tmdb: bool,
         }
         let bootstrap: Bootstrap = self.get("/v1/bootstrap".into()).await?;
         let profiles = bootstrap.households.into_iter().flat_map(|household| {
@@ -601,6 +605,7 @@ impl Api {
         });
         Ok(Accounts {
             email: bootstrap.user.email,
+            tmdb: bootstrap.tmdb,
             profiles: profiles.collect(),
         })
     }

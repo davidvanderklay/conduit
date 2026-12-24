@@ -70,6 +70,7 @@ import { PROFILE_COLORS, ProfileAvatar, ProfileColorPicker, avatarGradient } fro
 import { PageHeader, pageClassName } from "./ui/page"
 import { SwitchIndicator } from "./ui/switch"
 import { Section } from "./ui/section"
+import { TmdbCredit } from "./tmdb-credit"
 
 export type SettingsPage =
   | "profile"
@@ -188,6 +189,7 @@ export function SettingsView({
   addons,
   householdId,
   hasParentalPin,
+  tmdbEnabled = false,
   onSelectProfile,
   onNavigate,
   onSignedOut,
@@ -201,6 +203,8 @@ export function SettingsView({
   householdId: string
   /** Undefined when the server has no PINs. */
   hasParentalPin?: boolean
+  /** Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not. */
+  tmdbEnabled?: boolean
   onSelectProfile: (profileId: string) => void
   onNavigate: (section: AppSection) => void
   onSignedOut: () => void
@@ -341,7 +345,7 @@ export function SettingsView({
                 Open updates
               </button>
             )}
-            {page === "about" && <AboutSettings />}
+            {page === "about" && <AboutSettings tmdbEnabled={tmdbEnabled} />}
             {page === "advanced" && (
               <AdvancedSettings preferences={preferences} update={update} profile={profile} />
             )}
@@ -1318,7 +1322,7 @@ function IntegrationRow({
   )
 }
 
-function AboutSettings() {
+function AboutSettings({ tmdbEnabled }: { tmdbEnabled: boolean }) {
   return (
     <div className="space-y-7">
       <Section title="About">
@@ -1349,6 +1353,7 @@ function AboutSettings() {
           <Stat label="Client" value={isDesktop() ? "Desktop" : "Web"} />
         </div>
       </Section>
+      {tmdbEnabled && <TmdbCredit />}
     </div>
   )
 }

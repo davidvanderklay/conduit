@@ -71,6 +71,8 @@ import media.conduit.mobile.AndroidPlaybackEngine
 import media.conduit.mobile.ExternalPlayerDescription
 import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.SubtitleStyleControls
+import media.conduit.mobile.TMDB_NOTICE
+import media.conduit.mobile.TmdbLogo
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.AuthenticationMethods
 import media.conduit.mobile.account.DiagnosticLevel
@@ -986,6 +988,11 @@ private fun LazyListScope.aboutSettings(model: TvShellModel) {
     sectionLabel("Open source")
     item { TvAboutLine("Contributors are acknowledged through the project repository.") }
     items(licenseNotices(platform.name)) { notice -> TvAboutLine(notice.removePrefix("https://")) }
+    if (model.account.bootstrap.tmdbEnabled) {
+        sectionLabel("Movie and TV data")
+        item { Box(Modifier.padding(horizontal = 14.dp)) { TmdbLogo() } }
+        item { TvAboutLine(TMDB_NOTICE) }
+    }
 }
 
 /** Focusable so the D-pad can scroll the About text. */

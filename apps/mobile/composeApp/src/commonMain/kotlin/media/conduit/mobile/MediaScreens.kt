@@ -4017,7 +4017,7 @@ internal fun ProfileSettingsScreen(
         ProfileRoute.Integrations -> return InformationalSettingsScreen("Integrations", "Connected services", listOf("Connect Trakt, Simkl, or MDBList from Settings > Integrations in the conduit web or desktop app. Playback on this device then scrobbles and syncs automatically.", "conduit uses your installed Stremio add-ons directly."), { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Supporters -> return InformationalSettingsScreen("Supporters & contributors", "conduit is open source", listOf("Contributors are acknowledged through the project repository.", "https://github.com/davidvanderklay/conduit", "A server-funding goal will appear here once a verified funding source is configured."), { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Privacy -> return InformationalSettingsScreen("Privacy policy", "Your server, your data", listOf("conduit stores account, profile, library, and viewing data on the server you choose.", "https://github.com/davidvanderklay/conduit#data-and-privacy-model"), { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Licenses -> return InformationalSettingsScreen("Licenses & attribution", "Open-source software", licenseNotices, { route = ProfileRoute.Settings }, modifier)
+        ProfileRoute.Licenses -> return InformationalSettingsScreen("Licenses & attribution", "Open-source software", licenseNotices, { route = ProfileRoute.Settings }, modifier, showTmdb = account.bootstrap.tmdbEnabled)
         ProfileRoute.Diagnostics -> return DebugLogsScreen(
             platform = platform,
             server = state.endpoint?.baseUrl,
@@ -4774,7 +4774,7 @@ private fun DebugLogsScreen(
 }
 
 @Composable
-private fun InformationalSettingsScreen(title: String, heading: String, paragraphs: List<String>, onBack: () -> Unit, modifier: Modifier) = SettingsPage(title, onBack, modifier) {
+private fun InformationalSettingsScreen(title: String, heading: String, paragraphs: List<String>, onBack: () -> Unit, modifier: Modifier, showTmdb: Boolean = false) = SettingsPage(title, onBack, modifier) {
     val uriHandler = LocalUriHandler.current
     SettingsGroup(heading) { paragraphs.forEachIndexed { index, paragraph ->
         val isLink = paragraph.startsWith("https://")
@@ -4783,6 +4783,12 @@ private fun InformationalSettingsScreen(title: String, heading: String, paragrap
             if (isLink) Icon(Icons.Rounded.OpenInNew, "Open externally", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 10.dp))
         }
     } }
+    if (showTmdb) SettingsGroup("Movie and TV data") {
+        Column(Modifier.fillMaxWidth().clickable { uriHandler.openUri("https://www.themoviedb.org") }.padding(vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TmdbLogo()
+            Text(TMDB_NOTICE, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }
 
 private sealed interface ProfileRoute {

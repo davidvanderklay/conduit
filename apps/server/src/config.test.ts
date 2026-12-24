@@ -34,6 +34,18 @@ describe("configuration", () => {
     ).toBe("private-token")
   })
 
+  it("leaves TMDB off until there is a token", () => {
+    expect(
+      loadConfig({ ...valid, TMDB_READ_ACCESS_TOKEN: " " }).tmdbReadAccessToken,
+    ).toBeUndefined()
+    expect(loadConfig({ ...valid, TMDB_READ_ACCESS_TOKEN: "read" }).tmdbReadAccessToken).toBe(
+      "read",
+    )
+    expect(() => loadConfig({ ...valid, TMDB_READ_ACCESS_TOKEN: "re\nad" })).toThrow(
+      "no TMDB token",
+    )
+  })
+
   it("rejects unknown bootstrap modes", () => {
     expect(() => loadConfig({ ...valid, CONDUIT_BOOTSTRAP_MODE: "unsafe" })).toThrow(
       "CONDUIT_BOOTSTRAP_MODE must be setup-token, first-user, or manual",
@@ -52,7 +64,8 @@ describe("configuration", () => {
 
   it("allows loopback HTTP for local production containers", () => {
     expect(
-      loadConfig({ ...valid, NODE_ENV: "production", WEB_ORIGIN: "http://localhost:8321" }).webOrigin,
+      loadConfig({ ...valid, NODE_ENV: "production", WEB_ORIGIN: "http://localhost:8321" })
+        .webOrigin,
     ).toBe("http://localhost:8321")
   })
 })

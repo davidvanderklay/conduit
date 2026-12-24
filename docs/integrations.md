@@ -1,4 +1,4 @@
-# Trakt, Simkl, and MDBList
+# Trakt, Simkl, MDBList, and TMDB
 
 Each profile can connect Trakt, Simkl, and MDBList from **Settings > Integrations** in the web or desktop app. Trakt and Simkl show a code to enter on their site. MDBList takes the API key from [mdblist.com/preferences](https://mdblist.com/preferences/).
 
@@ -40,3 +40,19 @@ SIMKL_CLIENT_ID=...
 ```
 
 The client ids identify the app, not anyone's account. Each profile still signs in from **Settings > Integrations** and gets its own tokens.
+
+## TMDB
+
+With a [TMDB](https://www.themoviedb.org) token, the server can look up details that add-ons do not provide, such as age ratings. One token covers everyone on the server, and nobody needs a TMDB account to use it. Without a token everything works as before, and the clients show nothing about TMDB.
+
+1. Sign in at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) and request an API key. It is free for non-commercial use.
+2. Copy the **API Read Access Token**, the long one. The shorter **API Key** on the same page does not work.
+3. Set it in the server's `.env` (or the environment in `compose.yaml`):
+
+```sh
+TMDB_READ_ACCESS_TOKEN=...
+```
+
+4. Run `docker compose up -d`. A plain `docker compose restart` keeps the old settings.
+
+Only the server talks to TMDB with the token. It never sends the token to a client or writes it to a log. Answers are kept in the database and shared by all profiles, so TMDB sees few requests and does not see who asked. Removing the token deletes the saved answers at the next start.

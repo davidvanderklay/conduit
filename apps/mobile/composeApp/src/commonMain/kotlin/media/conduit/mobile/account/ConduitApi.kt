@@ -113,7 +113,12 @@ private data class PinResponse(val household: PinnedHousehold)
 data class AccountUser(val email: String)
 
 @Serializable
-data class BootstrapResponse(val households: List<HouseholdSummary>, val user: AccountUser? = null)
+data class BootstrapResponse(
+    val households: List<HouseholdSummary>,
+    val user: AccountUser? = null,
+    /** Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not. */
+    val tmdbEnabled: Boolean = false,
+)
 
 @Serializable
 data class AuthenticationMethods(

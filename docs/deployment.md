@@ -122,6 +122,7 @@ The deployment template exposes the settings most operators need:
 | `TRAKT_CLIENT_ID`         | Optional. Lets profiles connect Trakt. See [Integrations](integrations.md).                 |
 | `TRAKT_CLIENT_SECRET`     | Optional. Only Trakt apps created before October 2026 have one.                            |
 | `SIMKL_CLIENT_ID`         | Optional. Lets profiles connect Simkl. See [Integrations](integrations.md).                 |
+| `TMDB_READ_ACCESS_TOKEN`  | Optional. Lets the server look up movies and shows on TMDB. See [TMDB](integrations.md#tmdb). |
 
 `DATABASE_URL`, `BETTER_AUTH_URL`, and `WEB_ORIGIN` are derived inside the
 Compose file. Do not regenerate stable secrets on restart. Losing either

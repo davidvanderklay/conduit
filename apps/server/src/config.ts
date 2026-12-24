@@ -19,6 +19,8 @@ export interface Config {
   traktClientSecret?: string
   /** Simkl AUTH V2 client id. Needed before profiles can connect Simkl. */
   simklClientId?: string
+  /** TMDB's API Read Access Token. Everything that needs TMDB is off without it. */
+  tmdbReadAccessToken?: string
 }
 
 export const DESKTOP_ORIGINS = [
@@ -40,7 +42,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const traktClientId = env.TRAKT_CLIENT_ID?.trim() || undefined
   const traktClientSecret = env.TRAKT_CLIENT_SECRET?.trim() || undefined
   const simklClientId = env.SIMKL_CLIENT_ID?.trim() || undefined
+  const tmdbReadAccessToken = env.TMDB_READ_ACCESS_TOKEN?.trim() || undefined
 
+  // A line break would put the token in the error of every request, and so in the log.
+  if (tmdbReadAccessToken && !/^[\w.-]+$/.test(tmdbReadAccessToken)) {
+    throw new Error("TMDB_READ_ACCESS_TOKEN has characters that no TMDB token has")
+  }
   if (bootstrapMode === "setup-token" && !bootstrapToken) {
     throw new Error("CONDUIT_BOOTSTRAP_TOKEN is required when CONDUIT_BOOTSTRAP_MODE is setup-token")
   }
@@ -62,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     traktClientId,
     traktClientSecret,
     simklClientId,
+    tmdbReadAccessToken,
   }
 }
 
