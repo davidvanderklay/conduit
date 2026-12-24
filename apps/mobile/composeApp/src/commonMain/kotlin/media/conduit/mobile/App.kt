@@ -2086,7 +2086,7 @@ private fun BoxScope.PlaybackSessionHost(
     }
     LaunchedEffect(session.sessionId, request.url, request.autoRecoveryAttempt, session.playback.engine) {
         if (!request.autoRecoveryAttempt) return@LaunchedEffect
-        kotlinx.coroutines.delay(automaticSourceTimeoutMs(preferences.androidPlaybackEngine, session.playback.engine))
+        kotlinx.coroutines.delay(automaticSourceTimeoutMs(preferences.androidPlaybackEngine, session.playback.engine, request.p2pRequestId != null))
         val current = controller.state
         val playback = current.playback
         if (
@@ -2176,9 +2176,11 @@ private fun BoxScope.PlaybackSessionHost(
     val coverRequest = request.takeIf {
         playbackTransition == null || playbackTransition.identity?.mediaId == request.identity.mediaId
     }
+    val torrentLoading = (playbackTransition != null || initialPlaybackLoad) && controller.torrentLoading
     val transitionStatus = when {
+        playbackTransition != null && session.streamPicker != null && !session.streamPicker.loading -> "Choose a source"
+        torrentLoading -> torrentLoadStatus(controller.p2p.status)
         playbackTransition == null -> null
-        session.streamPicker != null && !session.streamPicker.loading -> "Choose a source"
         playbackTransition.loadingSessionId != null -> "Opening video..."
         else -> "Finding source..."
     }
@@ -2187,9 +2189,9 @@ private fun BoxScope.PlaybackSessionHost(
     // to another automatic source keeps the cover up, so it does not restart this limit.
     val loadPending = (playbackTransition != null || initialPlaybackLoad) &&
         session.streamPicker == null && playbackTransition?.awaitingViewer != true && !presentPlaybackError
-    LaunchedEffect(playbackTransition?.attemptId, loadPending) {
+    LaunchedEffect(playbackTransition?.attemptId, loadPending, torrentLoading) {
         if (!loadPending) return@LaunchedEffect
-        kotlinx.coroutines.delay(PlaybackLoadTimeoutMs)
+        kotlinx.coroutines.delay(if (torrentLoading) TorrentLoadTimeoutMs else PlaybackLoadTimeoutMs)
         controller.loadTimedOut(playbackTransition?.attemptId)
     }
     val showPlaybackActions = fullScreen &&

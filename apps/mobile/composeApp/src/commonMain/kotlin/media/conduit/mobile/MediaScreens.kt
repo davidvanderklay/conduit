@@ -2200,6 +2200,11 @@ internal fun MediaDetailsScreen(
         interactiveBackRestore?.invoke()
         interactiveBackRestore = null
     }
+    val openingStatus = if (openingPlayback && playbackSession.torrentLoading) {
+        torrentLoadStatus(playbackSession.p2p.status)
+    } else {
+        "Starting playback…"
+    }
     PlayerOrientationLock(
         active = waitingForSavedPlayback ||
             (playing != null && !ownsPlayback) ||
@@ -2297,7 +2302,7 @@ internal fun MediaDetailsScreen(
                 },
                 openingStatus = when {
                     waitingForSavedPlayback -> "Finding source…"
-                    openingPlayback -> "Starting playback…"
+                    openingPlayback -> openingStatus
                     else -> null
                 },
                 onMutation = onMutation,
@@ -2320,7 +2325,7 @@ internal fun MediaDetailsScreen(
                 artwork = pageArtwork,
                 logo = meta?.logo,
                 title = meta?.name ?: item.name,
-                status = if (waitingForSavedPlayback) "Finding source…" else "Starting playback…",
+                status = if (waitingForSavedPlayback) "Finding source…" else openingStatus,
                 modifier = Modifier.fillMaxSize(),
             )
             IconButton(

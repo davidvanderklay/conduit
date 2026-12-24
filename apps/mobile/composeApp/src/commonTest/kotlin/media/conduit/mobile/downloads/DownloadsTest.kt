@@ -21,6 +21,7 @@ import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.playbackSourceForStream
 import media.conduit.mobile.foundation.MemorySecureStore
+import media.conduit.mobile.isLoadingTorrent
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DownloadsTest {
@@ -175,6 +176,25 @@ class DownloadsTest {
         assertEquals(request, session.returnToOutgoing())
         session.playNext()
         assertEquals("download", next)
+    }
+
+    @Test
+    fun aDownloadIsNeverTreatedAsATorrent() = runTest {
+        val session = PlaybackSessionController(this)
+        val request = downloads().playbackRequest(download("one"), 0, 0, null)
+        var reloads = 0
+        session.beginTransition("One", "One", null, identity = request.identity)
+        session.start(
+            request,
+            PlaybackSessionCallbacks(
+                persist = { _, _ -> }, playNext = {}, openEpisodes = {}, minimized = {}, closed = {}, retryLoad = { reloads += 1 },
+            ),
+        )
+        assertFalse(isLoadingTorrent("p2p-1", session.state), "a torrent that is still closing")
+        session.loadTimedOut(session.state.transition?.attemptId)
+        assertEquals("This video took too long to start. Try again or choose another source.", session.state.presentedError)
+        session.retry()
+        assertEquals(1, reloads)
     }
 
     @Test

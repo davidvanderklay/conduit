@@ -477,8 +477,12 @@ engine in a separate helper program. The web app plays HTTP sources only.
 Torrents play on any network, like other streams.
 The engine finds peers through DHT, the torrent's trackers, and a few public
 trackers, and connects over TCP and uTP. It disables uploads, inbound TCP, LAN
-discovery, and UPnP. It limits peers to 32, download speed to 8 MiB/s, and
+discovery, and UPnP. It limits peers to 80, download speed to 8 MiB/s, and
 concurrent HTTP readers to four.
+
+A torrent gets 90 seconds to start before the error panel appears, and other sources
+get 30. The opening cover shows what a torrent is waiting for. It keeps loading behind
+the panel, so Retry goes on waiting instead of starting over.
 
 Storage is temporary. Only the selected file is downloaded, along with the pieces
 it shares with its neighbors. The cache holds up to 2 GiB, or less when that would

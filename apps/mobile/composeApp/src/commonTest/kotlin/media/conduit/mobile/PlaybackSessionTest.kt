@@ -589,6 +589,34 @@ class PlaybackSessionTest {
         assertEquals(PlaybackCommand.RetryVideoOutput, controller.state.command?.command)
     }
 
+    @Test
+    fun onlyTheTorrentBeingOpenedCountsAsLoading() {
+        val request = PlaybackRequest(PlaybackIdentity("profile", "movie", "first", "first"), "http://127.0.0.1/a", title = "First", mediaName = "First")
+        val http = PlaybackSessionState(request = request, sessionId = "playback-1")
+        val torrent = http.copy(request = request.copy(p2pRequestId = "p2p-1"))
+        val next = PlaybackTransition("Next", "Next", null)
+
+        assertFalse(isLoadingTorrent(null, http))
+        assertTrue(isLoadingTorrent("p2p-1", PlaybackSessionState()), "found before the player opens")
+        assertTrue(isLoadingTorrent("p2p-1", torrent))
+        assertFalse(isLoadingTorrent("p2p-1", torrent.copy(transition = next)), "the outgoing torrent")
+        assertTrue(isLoadingTorrent("p2p-2", torrent.copy(transition = next)), "a torrent replacing a torrent")
+        assertTrue(isLoadingTorrent("p2p-2", http.copy(transition = next)))
+        assertTrue(isLoadingTorrent("p2p-1", torrent.copy(transition = next.copy(loadingSessionId = "playback-1"))))
+    }
+
+    @Test
+    fun aLoadingTorrentSaysWhatItWaitsFor() {
+        assertEquals("Finding peers...", torrentLoadStatus(null))
+        assertEquals("Finding peers...", torrentLoadStatus(P2pStatus(phase = "resolving")))
+        assertEquals("Connecting to peers...", torrentLoadStatus(P2pStatus(phase = "ready")))
+        assertEquals("Loading from 1 peer", torrentLoadStatus(P2pStatus(phase = "ready", peers = 1)))
+        assertEquals(
+            "Loading from 12 peers · 3.4 MB/s",
+            torrentLoadStatus(P2pStatus(phase = "ready", peers = 12, downloadBytesPerSecond = 3_450_000)),
+        )
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun aSourceThatFailsMidPlayShowsTheErrorAndKeepsThePosition() = runTest {

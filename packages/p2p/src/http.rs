@@ -18,6 +18,9 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// How long a player may wait for data. mpv itself gives up after 60 seconds.
+const READ_TIMEOUT: Duration = Duration::from_secs(50);
+
 /// Where the open connections are reading, the most recent last.
 #[derive(Default)]
 pub(crate) struct Readers {
@@ -178,7 +181,7 @@ async fn read(State(route): State<StreamRoute>, request_headers: HeaderMap) -> R
             let mut buffer=vec![0u8; (64*1024).min(remaining as usize)];
             let count = tokio::select! {
                 _ = route.cancel.cancelled() => Err(std::io::Error::new(std::io::ErrorKind::Interrupted,"session closed")),
-                result = tokio::time::timeout(Duration::from_secs(30),file.read(&mut buffer)) => result.unwrap_or_else(|_|Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"peer read stalled"))),
+                result = tokio::time::timeout(READ_TIMEOUT,file.read(&mut buffer)) => result.unwrap_or_else(|_|Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"peer read stalled"))),
             }?;
             if count==0 { Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof,"incomplete media"))?; }
             buffer.truncate(count);

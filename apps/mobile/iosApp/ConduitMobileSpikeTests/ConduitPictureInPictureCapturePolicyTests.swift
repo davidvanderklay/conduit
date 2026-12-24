@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 @testable import conduit
 
@@ -39,6 +40,21 @@ final class ConduitPictureInPictureCapturePolicyTests: XCTestCase {
                 isActive: false,
                 burstFramesRemaining: 1
             )
+        )
+    }
+
+    func testTenBitFramesAreConvertedOnlyWhereTheyAreMisread() {
+        XCTAssertEqual(
+            ConduitPictureInPictureCapturePolicy.capturedFormat(for: .bgr10a2Unorm, misreadsTenBit: true),
+            .bgra8Unorm
+        )
+        XCTAssertEqual(
+            ConduitPictureInPictureCapturePolicy.capturedFormat(for: .bgr10a2Unorm, misreadsTenBit: false),
+            .bgr10a2Unorm
+        )
+        XCTAssertEqual(
+            ConduitPictureInPictureCapturePolicy.capturedFormat(for: .bgra8Unorm, misreadsTenBit: true),
+            .bgra8Unorm
         )
     }
 }

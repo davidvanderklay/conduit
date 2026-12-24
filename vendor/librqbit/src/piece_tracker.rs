@@ -29,6 +29,25 @@ use crate::{
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
+    /// Conduit patch: when its last chunk arrived, or `started` before the first one.
+    pub progressed: Instant,
+}
+
+/// Conduit patch: how many missing pieces at the front of the streams count as awaited.
+/// A viewer is waiting for these, so a slow peer must not hold them up.
+const AWAITED_PIECES: usize = 4;
+/// Conduit patch: any peer may take over an awaited piece that got no data for this long.
+const AWAITED_STALL: Duration = Duration::from_secs(3);
+
+impl InflightPiece {
+    fn new(peer: PeerHandle) -> Self {
+        let now = Instant::now();
+        Self {
+            peer,
+            started: now,
+            progressed: now,
+        }
+    }
 }
 
 /// Result of attempting to acquire a piece.
@@ -114,6 +133,7 @@ impl PieceTracker {
     /// Attempt to acquire a piece for the requesting peer.
     ///
     /// The acquisition strategy is:
+    /// 0. Conduit patch: get the pieces that a stream waits for, see [`Self::acquire_awaited`]
     /// 1. Try to steal a piece from a peer that's 10x slower
     /// 2. Try to reserve a piece from the queue (priority pieces first)
     /// 3. Try to steal a piece from a peer that's 3x slower
@@ -126,6 +146,20 @@ impl PieceTracker {
         P: Fn(ValidPieceIndex) -> bool,
         S: Fn(ValidPieceIndex) -> bool,
     {
+        // 0. Conduit patch: the pieces that a viewer waits for come first.
+        let mut awaited = Vec::with_capacity(AWAITED_PIECES);
+        for piece in &mut req.priority_pieces {
+            if !self.chunks.is_piece_have(piece) && !awaited.contains(&piece) {
+                awaited.push(piece);
+                if awaited.len() == AWAITED_PIECES {
+                    break;
+                }
+            }
+        }
+        if let Some(result) = self.acquire_awaited(&awaited, &req) {
+            return result;
+        }
+
         // 1. Try steal with 10x threshold (very slow peer)
         if let Some(result) = self.try_steal(&req, 10.0) {
             return result;
@@ -163,16 +197,43 @@ impl PieceTracker {
         AcquireResult::NoneAvailable
     }
 
+    /// Conduit patch: reserve an awaited piece, or take it over from a peer that is stuck
+    /// or much slower. Upstream only steals whichever piece has taken longest, and only for
+    /// peers that already finished a piece, so one bad peer could hold up the first frame.
+    fn acquire_awaited<I, P, S>(
+        &mut self,
+        awaited: &[ValidPieceIndex],
+        req: &AcquireRequest<I, P, S>,
+    ) -> Option<AcquireResult>
+    where
+        I: Iterator<Item = ValidPieceIndex>,
+        P: Fn(ValidPieceIndex) -> bool,
+        S: Fn(ValidPieceIndex) -> bool,
+    {
+        for &piece in awaited {
+            if !(req.peer_has_piece)(piece) {
+                continue;
+            }
+            let Some(info) = self.inflight.get_mut(&piece) else {
+                return Some(self.reserve_piece(piece, req.peer));
+            };
+            let stuck = info.progressed.elapsed() >= AWAITED_STALL;
+            let slow = req
+                .peer_avg_time
+                .is_some_and(|average| info.started.elapsed() >= average * 3);
+            if info.peer != req.peer && (stuck || slow) && (req.can_steal)(piece) {
+                let from_peer = info.peer;
+                *info = InflightPiece::new(req.peer);
+                return Some(AcquireResult::Stolen { piece, from_peer });
+            }
+        }
+        None
+    }
+
     /// Reserve a piece: remove from queue, add to inflight.
     fn reserve_piece(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> AcquireResult {
         self.chunks.reserve_needed_piece(piece);
-        self.inflight.insert(
-            piece,
-            InflightPiece {
-                peer,
-                started: Instant::now(),
-            },
-        );
+        self.inflight.insert(piece, InflightPiece::new(peer));
         AcquireResult::Reserved(piece)
     }
 
@@ -208,8 +269,7 @@ impl PieceTracker {
 
         // Update ownership (piece stays in inflight, just changes owner)
         let info = self.inflight.get_mut(&piece)?;
-        info.peer = req.peer;
-        info.started = Instant::now();
+        *info = InflightPiece::new(req.peer);
 
         Some(AcquireResult::Stolen {
             piece,
@@ -291,6 +351,15 @@ impl PieceTracker {
         &mut self,
         piece: &Piece<ByteBuf<'_>>,
     ) -> Option<ChunkMarkingResult> {
+        // Conduit patch
+        if let Some(info) = self
+            .chunks
+            .get_lengths()
+            .validate_piece_index(piece.index)
+            .and_then(|index| self.inflight.get_mut(&index))
+        {
+            info.progressed = Instant::now();
+        }
         self.chunks.mark_chunk_downloaded(piece)
     }
 
@@ -805,5 +874,56 @@ mod tests {
             }
             _ => panic!("Expected Stolen, got {:?}", result),
         }
+    }
+
+    // Conduit patch
+    #[test]
+    fn test_awaited_piece_is_taken_from_a_stuck_or_slower_peer() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let file_infos = make_test_file_infos(5);
+        let file_priorities = make_default_file_priorities(&file_infos);
+        let first = tracker
+            .chunks()
+            .get_lengths()
+            .validate_piece_index(2)
+            .unwrap();
+        let acquire = |tracker: &mut PieceTracker, id: u8, average: Option<Duration>| {
+            tracker.acquire_piece(AcquireRequest {
+                peer: peer(id),
+                peer_avg_time: average,
+                priority_pieces: std::iter::once(first),
+                file_priorities: &file_priorities,
+                file_infos: &file_infos,
+                peer_has_piece: |_| true,
+                can_steal: |_| true,
+            })
+        };
+        let age = |tracker: &mut PieceTracker, started: u64, progressed: u64| {
+            let info = tracker.inflight.get_mut(&first).unwrap();
+            info.started = Instant::now() - Duration::from_secs(started);
+            info.progressed = Instant::now() - Duration::from_secs(progressed);
+        };
+
+        assert!(matches!(acquire(&mut tracker, 1, None), AcquireResult::Reserved(p) if p == first));
+        // A peer that delivers keeps the piece. The other one gets the next piece.
+        age(&mut tracker, 5, 1);
+        assert!(matches!(acquire(&mut tracker, 2, None), AcquireResult::Reserved(p) if p != first));
+        // A much faster peer takes it anyway.
+        assert!(matches!(
+            acquire(&mut tracker, 3, Some(Duration::from_secs(1))),
+            AcquireResult::Stolen { piece, from_peer } if piece == first && from_peer == peer(1)
+        ));
+        // Once it is stuck, a peer that has not finished any piece may take it too.
+        age(&mut tracker, 4, 4);
+        assert!(matches!(
+            acquire(&mut tracker, 4, None),
+            AcquireResult::Stolen { piece, from_peer } if piece == first && from_peer == peer(3)
+        ));
+        // Not from itself.
+        age(&mut tracker, 4, 4);
+        assert!(!matches!(
+            acquire(&mut tracker, 4, None),
+            AcquireResult::Stolen { .. }
+        ));
     }
 }

@@ -36,6 +36,10 @@ const MIN_FREE: u64 = 256 * MIB;
 /// Connections a player can have open.
 const MAX_READERS: usize = 4;
 const MAX_FILES: usize = 2048;
+/// Many known peers are gone, and each one holds a place until its attempt ends.
+/// With few places and long attempts, those that work are reached late.
+const MAX_PEERS: usize = 80;
+const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Asked besides DHT and a torrent's own trackers, which are often dead.
 /// librqbit skips them for torrents marked private.
@@ -228,7 +232,7 @@ async fn run(
             }),
             disable_local_service_discovery: true,
             disable_upload: true,
-            peer_limit: Some(32),
+            peer_limit: Some(MAX_PEERS),
             concurrent_init_limit: Some(1),
             // Every open stream holds one of these permits: one per connection and
             // the one below that follows them. Writing needs the others.
@@ -338,6 +342,10 @@ async fn serve(
             Some(AddTorrentOptions {
                 only_files: Some(vec![selected]),
                 initial_peers: Some(metadata.seen_peers),
+                peer_opts: Some(librqbit::PeerConnectionOptions {
+                    connect_timeout: Some(PEER_CONNECT_TIMEOUT),
+                    ..Default::default()
+                }),
                 sub_folder: Some("video".into()),
                 storage_factory: Some(
                     storage::SelectedFileStorage {

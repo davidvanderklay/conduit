@@ -81,13 +81,26 @@ internal fun p2pFailureMessage(code: String?): String = when (code) {
     else -> "Unable to stream this torrent. Try another source."
 }
 
+/** What the opening cover says while a torrent loads. */
+internal fun torrentLoadStatus(status: P2pStatus?): String {
+    if (status == null || status.phase == "resolving") return "Finding peers..."
+    if (status.peers == 0) return "Connecting to peers..."
+    val peers = if (status.peers == 1) "1 peer" else "${status.peers} peers"
+    val tenths = status.downloadBytesPerSecond / 100_000
+    return "Loading from $peers" + if (tenths > 0) " · ${tenths / 10}.${tenths % 10} MB/s" else ""
+}
+
 /** The app-level playback session owns this controller, including minimized
  * playback. Foreign calls and handle destruction are serialized off the UI thread. */
 internal class P2pSessionController {
     private val mutex = Mutex()
     private var client: EngineClient? = null
-    @kotlin.concurrent.Volatile private var requestId: String? = null
+    // Snapshot state, so the player host sees a torrent start and stop.
+    private var requestId by mutableStateOf<String?>(null)
     val activeRequestId: String? get() = requestId
+    /** The latest report from the active torrent, or null without one. */
+    var status by mutableStateOf<P2pStatus?>(null)
+        private set
     private var sequence = 0L
 
     suspend fun prepare(stream: StreamItem, environment: P2pEnvironment): PreparedP2p {
@@ -123,6 +136,7 @@ internal class P2pSessionController {
                             check(requestId == id) { "Torrent session was closed" }
                             checkSession(checkNotNull(client).dispatch(EngineAction.P2pStatus(requestId = id)))
                         }
+                        this@P2pSessionController.status = status
                         when (status.phase) {
                             "ready" -> return@withTimeoutOrNull PreparedP2p(checkNotNull(status.streamUrl), id)
                             "failed" -> {
@@ -146,7 +160,8 @@ internal class P2pSessionController {
         mutex.withLock {
             val id = requestId ?: return@withLock
             if (!allowed) closeLocked()
-            else client?.dispatch(EngineAction.PauseP2p(requestId = id, paused = paused))
+            else (client?.dispatch(EngineAction.PauseP2p(requestId = id, paused = paused)) as? EngineState.P2pSession)
+                ?.let { status = it.status }
         }
     }
 
@@ -158,6 +173,7 @@ internal class P2pSessionController {
         client?.close()
         client = null
         requestId = null
+        status = null
     }
 
     private fun checkSession(response: EngineState): P2pStatus = when (response) {
