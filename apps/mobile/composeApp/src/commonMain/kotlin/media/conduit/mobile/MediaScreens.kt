@@ -2782,14 +2782,13 @@ internal fun MediaDetailsScreen(
                     }
                     if (showProgress) {
                         Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
+                        ConduitProgress(
                             {
                                 if (watchState == EpisodeWatchState.Watched) 1f
                                 else percent
                             },
-                            Modifier.fillMaxWidth().height(3.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = Color.White.copy(.14f),
+                            height = 3.dp,
+                            trackAlpha = .14f,
                         )
                     }
                 }
@@ -3285,14 +3284,12 @@ internal fun PlayerEpisodeDrawer(
                                         }
                                     }
                                 }
-                                LinearProgressIndicator(
+                                ConduitProgress(
                                     {
                                         if (watchState == EpisodeWatchState.Watched) 1f
                                         else episodeProgressFraction(progress)
                                     },
-                                    Modifier.fillMaxWidth().height(4.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = Color.White.copy(.16f),
+                                    trackAlpha = .16f,
                                 )
                             }
                         }

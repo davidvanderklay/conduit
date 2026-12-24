@@ -2825,6 +2825,7 @@ private fun BoxScope.PlaybackSessionHost(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = Color.White.copy(alpha = .28f),
+                    gapSize = 0.dp,
                     drawStopIndicator = {},
                 )
             }

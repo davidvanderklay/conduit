@@ -556,12 +556,7 @@ private fun ProgressSummary?.showsRail(): Boolean = this != null && !watched && 
 @Composable
 private fun ProgressRail(progress: ProgressSummary?, modifier: Modifier = Modifier) {
     if (progress == null || !progress.showsRail()) return
-    LinearProgressIndicator(
-        progress = { (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) },
-        modifier = modifier.fillMaxWidth().height(4.dp),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = Color.White.copy(alpha = .22f),
-    )
+    ConduitProgress({ (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) }, modifier)
 }
 
 /** The title menu's container: a bottom sheet for touch, a centered dialog for a remote. */
