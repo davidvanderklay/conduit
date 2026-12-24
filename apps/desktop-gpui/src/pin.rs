@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub const LENGTH: usize = 4;
-pub const KIDS_DESCRIPTION: &str = "Labels a child's profile. It does not hide any titles yet.";
+pub const KIDS_DESCRIPTION: &str = "Marks a child's profile.";
 pub const NO_PASSWORD: &str =
     "If your account has no password, log out, sign in again, and leave this empty.";
 

@@ -8,6 +8,7 @@ use crate::{
     page::{card, section},
     pin::{self, Proof},
     profiles::{AvatarPicker, add_button, avatar, is_web_address},
+    ratings,
     theme::{self, alpha, icon},
     zoom::px,
 };
@@ -28,6 +29,7 @@ pub struct ProfileSettings {
     editing: Option<Profile>,
     name: Entity<TextField>,
     is_kids: bool,
+    limit: Option<u8>,
     parental_pin: Entity<TextField>,
     /// Those of the profile being changed.
     pins: Option<Entity<PinSettings>>,
@@ -58,6 +60,7 @@ impl ProfileSettings {
             editing: None,
             name,
             is_kids: false,
+            limit: None,
             parental_pin: pin::field("Parental PIN", cx),
             pins: None,
             addons: None,
@@ -92,6 +95,7 @@ impl ProfileSettings {
         self.name
             .update(cx, |field, cx| field.set_text(name.unwrap_or_default(), cx));
         self.is_kids = profile.as_ref().is_some_and(|p| p.is_kids);
+        self.limit = profile.as_ref().and_then(|p| p.rating_limit.flatten());
         self.addons = None;
         self.avatar = cx.new(|cx| AvatarPicker::new(profile.as_ref(), cx));
         cx.observe(&self.avatar, |_, _, cx| cx.notify()).detach();
@@ -107,11 +111,23 @@ impl ProfileSettings {
         cx.notify();
     }
 
-    /// Only the parental PIN changes whether a profile is for kids, or adds one that is not.
+    /// Whether the server can limit what profiles see.
+    fn can_limit(&self) -> bool {
+        let mut profiles = self.profiles.iter();
+        profiles.any(|profile| profile.rating_limit.is_some())
+    }
+
+    /// `None` when it stays as it is.
+    fn new_limit(&self) -> Option<Option<u8>> {
+        ratings::changed_limit(self.is_kids, self.limit, self.editing.as_ref())
+            .filter(|_| self.can_limit())
+    }
+
+    /// Only the parental PIN changes what a profile may see, or adds one.
     fn needs_pin(&self) -> bool {
         let guarded = self.profiles.first().and_then(|p| p.parental_pin) == Some(true);
-        let was_kids = self.editing.as_ref().is_none_or(|profile| profile.is_kids);
-        guarded && was_kids != self.is_kids
+        let kids = self.editing.as_ref().map(|profile| profile.is_kids);
+        guarded && (kids != Some(self.is_kids) || self.new_limit().is_some())
     }
 
     fn is_ready(&self, cx: &App) -> bool {
@@ -135,6 +151,7 @@ impl ProfileSettings {
         let values = ProfileValues {
             name,
             is_kids: self.is_kids,
+            rating_limit: self.new_limit(),
             current_pin: self
                 .needs_pin()
                 .then(|| self.parental_pin.read(cx).text().to_owned()),
@@ -161,6 +178,9 @@ impl ProfileSettings {
                     "avatarColor": values.avatar_color,
                     "avatarUrl": values.avatar_url,
                 });
+                if let Some(limit) = values.rating_limit {
+                    body["ratingLimit"] = json!(limit);
+                }
                 if let Some(pin) = values.current_pin {
                     Proof::Pin(pin).add_to(&mut body);
                 }
@@ -284,15 +304,37 @@ impl ProfileSettings {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.is_kids = !this.is_kids;
+                this.limit = ratings::limit_for_kids(this.is_kids);
                 cx.notify();
             }))
             .child(labeled("Kids profile", pin::KIDS_DESCRIPTION, 2.))
             .child(theme::switch(self.is_kids));
+        let limit = div()
+            .py(px(4.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .child(labeled(
+                "Age limit",
+                ratings::limit_description(self.can_limit()),
+                2.,
+            ))
+            .children(self.can_limit().then(|| {
+                let this = cx.weak_entity();
+                ratings::limit_select(self.limit, self.is_kids, move |limit, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.limit = limit;
+                        cx.notify();
+                    });
+                })
+            }));
         let options = div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(kids)
+            .child(limit)
             .when(self.needs_pin(), |options| {
                 options.child(div().w(px(260.)).child(self.parental_pin.clone()))
             })

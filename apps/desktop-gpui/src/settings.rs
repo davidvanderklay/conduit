@@ -881,7 +881,7 @@ fn navigation_entry(entry: &Entry, active: bool) -> Stateful<Div> {
 }
 
 /// A setting's name with a line about it.
-fn labeled(
+pub fn labeled(
     label: impl Into<SharedString>,
     description: impl Into<SharedString>,
     space: f32,
