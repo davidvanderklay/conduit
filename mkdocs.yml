@@ -49,7 +49,7 @@ nav:
       - Profile PINs: profile-pins.md
       - Updates: updates.md
       - Watch parties: watch-parties.md
-      - Trakt, Simkl, and MDBList: integrations.md
+      - Trakt, Simkl, MDBList, and TMDB: integrations.md
       - Media compatibility: media-compatibility.md
       - Profile exports: portable-profile-format.md
   - Self-host:

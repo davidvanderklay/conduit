@@ -31,6 +31,7 @@ services:
       TRAKT_CLIENT_ID: ${TRAKT_CLIENT_ID-}
       TRAKT_CLIENT_SECRET: ${TRAKT_CLIENT_SECRET-}
       SIMKL_CLIENT_ID: ${SIMKL_CLIENT_ID-}
+      TMDB_READ_ACCESS_TOKEN: ${TMDB_READ_ACCESS_TOKEN-}
       PORT: 3000
     depends_on:
       postgres:

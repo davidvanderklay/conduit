@@ -5,7 +5,7 @@ import type { RouteContext } from "./context.js"
 import { requireUser, toProfileSummary } from "./helpers.js"
 
 export function registerBootstrapRoutes(app: FastifyInstance, context: RouteContext) {
-  const { auth, db } = context
+  const { auth, db, tmdb } = context
 
   app.get("/v1/bootstrap", async (request, reply) => {
     const user = await requireUser(request, reply, auth)
@@ -35,6 +35,7 @@ export function registerBootstrapRoutes(app: FastifyInstance, context: RouteCont
 
     return {
       user: { email: user.email },
+      tmdbEnabled: Boolean(tmdb),
       households: memberships.map((membership) => ({
         id: membership.householdId,
         name: membership.householdName,

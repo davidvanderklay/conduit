@@ -50,6 +50,8 @@ export interface Household {
 
 export interface Bootstrap {
   households: Household[]
+  /** Missing on servers without TMDB. */
+  tmdbEnabled?: boolean
 }
 
 export interface AddonManifest {

@@ -3,6 +3,7 @@ import type { Config } from "../config.js"
 import type { Database } from "../db/index.js"
 import type { IntegrationSync } from "../integrations/service.js"
 import type { RuntimeAuthSettings } from "../instance-auth.js"
+import type { Tmdb } from "../tmdb.js"
 
 export interface RouteContext {
   auth: Auth
@@ -11,6 +12,8 @@ export interface RouteContext {
   db: Database
   /** Absent in route tests that build a partial context. */
   integrations?: IntegrationSync
+  /** Absent when the server has no TMDB token. */
+  tmdb?: Tmdb
 }
 
 export interface SessionUser {

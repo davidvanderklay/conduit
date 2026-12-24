@@ -133,6 +133,13 @@ pub fn google_mark(size: impl Into<Pixels>) -> impl IntoElement {
     img(LOGO.clone()).size(size.into()).flex_none()
 }
 
+/// TMDB's logo, with the colors and shape its terms ask for.
+pub fn tmdb_logo() -> impl IntoElement {
+    static LOGO: LazyLock<Arc<Image>> =
+        LazyLock::new(|| logo(include_bytes!("../assets/tmdb.svg")));
+    img(LOGO.clone()).w(px(92.4)).h(px(12.)).flex_none()
+}
+
 /// The amber button.
 pub fn button(id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
     filled_button(id, amber_400(), amber_300()).child(label)

@@ -134,8 +134,9 @@ For people running Conduit, the most important safeguards are:
 - Keep the default bind address on localhost unless LAN or router exposure is
   deliberate; use a trusted reverse proxy for public deployments.
 - Keep `BETTER_AUTH_SECRET`, `ADDON_ENCRYPTION_KEY`, database credentials,
-  OAuth client secrets, `TRAKT_CLIENT_SECRET`, and `CONDUIT_BOOTSTRAP_TOKEN` out
-  of source control, and encrypt any backup that holds them.
+  OAuth client secrets, `TRAKT_CLIENT_SECRET`, `TMDB_READ_ACCESS_TOKEN`, and
+  `CONDUIT_BOOTSTRAP_TOKEN` out of source control, and encrypt any backup that
+  holds them.
 - Treat recovery codes and profile exports as sensitive data, and store them
   separately from the server.
 - Back up PostgreSQL and the stable application secrets before upgrades.

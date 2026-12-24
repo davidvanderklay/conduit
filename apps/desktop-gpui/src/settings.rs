@@ -952,7 +952,31 @@ fn facts<const N: usize>(facts: [(&'static str, String); N]) -> Div {
     div().p(px(20.)).flex().gap(px(16.)).children(facts)
 }
 
-fn about() -> Div {
+/// The logo and notice TMDB's terms ask for.
+fn tmdb_credit() -> Stateful<Div> {
+    div()
+        .id("tmdb")
+        .p(px(20.))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .cursor_pointer()
+        .hover(|row| row.bg(alpha(theme::white(), 0.025)))
+        .on_press(|_, _, cx: &mut App| cx.open_url("https://www.themoviedb.org"))
+        .child(theme::tmdb_logo())
+        .child(
+            div()
+                .text_size(px(12.))
+                .line_height(px(20.))
+                .text_color(theme::zinc_400())
+                .child(
+                    "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or \
+                     otherwise approved by TMDB.",
+                ),
+        )
+}
+
+fn about(tmdb: bool) -> Div {
     sections([
         titled(
             "About",
@@ -987,6 +1011,9 @@ fn about() -> Div {
             ])],
         ),
     ])
+    .when(tmdb, |about| {
+        about.child(titled("Movie and TV data", [tmdb_credit()]))
+    })
 }
 
 fn divider() -> Div {
@@ -1053,7 +1080,7 @@ impl Render for SettingsPage {
             (Content::Data(data), _) => div().child(data.clone()),
             (_, Page::Playback) => self.playback(&preferences, wide, cx),
             (_, Page::Advanced) => self.advanced(&preferences, cx),
-            (_, Page::About) => about(),
+            (_, Page::About) => about(self.accounts.tmdb),
             _ => self.appearance(&preferences, cx),
         };
         let saved = self.saved.as_ref().map(|_| {

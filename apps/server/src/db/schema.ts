@@ -165,6 +165,17 @@ export const rateLimitEntries = pgTable(
   (table) => [index("rate_limit_entry_reset_idx").on(table.resetAt)],
 )
 
+/** What TMDB answered, shared by everyone on the server. Its terms allow at most six months. */
+export const tmdbCache = pgTable(
+  "tmdb_cache",
+  {
+    key: text("key").primaryKey(),
+    value: jsonb("value").$type<object>().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("tmdb_cache_expiry_idx").on(table.expiresAt)],
+)
+
 export const households = pgTable("household", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),

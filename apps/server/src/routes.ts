@@ -9,6 +9,7 @@ import { rehashAddonInstallationUrls } from "./route-modules/helpers.js"
 import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import { registerIntegrationRoutes } from "./route-modules/integration-routes.js"
 import { registerLibraryRoutes } from "./route-modules/library-routes.js"
+import { registerMetadataRoutes } from "./route-modules/metadata-routes.js"
 import { registerMigrationRoutes } from "./route-modules/migration-routes.js"
 import { registerPinRoutes } from "./route-modules/pin-routes.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
@@ -44,6 +45,7 @@ export async function registerRoutes(app: FastifyInstance, context: RouteContext
   registerProfileRoutes(app, context)
   registerCollectionRoutes(app, context)
   registerPinRoutes(app, context)
+  registerMetadataRoutes(app, context)
   registerMigrationRoutes(app, context)
   registerAddonRoutes(app, context)
   registerLibraryRoutes(app, context)
