@@ -199,7 +199,7 @@ fn ring(
     amber: bool,
     corners: Corners<AbsoluteLength>,
     revealed: Rc<Cell<bool>>,
-) -> gpui::Canvas<()> {
+) -> gpui::Canvas<Option<AnyElement>> {
     let color = if amber {
         theme::zinc_950()
     } else {
@@ -235,10 +235,19 @@ fn ring(
                 .h(bounds.size.height)
                 .into_any_element();
             ring.layout_as_root(bounds.size.into(), window, cx);
+            if cx.default_global::<Frame>().prompt {
+                ring.prepaint_at(bounds.origin, window, cx);
+                return Some(ring);
+            }
             // Above what the button shows.
             window.defer_draw(ring, bounds.origin, 0, Some(mask));
+            None
         },
-        |_, (), _, _| {},
+        |_, ring, window, cx| {
+            if let Some(mut ring) = ring {
+                ring.paint(window, cx);
+            }
+        },
     )
 }
 
@@ -299,6 +308,9 @@ struct Frame {
     sideways: Vec<ScrollHandle>,
     /// Boxes in front of the page.
     modals: Vec<FocusHandle>,
+    /// The rest of the frame is a prompt. GPUI draws it after everything that was
+    /// deferred, so nothing in it can be.
+    prompt: bool,
 }
 
 impl Global for Frame {}
@@ -337,6 +349,12 @@ pub fn scrolls_sideways(handle: &ScrollHandle, cx: &mut App) {
 pub fn modal(focus: &FocusHandle, cx: &mut App) {
     let focus = focus.clone();
     cx.default_global::<Frame>().modals.push(focus);
+}
+
+/// The same for a window's prompt.
+pub fn prompt(focus: &FocusHandle, cx: &mut App) {
+    modal(focus, cx);
+    cx.default_global::<Frame>().prompt = true;
 }
 
 /// Scrolls to the button at `button`. `mask` is the part of the window that what

@@ -61,7 +61,7 @@ impl Focusable for Prompt {
 
 impl Render for Prompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        focus::modal(&self.focus, cx);
+        focus::prompt(&self.focus, cx);
         let last = self.answers.len() - 1;
         let answers = self.answers.iter().enumerate().map(|(index, label)| {
             let button = if index == last {
@@ -122,5 +122,81 @@ impl Render for Prompt {
                             .children(answers),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menu;
+    use gpui::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+    use std::{cell::Cell, rc::Rc};
+
+    /// A page with a button that counts how often it was pressed.
+    struct Page(Rc<Cell<usize>>);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            focus::begin_frame(cx);
+            let pressed = self.0.clone();
+            let button = theme::button("page", "Page");
+            button.on_press(move |_, _, _| pressed.set(pressed.get() + 1))
+        }
+    }
+
+    /// Opens a prompt, types `keys` and returns its answer. The page behind it
+    /// must not get them.
+    fn answer(keys: &'static str, cx: &mut TestAppContext) -> Option<bool> {
+        cx.update(|cx| {
+            menu::bind_keys(cx);
+            install(cx);
+            cx.intercept_keystrokes(|event, window, cx| {
+                if event.keystroke.key == "tab" {
+                    focus::step(event.keystroke.modifiers.shift, window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .detach();
+        });
+        let pressed = Rc::new(Cell::new(0));
+        let page = Page(pressed.clone());
+        let (_, cx): (_, &mut VisualTestContext) = cx.add_window_view(|_, _| page);
+        let answer = Rc::new(Cell::new(None));
+        cx.update(|window, cx| {
+            let task = confirm("Remove it?", "Remove", window, cx);
+            let answer = answer.clone();
+            cx.spawn(async move |_| answer.set(Some(task.await)))
+                .detach();
+        });
+        cx.run_until_parked();
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            // A button is pressed when its key is released.
+            let keystroke = Keystroke::parse(key).unwrap();
+            cx.simulate_event(KeyUpEvent { keystroke });
+        }
+        assert_eq!(pressed.get(), 0);
+        answer.get()
+    }
+
+    #[gpui::test]
+    fn tab_goes_through_the_answers(cx: &mut TestAppContext) {
+        // "Cancel" comes first.
+        assert_eq!(answer("tab enter", cx), Some(false));
+    }
+
+    #[gpui::test]
+    fn tab_stays_in_the_prompt(cx: &mut TestAppContext) {
+        assert_eq!(answer("tab tab tab tab enter", cx), Some(true));
+    }
+
+    #[gpui::test]
+    fn shift_tab_goes_back(cx: &mut TestAppContext) {
+        assert_eq!(answer("tab shift-tab enter", cx), Some(true));
+    }
+
+    #[gpui::test]
+    fn escape_cancels(cx: &mut TestAppContext) {
+        assert_eq!(answer("tab tab escape", cx), Some(false));
     }
 }
