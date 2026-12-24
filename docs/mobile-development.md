@@ -33,7 +33,8 @@ The mobile client currently supports:
 - add-on installation, enable/disable, reorder, refresh, and removal;
 - profile JSON export and import with server preview, merge, and confirmed replacement;
 - device preferences for appearance, navigation, playback, subtitles, and
-  diagnostics; and
+  diagnostics;
+- [notifications for new episodes](episode-notifications.md); and
 - an encrypted cached profile snapshot for limited offline access to the
   synchronized library, history, and profile state.
 
@@ -71,7 +72,8 @@ The following are deliberately outside the current mobile release scope:
 - connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,
   and the server then syncs mobile playback too;
 - debrid provider, Jellyfin, or Plex integrations;
-- push notifications and background catalog refresh; and
+- push notifications and background catalog refresh ([new episodes](episode-notifications.md)
+  are scheduled on the device from dates the app already has); and
 - store distribution, automated store submission, and production signing for
   iOS.
 
