@@ -51,7 +51,7 @@ internal fun CollectionsSettingsScreen(
             }
         }
     }
-    Button(onClick = { onEdit(newCollection()) }, modifier = Modifier.fillMaxWidth().height(PrimaryButtonHeight)) { Text("New collection") }
+    ConduitButton(DialogAction("New collection") { onEdit(newCollection()) }, Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight)
 }
 
 /** Edits one collection locally; Save sends it to the server. */
@@ -88,7 +88,7 @@ internal fun CollectionEditorScreen(
     }
 
     SettingsPage(if (isNew) "New collection" else "Edit collection", onBack, modifier) {
-        OutlinedTextField(name, { name = it.take(NameLength) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+        ConduitField(name, { name = it.take(NameLength) }, "Name", Modifier.fillMaxWidth())
         SettingsGroup("Catalogs and titles") {
             sources.forEachIndexed { index, source ->
                 val (title, detail) = remember(source, addons) { collectionSourceLabel(source, addons) }
@@ -103,16 +103,13 @@ internal fun CollectionEditorScreen(
             if (onFindTmdbLists != null) SettingsAction("Add from TMDB", "A franchise, person, or network") { addingList = TmdbLists.keys.first() }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = { change { onSave(collection.copy(name = name.trim(), sources = sources)) } },
-            enabled = !saving && name.isNotBlank() && (isNew || name.trim() != collection.name || sources != collection.sources),
-            modifier = Modifier.fillMaxWidth().height(PrimaryButtonHeight),
-        ) { if (saving) LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Save") }
-        if (!isNew) {
-            TextButton(onClick = { deleting = true }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                Text("Delete collection", color = MaterialTheme.colorScheme.error)
-            }
-        }
+        ConduitButton(
+            DialogAction("Save", enabled = name.isNotBlank() && (isNew || name.trim() != collection.name || sources != collection.sources), busy = saving) {
+                change { onSave(collection.copy(name = name.trim(), sources = sources)) }
+            },
+            Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+        )
+        if (!isNew) ConduitButton(DialogAction("Delete collection", enabled = !saving, destructive = true) { deleting = true }, Modifier.fillMaxWidth(), minHeight = PrimaryButtonHeight)
     }
     if (adding) {
         CatalogPicker(addons, onDismiss = { adding = false }) { source ->
