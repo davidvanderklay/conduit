@@ -385,6 +385,7 @@ private fun AccountGate(
                     restoreJob?.cancel()
                     account = AccountStatus.Loading
                     val accountId = current.bootstrap.user?.email ?: current.session.token
+                    // Before the session, so nothing keeps downloading for an account that is gone.
                     downloads?.removeAccount(profileCacheScope(endpoint.baseUrl, accountId))
                     sessionVault.clear()
                     accountScope.launch {
@@ -1019,17 +1020,6 @@ private fun AppShell(
             ),
         )
     }
-    val latestPreferences by rememberUpdatedState(preferences)
-    val profileDownloads = remember(downloads, activeProfile?.id, account.session.token) {
-        if (downloads == null || activeProfile == null) return@remember null
-        ProfileDownloads(
-            downloads, profileCacheScope, activeProfile.id, playbackSession, progressOutbox,
-            endpoint.baseUrl, account.session.token, accountId,
-            snapshot = { profileSync.snapshot },
-            preferences = { latestPreferences },
-            openScreen = { dispatch(AppAction.Navigate(AppDestination.Downloads)) },
-        )
-    }
     val titles = rememberTitlePreloader(api, profileSync.snapshot?.addons.orEmpty())
     var queueManagerOpen by remember(activeProfile?.id) { mutableStateOf(false) }
     val maxAge = activeProfile?.ratingLimit?.takeIf { account.bootstrap.canLimitRatings() }
@@ -1156,6 +1146,24 @@ private fun AppShell(
         selectedVideoId = videoId
         selectedMediaReturnsToOrigin = false
         selectedMediaOpenMode = MediaOpenMode.Details
+    }
+    val latestPreferences by rememberUpdatedState(preferences)
+    val profileDownloads = remember(downloads, activeProfile?.id, account.session.token) {
+        if (downloads == null || activeProfile == null) return@remember null
+        ProfileDownloads(
+            downloads, profileCacheScope, activeProfile.id, playbackSession, progressOutbox,
+            endpoint.baseUrl, account.session.token, accountId,
+            snapshot = { profileSync.snapshot },
+            preferences = { latestPreferences },
+            openScreen = {
+                // The list of sources links here too, and its screen covers every page.
+                selectedMedia = null
+                selectedMediaReturnsToOrigin = false
+                selectedMediaOpenMode = MediaOpenMode.Details
+                browseQuery = ""
+                dispatch(AppAction.Navigate(AppDestination.Downloads))
+            },
+        )
     }
     CompositionLocalProvider(
         LocalWatchParty provides watchParty, LocalTitlePreloader provides titles,

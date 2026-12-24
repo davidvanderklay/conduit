@@ -299,7 +299,9 @@ class PlaybackSessionController(
     }
 
     fun attach(identity: PlaybackIdentity, callbacks: PlaybackSessionCallbacks, owner: Any? = null) {
-        if (state.request?.identity != identity) return
+        val request = state.request
+        // A download brought its own callbacks. A details screen's would retry or move on with an online stream.
+        if (request?.identity != identity || request.isDownload) return
         this.callbacks = callbacks
         if (owner != null) this.owner = owner
     }
@@ -531,7 +533,9 @@ class PlaybackSessionController(
     }
 
     fun attachTransition(identity: PlaybackIdentity, callbacks: PlaybackSessionCallbacks, owner: Any? = null) {
-        if (state.transition?.identity != identity) return
+        val transition = state.transition
+        if (transition?.identity != identity) return
+        if (state.request?.isDownload == true && transition.loadingSessionId == state.sessionId) return
         this.callbacks = callbacks
         if (owner != null) this.owner = owner
     }

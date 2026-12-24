@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import kotlinx.coroutines.launch
 import media.conduit.mobile.PlaybackIdentity
 import media.conduit.mobile.PlaybackProgressOutbox
 import media.conduit.mobile.PlaybackResumeDecision
@@ -125,11 +124,7 @@ internal class ProfileDownloads(
             ),
         )
         // Add-ons can be slow to answer, and subtitles are only fetched once the video is complete.
-        downloads.scope.launch {
-            val found: List<SubtitleItem> = api.loadSubtitles(addons, item.type, videoId)
-            val chosen = subtitlesToSave(offered, found, languages)
-            downloads.update(added.id) { it.copy(subtitles = chosen) }
-        }
+        downloads.findSubtitles(added.id) { subtitlesToSave(offered, api.loadSubtitles(addons, item.type, videoId), languages) }
     }
 
     private fun progressOf(download: Download): ProgressSummary? = snapshot()?.progress?.firstOrNull {

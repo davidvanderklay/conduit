@@ -6,8 +6,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import media.conduit.mobile.PlaybackSessionCallbacks
+import media.conduit.mobile.PlaybackSessionController
 import media.conduit.mobile.account.PlaybackSource
 import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.account.SubtitleItem
@@ -86,6 +89,32 @@ class DownloadsTest {
     }
 
     @Test
+    fun aRenewedSourceWaitsForItsOwnSubtitles() = runTest {
+        val downloads = downloads()
+        downloads.add(download("one"))
+        downloads.findSubtitles("one") { delay(5_000); listOf(SubtitleItem(url = "https://s/old", lang = "eng")) }
+        downloads.findSubtitles("one") { delay(1_000); listOf(SubtitleItem(url = "https://s/new", lang = "eng")) }
+        downloads.awaitSubtitles("one")
+        assertEquals(listOf("https://s/new"), downloads.find("one")?.subtitles?.map { it.url })
+        delay(10_000)
+        assertEquals(listOf("https://s/new"), downloads.find("one")?.subtitles?.map { it.url })
+    }
+
+    @Test
+    fun aDetailsScreenDoesNotTakeOverADownload() = runTest {
+        val session = PlaybackSessionController(this)
+        var next = ""
+        fun callbacks(name: String) = PlaybackSessionCallbacks(
+            persist = { _, _ -> }, playNext = { next = name }, openEpisodes = {}, minimized = {}, closed = {},
+        )
+        val request = downloads().playbackRequest(download("one"), 0, 0, null).copy(hasNextEpisode = true)
+        session.start(request, callbacks("download"))
+        session.attach(request.identity, callbacks("details"), Any())
+        session.playNext()
+        assertEquals("download", next)
+    }
+
+    @Test
     fun nextStaysInTheSameShowAndProfile() {
         val current = download("e1", episode = 1).copy(state = DownloadState.Done)
         val items = listOf(
@@ -95,7 +124,8 @@ class DownloadsTest {
             download("e2", episode = 2),
             download("other", profile = "q", episode = 2).copy(state = DownloadState.Done),
         )
-        assertEquals("e3", nextDownloadedEpisode(items, current)?.id)
+        assertNull(nextDownloadedEpisode(items, current))
+        assertEquals("e4", nextDownloadedEpisode(items, items[2])?.id)
         assertNull(nextDownloadedEpisode(items, items[1]))
     }
 

@@ -1,12 +1,17 @@
 package media.conduit.mobile.downloads
 
 import androidx.compose.runtime.Composable
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -94,6 +99,8 @@ class Downloads(
     private val _activeId = MutableStateFlow<String?>(null)
     val activeId: StateFlow<String?> = _activeId.asStateFlow()
 
+    private val subtitleSearches = MutableStateFlow<Map<String, Job>>(emptyMap())
+
     val freeBytes: Long get() = platform.freeBytes()
 
     internal fun canSave(stream: StreamItem) = canDownload(stream) && platform.allows(stream.url.orEmpty())
@@ -154,6 +161,21 @@ class Downloads(
     fun update(id: String, change: (Download) -> Download) =
         _items.update { items -> items.map { if (it.id == id) change(it) else it } }
 
+    /** Looks for subtitles while the video downloads. Choosing a source again replaces an earlier search. */
+    internal fun findSubtitles(id: String, search: suspend () -> List<SubtitleItem>) {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val found = search()
+            update(id) { it.copy(subtitles = found) }
+        }
+        subtitleSearches.getAndUpdate { it + (id to job) }[id]?.cancel()
+        job.start()
+    }
+
+    /** A small video can be complete before the add-ons have answered. */
+    internal suspend fun awaitSubtitles(id: String) {
+        withTimeoutOrNull(SubtitleSearchLimit) { subtitleSearches.value[id]?.join() }
+    }
+
     internal fun transferring(id: String?) { _activeId.value = id }
 
     internal fun saved(id: String, bytes: Long) {
@@ -194,6 +216,7 @@ class Downloads(
     internal companion object {
         const val VideoFile = "video"
         const val PosterFile = "poster"
+        private val SubtitleSearchLimit = 30.seconds
         private const val StoreKey = "downloads.v1"
         private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     }
@@ -219,16 +242,13 @@ internal fun canDownload(stream: StreamItem): Boolean {
         listOf(".m3u8", "format=m3u8", ".mpd", "format=mpd", ".ism").none { it in url }
 }
 
-/** The next downloaded episode of the same show. */
+/** The episode right after this one, if it is downloaded too. A gap is not skipped, as that would spoil the story. */
 internal fun nextDownloadedEpisode(items: List<Download>, current: Download): Download? {
-    val order = compareBy<Download>({ it.season ?: 0 }, { it.episode ?: 0 })
-    if (current.episode == null) return null
-    return items
-        .filter {
-            it.state == DownloadState.Done && it.account == current.account && it.profileId == current.profileId &&
-                it.mediaId == current.mediaId && it.episode != null && order.compare(it, current) > 0
-        }
-        .minWithOrNull(order)
+    val episode = current.episode ?: return null
+    return items.firstOrNull {
+        it.state == DownloadState.Done && it.account == current.account && it.profileId == current.profileId &&
+            it.mediaId == current.mediaId && it.season == current.season && it.episode == episode + 1
+    }
 }
 
 /** Subtitles worth saving: a few for every language, the viewer's own languages first. */

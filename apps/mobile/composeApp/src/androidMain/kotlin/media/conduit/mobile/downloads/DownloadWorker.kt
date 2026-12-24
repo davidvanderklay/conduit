@@ -99,9 +99,10 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
     }
 
     private fun fail(id: String, message: String) =
-        downloads.update(id) { it.copy(state = DownloadState.Failed, error = message) }
+        downloads.update(id) { if (it.state == DownloadState.Queued) it.copy(state = DownloadState.Failed, error = message) else it }
 
     private suspend fun finish(id: String, bytes: Long) {
+        downloads.awaitSubtitles(id)
         val download = downloads.find(id) ?: return
         val (subtitles, poster) = coroutineScope {
             val poster = async {
@@ -129,7 +130,8 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
             val target = url.toHttpUrlOrNull() ?: return@withContext null
             val request = Request.Builder().url(target).header("User-Agent", "conduit Mobile")
             // The stream's headers may hold credentials, which only its own server should get.
-            if (target.host == download.url.toHttpUrlOrNull()?.host) download.headers.forEach { (name, value) -> request.header(name, value) }
+            val origin = download.url.toHttpUrlOrNull()
+            if (target.scheme == origin?.scheme && target.host == origin.host && target.port == origin.port) download.headers.forEach { (name, value) -> request.header(name, value) }
             smallFiles.newCall(request.build()).execute().use { response ->
                 val source = response.body.source()
                 if (!response.isSuccessful || source.request(MaxSmallFileBytes + 1)) null
