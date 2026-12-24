@@ -948,7 +948,7 @@ private fun AppShell(
             playbackSession.p2p.update(
                 paused = (!playback.loading && !playback.buffering && !playback.playing) ||
                     (!p2pEnvironment.appActive() && !playback.playing),
-                allowed = p2pPermitted && p2pEnvironment.transfersAllowed(),
+                allowed = p2pPermitted,
             )
             delay(500)
         }

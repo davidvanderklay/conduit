@@ -255,7 +255,7 @@ final class ConduitProfileFilesBridge: NSObject, IosProfileFilesBridge, UIDocume
 final class ConduitP2pEnvironment: NSObject, IosP2pEnvironmentBridge {
     private let monitor = NWPathMonitor()
     private let lock = NSLock()
-    private var unmetered = false
+    private var meteredPath = false
     private var foreground = true
     private var observers: [NSObjectProtocol] = []
 
@@ -274,7 +274,7 @@ final class ConduitP2pEnvironment: NSObject, IosP2pEnvironmentBridge {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             self.lock.lock()
-            self.unmetered = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            self.meteredPath = path.isExpensive || path.isConstrained
             self.lock.unlock()
         }
         monitor.start(queue: DispatchQueue(label: "conduit.p2p.policy"))
@@ -296,13 +296,10 @@ final class ConduitP2pEnvironment: NSObject, IosP2pEnvironmentBridge {
         return foreground
     }
 
-    func transfersAllowed() -> Bool {
+    func metered() -> Bool {
         lock.lock()
-        let allowed = unmetered
-        lock.unlock()
-        let process = ProcessInfo.processInfo
-        return allowed && !process.isLowPowerModeEnabled &&
-            process.thermalState != .serious && process.thermalState != .critical
+        defer { lock.unlock() }
+        return meteredPath
     }
 }
 

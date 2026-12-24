@@ -457,7 +457,7 @@ existing native player. Add-on HTTP headers are not forwarded to that endpoint.
 Direct URLs retain the existing playback path. The desktop app runs the same
 engine in a separate helper program. The web app plays HTTP sources only.
 
-Transfers require an unmetered connection and normal power/thermal conditions.
+Torrents play on any network, like other streams.
 The engine finds peers through DHT, the torrent's trackers, and a few public
 trackers, and connects over TCP and uTP. It disables uploads, inbound TCP, LAN
 discovery, and UPnP. It limits peers to 32, download speed to 8 MiB/s, and
@@ -465,7 +465,9 @@ concurrent HTTP readers to four.
 
 Storage is temporary. Only the selected file is downloaded, along with the pieces
 it shares with its neighbors. The cache holds up to 2 GiB, or less when that would
-leave under 512 MiB free. A video that fits is downloaded whole.
+leave under 512 MiB free. A video that fits is downloaded whole. When playback starts
+on mobile data, a hotspot, or in Low Data Mode, the cache is 512 MiB, so that less is
+downloaded and never watched.
 
 A larger video is kept only around the viewer (`packages/p2p/src/cache.rs`). Three
 quarters of the cache are for the part ahead, shared between open readers. Every
@@ -477,7 +479,7 @@ for a 256 MiB cache. On a filesystem that cannot free part of a file, the whole
 video must fit.
 
 Playback stops when other apps leave under 256 MiB free. Closing, switching,
-cancellation, or network/power denial stops the engine and deletes its session
+cancellation, or turning off P2P sources stops the engine and deletes its session
 directory. The next engine start sweeps abandoned directories
 under an exclusive cache lock.
 

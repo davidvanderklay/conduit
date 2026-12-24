@@ -35,6 +35,8 @@ enum Action {
         request_id: String,
         source: serde_json::Value,
         cache_directory: String,
+        #[serde(default)]
+        metered: bool,
     },
     P2pStatus {
         protocol_version: u32,
@@ -176,12 +178,13 @@ impl ConduitEngine {
                 request_id,
                 source,
                 cache_directory,
+                metered,
                 ..
             } => {
                 if let Err(message) = validate_request_id(&request_id) {
                     return error(None, "invalid_request_id", message, true);
                 }
-                self.start_p2p(request_id, source, cache_directory)
+                self.start_p2p(request_id, source, cache_directory, metered)
             }
             Action::P2pStatus { request_id, .. } => self.p2p_state(request_id),
             Action::PauseP2p {
@@ -339,6 +342,7 @@ impl ConduitEngine {
         request_id: String,
         source: serde_json::Value,
         cache_directory: String,
+        metered: bool,
     ) -> State {
         #[cfg(feature = "p2p")]
         {
@@ -365,7 +369,11 @@ impl ConduitEngine {
                 source,
                 cache_directory: cache_directory.into(),
                 public_peers: true,
-                cache_bytes: conduit_p2p::CACHE_BYTES,
+                cache_bytes: if metered {
+                    conduit_p2p::METERED_CACHE_BYTES
+                } else {
+                    conduit_p2p::CACHE_BYTES
+                },
             }) {
                 Ok(engine) => {
                     self.generation += 1;
@@ -383,7 +391,7 @@ impl ConduitEngine {
         }
         #[cfg(not(feature = "p2p"))]
         {
-            let _ = (source, cache_directory);
+            let _ = (source, cache_directory, metered);
             error(
                 Some(request_id),
                 "p2p_unavailable",

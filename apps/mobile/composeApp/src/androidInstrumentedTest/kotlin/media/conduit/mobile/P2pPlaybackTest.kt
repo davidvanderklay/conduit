@@ -40,7 +40,6 @@ class P2pPlaybackTest {
         initializeP2pPlatform(context)
         val source = Json { ignoreUnknownKeys = true }.decodeFromString<StreamItem>(URL(fixture).readText())
         val environment = AndroidP2pEnvironment(context)
-        assertTrue("Emulator must have an unmetered network", environment.transfersAllowed())
         val session = P2pSessionController()
         val preparationStarted = android.os.SystemClock.elapsedRealtime()
         val prepared = runBlocking { session.prepare(source, environment) }

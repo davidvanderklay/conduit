@@ -63,7 +63,8 @@ internal val p2pAllowed: Boolean get() = p2pAvailable && p2pPermitted
 
 internal interface P2pEnvironment {
     val cacheDirectory: String
-    fun transfersAllowed(): Boolean
+    /** Mobile data, a hotspot, or a network the user asked to save data on. */
+    fun metered(): Boolean
     fun appActive(): Boolean
 }
 
@@ -95,7 +96,6 @@ internal class P2pSessionController {
             return withContext(Dispatchers.Default) {
                 check(p2pAvailable) { "P2P is unavailable in this build" }
                 check(p2pPermitted) { "P2P sources are turned off in Playback settings" }
-                check(environment.transfersAllowed()) { "Torrent playback requires an unmetered network and normal power mode" }
                 check(environment.appActive()) { "Open the app to start torrent playback" }
                 val id = mutex.withLock {
                     closeLocked()
@@ -110,6 +110,7 @@ internal class P2pSessionController {
                         requestId = id,
                         cacheDirectory = environment.cacheDirectory,
                         source = P2pSource(stream.infoHash, stream.url?.takeIf { it.startsWith("magnet:", ignoreCase = true) }, index, stream.sources),
+                        metered = environment.metered(),
                     ))
                     checkSession(response)
                     id
@@ -117,7 +118,6 @@ internal class P2pSessionController {
                 // Not withTimeout: its exception is a cancellation, which callers rethrow without ending the load.
                 withTimeoutOrNull(95_000L) {
                     while (true) {
-                        check(environment.transfersAllowed()) { "Torrent playback stopped because network or power policy changed" }
                         check(environment.appActive()) { "Torrent lookup stopped while the app is inactive" }
                         val status = mutex.withLock {
                             check(requestId == id) { "Torrent session was closed" }
