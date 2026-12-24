@@ -380,6 +380,9 @@ internal fun ContinueWatchingCard(
     }
 }
 
+/** Whether posters have their title and year below them. */
+internal val LocalPosterTitles = staticCompositionLocalOf { true }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RichPosterCard(
@@ -390,7 +393,7 @@ internal fun RichPosterCard(
     onClick: () -> Unit,
     onActions: () -> Unit,
     modifier: Modifier = Modifier,
-    showLabels: Boolean = true,
+    showLabels: Boolean = LocalPosterTitles.current,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -532,8 +535,8 @@ private fun PosterWatchStatus(state: PosterWatchState, modifier: Modifier = Modi
     Surface(
         modifier = modifier.size(24.dp),
         shape = CircleShape,
-        color = if (complete) Color(0xFF39D98A) else Color(0xFFFFBD00),
-        contentColor = if (complete) Color(0xFF002C18) else Color(0xFF241900),
+        color = if (complete) Color(0xFF39D98A) else MaterialTheme.colorScheme.primary,
+        contentColor = if (complete) Color(0xFF002C18) else MaterialTheme.colorScheme.onPrimary,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, if (complete) "Complete" else "Partially watched", Modifier.size(15.dp))
@@ -549,7 +552,7 @@ private fun ProgressRail(progress: ProgressSummary?, modifier: Modifier = Modifi
     LinearProgressIndicator(
         progress = { (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) },
         modifier = modifier.fillMaxWidth().height(4.dp),
-        color = Color(0xFFFFBD00),
+        color = MaterialTheme.colorScheme.primary,
         trackColor = Color.White.copy(alpha = .22f),
     )
 }

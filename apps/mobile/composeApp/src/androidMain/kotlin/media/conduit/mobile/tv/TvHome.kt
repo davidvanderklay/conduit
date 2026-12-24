@@ -174,10 +174,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                 }
                 if (sync.offline) {
                     rowIndex++
-                    item(key = "offline") { Text("Offline. Showing saved activity.", color = TvColors.AmberSoft, style = MaterialTheme.typography.bodyMedium) }
+                    item(key = "offline") { Text("Offline. Showing saved activity.", color = TvColors.Warning, style = MaterialTheme.typography.bodyMedium) }
                 } else if (sync.issue != null) {
                     rowIndex++
-                    item(key = "sync-issue") { Text("Sync unavailable.", color = TvColors.AmberSoft, style = MaterialTheme.typography.bodyMedium) }
+                    item(key = "sync-issue") { Text("Sync unavailable.", color = TvColors.Warning, style = MaterialTheme.typography.bodyMedium) }
                 }
                 catalogError?.let { message ->
                     rowIndex++

@@ -44,6 +44,9 @@ enum class ResumeBehavior(val label: String) {
 
 data class DevicePreferences(
     val amoledBlack: Boolean = false,
+    val accentColor: AccentColor = AccentColor.Amber,
+    /** Titles under posters. Continue Watching always has them, for the episode. */
+    val posterTitles: Boolean = true,
     val navigationStyle: NavigationStyle = NavigationStyle.Adaptive,
     val railOnTablets: Boolean = false,
     val reduceAnimations: Boolean = false,
@@ -96,6 +99,10 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
 
     fun load() = DevicePreferences(
         amoledBlack = bool("amoled", false),
+        accentColor = store.get(prefix + "accent-color")
+            ?.let { runCatching { AccentColor.valueOf(it) }.getOrNull() }
+            ?: AccentColor.Amber,
+        posterTitles = bool("poster-titles", true),
         navigationStyle = store.get(prefix + "navigation")?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: NavigationStyle.Adaptive,
         railOnTablets = bool("rail-on-tablets", false),
         reduceAnimations = bool("reduce-animations", false),
@@ -140,6 +147,8 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
     fun save(preferences: DevicePreferences): DevicePreferences {
         val value = preferences.copy(readAheadSeconds = preferences.readAheadSeconds?.coerceIn(10, 120))
         store.put(prefix + "amoled", value.amoledBlack.toString())
+        store.put(prefix + "accent-color", value.accentColor.name)
+        store.put(prefix + "poster-titles", value.posterTitles.toString())
         store.put(prefix + "navigation", value.navigationStyle.name)
         store.put(prefix + "rail-on-tablets", value.railOnTablets.toString())
         store.put(prefix + "reduce-animations", value.reduceAnimations.toString())

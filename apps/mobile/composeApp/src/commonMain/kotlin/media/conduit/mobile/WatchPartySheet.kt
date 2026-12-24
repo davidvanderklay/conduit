@@ -32,7 +32,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import media.conduit.mobile.account.*
 
-private val partyAmber = Color(0xFFFBBF24)
+private val partyAccent: Color
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
 
 @Composable
 internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, api: ConduitApi, token: String, inPlayer: Boolean = false) {
@@ -89,7 +90,7 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                 // The sidebar touches the outer screen edge; its inner edge only needs normal padding.
                 Column(Modifier.fillMaxWidth().then(if (sidebar) Modifier.fillMaxHeight().windowInsetsPadding(sidebarInsets) else Modifier).padding(horizontal = 24.dp, vertical = if (sidebar) 12.dp else 24.dp).focusRequester(panelFocus).focusTrap(enabled = tv != null)) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.People, null, tint = partyAmber, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Rounded.People, null, tint = partyAccent, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(12.dp))
                         Text("Watch together", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         IconButton(onClick = { controller.sheetOpen = false }, modifier = Modifier.focusRing(CircleShape)) { Icon(Icons.Rounded.Close, "Close watch party", tint = Color.White.copy(.65f)) }
@@ -105,7 +106,7 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(active.media?.title ?: "Waiting for media", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(if (controller.connection == "Connected") partyAmber else Color.Gray))
+                                        Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(if (controller.connection == "Connected") partyAccent else Color.Gray))
                                         Text(controller.connection, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(.6f))
                                     }
                                 }
@@ -115,11 +116,11 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                             active.members.forEachIndexed { index, member ->
                                 val self = member.profileId == controller.profileId
                                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(if (self) partyAmber.copy(.15f) else Color(0xFF18181B)), contentAlignment = Alignment.Center) {
-                                        Text(if (self) "Y" else if (member.role == "host") "H" else "G", color = if (self) partyAmber else Color.White.copy(.8f), style = MaterialTheme.typography.labelMedium)
+                                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(if (self) partyAccent.copy(.15f) else Color(0xFF18181B)), contentAlignment = Alignment.Center) {
+                                        Text(if (self) "Y" else if (member.role == "host") "H" else "G", color = if (self) partyAccent else Color.White.copy(.8f), style = MaterialTheme.typography.labelMedium)
                                     }
                                     Text(if (self) "You" else if (member.role == "host") "Host" else "Guest ${active.members.take(index + 1).count { it.role != "host" }}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                    if (member.ready && member.role != "host") Icon(Icons.Rounded.Check, null, tint = partyAmber, modifier = Modifier.size(14.dp))
+                                    if (member.ready && member.role != "host") Icon(Icons.Rounded.Check, null, tint = partyAccent, modifier = Modifier.size(14.dp))
                                     Text(if (member.role == "host") "Host" else if (member.ready) "Ready" else "Following host", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(.6f))
                                 }
                             }
@@ -127,7 +128,7 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                         HorizontalDivider(color = Color.White.copy(.1f))
                         Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (active.isHost && active.mode == "shared") {
-                                Button(enabled = !busy, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(8.dp), Color.White), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = partyAmber, contentColor = Color.Black), onClick = {
+                                Button(enabled = !busy, modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(8.dp), Color.White), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = partyAccent, contentColor = Color.Black), onClick = {
                                     if (invite != null) { clipboard.setText(AnnotatedString(invite!!)); copied = true }
                                     else run { invite = api.createWatchPartyInvite(controller.baseUrl, token, active.id, controller.profileId).url }
                                 }) {
@@ -149,7 +150,7 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                         Column(Modifier.weight(1f, fill = sidebar).fillMaxWidth().verticalScroll(rememberScrollState())) {
                             listOf(false, true).forEach { option ->
                                 val selected = shared == option
-                                Surface(onClick = { shared = option }, color = if (selected) partyAmber else Color.Transparent, contentColor = if (selected) Color.Black else Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).focusRing(RoundedCornerShape(12.dp), Color.White)) {
+                                Surface(onClick = { shared = option }, color = if (selected) partyAccent else Color.Transparent, contentColor = if (selected) Color.Black else Color.White, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).focusRing(RoundedCornerShape(12.dp), Color.White)) {
                                     Row(Modifier.padding(12.dp).heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Icon(if (option) Icons.Rounded.Link else Icons.Rounded.Home, null, Modifier.size(18.dp))
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -160,7 +161,7 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                                     }
                                 }
                             }
-                            Button(enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).focusRing(RoundedCornerShape(8.dp), Color.White), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = partyAmber, contentColor = Color.Black), onClick = {
+                            Button(enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 12.dp).focusRing(RoundedCornerShape(8.dp), Color.White), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = partyAccent, contentColor = Color.Black), onClick = {
                                 run {
                                     val response = api.createWatchParty(controller.baseUrl, token, controller.profileId, if (shared) "shared" else "private")
                                     invite = response.invite?.url
@@ -210,7 +211,7 @@ internal fun BoxScope.WatchPartySheet(controller: WatchPartySessionController, a
                         HorizontalDivider(color = Color.White.copy(.1f))
                         if (handoff == null) Text("Join a party", Modifier.padding(top = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(.8f))
                         if (handoff == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(input, { input = it }, placeholder = { Text("Paste invite link", style = MaterialTheme.typography.bodySmall) }, singleLine = true, modifier = Modifier.weight(1f).dpadLeavesField(), shape = RoundedCornerShape(8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = partyAmber, focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                            OutlinedTextField(input, { input = it }, placeholder = { Text("Paste invite link", style = MaterialTheme.typography.bodySmall) }, singleLine = true, modifier = Modifier.weight(1f).dpadLeavesField(), shape = RoundedCornerShape(8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = partyAccent, focusedTextColor = Color.White, unfocusedTextColor = Color.White))
                             TextButton(enabled = !busy && input.isNotBlank(), modifier = Modifier.focusRing(RoundedCornerShape(8.dp)), onClick = {
                                 run { controller.join(api.acceptWatchPartyInvite(controller.baseUrl, token, watchPartyInviteToken(input, controller.baseUrl), controller.profileId)) }
                             }) { Text("Join", color = if (input.isNotBlank()) Color.White else Color.Gray) }

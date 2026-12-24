@@ -17,6 +17,16 @@ class DevicePreferencesTest {
     }
 
     @Test
+    fun accentColorFallsBackToAmberAndRoundTrips() {
+        val store = MemorySettingsStore()
+        store.put("preferences.v1.accent-color", "Chartreuse")
+        val repository = DevicePreferencesRepository(store)
+        assertEquals(AccentColor.Amber, repository.load().accentColor)
+        val saved = repository.save(repository.load().copy(accentColor = AccentColor.Blue, posterTitles = false))
+        assertEquals(saved, repository.load())
+    }
+
+    @Test
     fun audioMixingIsOptInAndPersistsOnThisDevice() {
         val store = MemorySettingsStore()
         val repository = DevicePreferencesRepository(store)

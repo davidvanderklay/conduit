@@ -87,6 +87,7 @@ import media.conduit.mobile.account.newProfileAddonFields
 import media.conduit.mobile.account.ProfileSummary
 import media.conduit.mobile.foundation.DevicePreferences
 import media.conduit.mobile.foundation.ResumeBehavior
+import media.conduit.mobile.foundation.AccentColor
 import media.conduit.mobile.foundation.AppAction
 import media.conduit.mobile.languagePreferenceLabel
 import media.conduit.mobile.languagePreferenceOptions
@@ -766,6 +767,11 @@ private fun LazyListScope.appearanceSettings(model: TvShellModel) {
     val preferences = model.preferences
     sectionLabel("Theme")
     item { TvSettingToggle("AMOLED black", "Use pure black backgrounds", preferences.amoledBlack) { model.onPreferencesChanged(preferences.copy(amoledBlack = it)) } }
+    item {
+        TvSettingChoice("Accent color", preferences.accentColor.label, AccentColor.entries.map { it.name to it.label }, preferences.accentColor.name) {
+            model.onPreferencesChanged(preferences.copy(accentColor = AccentColor.valueOf(it)))
+        }
+    }
     item { TvSettingToggle("Reduce animations", "Use simpler transitions and motion", preferences.reduceAnimations) { model.onPreferencesChanged(preferences.copy(reduceAnimations = it)) } }
 }
 
