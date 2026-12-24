@@ -28,8 +28,8 @@ export const posterCoverClass =
 export const posterCaptionClass =
   "mt-2 flex items-start gap-1 untitled:absolute untitled:bottom-2 untitled:right-3.5 untitled:mt-0"
 
-/** Around the title. Without titles, it still names the poster for screen readers. */
-export const posterCaptionButtonClass = "min-w-0 flex-1 text-left untitled:sr-only"
+/** Around the title. */
+export const posterCaptionButtonClass = "min-w-0 flex-1 text-left untitled:hidden"
 
 export const posterTitleClass =
   "h-8 overflow-hidden text-[13px] font-medium leading-4 text-zinc-100 line-clamp-2 sm:h-10 sm:text-sm sm:leading-5"

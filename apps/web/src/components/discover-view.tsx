@@ -200,7 +200,11 @@ export function DiscoverView({
               itemKey={(item) => `${item.type}:${item.id}`}
               renderItem={(item) => (
                 <>
-                  <button className="w-full text-left" onClick={() => onSelect(item)}>
+                  <button
+                    className="w-full text-left"
+                    aria-label={`View ${item.name}`}
+                    onClick={() => onSelect(item)}
+                  >
                     <div className={posterCoverClass}>
                       {item.poster ? (
                         <img

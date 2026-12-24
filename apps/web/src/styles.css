@@ -21,6 +21,15 @@
   --color-amber-400: var(--color-warning-400);
 }
 
+/* For the page glow and the player's sliders, whose amber is a slightly different one. */
+:root {
+  --accent: rgb(251 191 36);
+}
+
+:root[data-accent]:not([data-accent="amber"]) {
+  --accent: var(--color-amber-400);
+}
+
 [data-accent="blue"] {
   --color-amber-100: var(--color-blue-100);
   --color-amber-200: var(--color-blue-200);
@@ -92,7 +101,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   background:
-    radial-gradient(circle at 75% -10%, color-mix(in srgb, var(--color-amber-400) 4.5%, transparent), transparent 32rem), #09090b;
+    radial-gradient(circle at 75% -10%, color-mix(in srgb, var(--accent) 4.5%, transparent), transparent 32rem), #09090b;
 }
 
 .amoled-black body {
@@ -406,7 +415,7 @@ body {
   border-radius: 9999px;
   background: linear-gradient(
     to right,
-    rgb(251 191 36) 0 var(--player-progress),
+    var(--accent) 0 var(--player-progress),
     rgb(255 255 255 / 55%) var(--player-progress) var(--player-buffered),
     rgb(255 255 255 / 28%) var(--player-buffered) 100%
   );
@@ -421,7 +430,7 @@ body {
   -webkit-appearance: none;
   border: 2px solid rgb(24 24 27);
   border-radius: 9999px;
-  background: rgb(251 191 36);
+  background: var(--accent);
   box-shadow: 0 1px 5px rgb(0 0 0 / 55%);
 }
 
@@ -437,7 +446,7 @@ body {
   border-radius: 9999px;
   background: linear-gradient(
     to right,
-    rgb(251 191 36) 0 var(--player-progress),
+    var(--accent) 0 var(--player-progress),
     rgb(255 255 255 / 55%) var(--player-progress) var(--player-buffered),
     rgb(255 255 255 / 28%) var(--player-buffered) 100%
   );
@@ -451,7 +460,7 @@ body {
   -webkit-appearance: none;
   border: 2px solid rgb(24 24 27);
   border-radius: 9999px;
-  background: rgb(251 191 36);
+  background: var(--accent);
 }
 
 .web-player-seek::-moz-range-track {
@@ -463,7 +472,7 @@ body {
 .web-player-seek::-moz-range-progress {
   height: 5px;
   border-radius: 9999px;
-  background: rgb(251 191 36);
+  background: var(--accent);
 }
 
 .web-player-seek::-moz-range-thumb {
@@ -471,12 +480,12 @@ body {
   height: 15px;
   border: 2px solid rgb(24 24 27);
   border-radius: 9999px;
-  background: rgb(251 191 36);
+  background: var(--accent);
 }
 
 .player-seek:focus-visible,
 .web-player-seek:focus-visible {
-  outline: 2px solid rgb(251 191 36 / 75%);
+  outline: 2px solid color-mix(in srgb, var(--accent) 75%, transparent);
   outline-offset: 4px;
 }
 
@@ -496,7 +505,7 @@ body {
   border-radius: 9999px;
   background: linear-gradient(
     to right,
-    rgb(251 191 36) 0 var(--player-volume),
+    var(--accent) 0 var(--player-volume),
     rgb(255 255 255 / 32%) var(--player-volume) 100%
   );
 }
@@ -509,7 +518,7 @@ body {
   -webkit-appearance: none;
   border: 2px solid rgb(24 24 27);
   border-radius: 9999px;
-  background: rgb(251 191 36);
+  background: var(--accent);
 }
 
 .player-time {

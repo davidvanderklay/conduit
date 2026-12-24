@@ -95,6 +95,7 @@ export function SearchView({
                   <div className="group relative" key={key}>
                     <button
                       className="w-full rounded-xl text-left outline-none"
+                      aria-label={`View ${item.name}`}
                       onClick={() => onSelect(item)}
                     >
                       <div className={posterCoverClass}>

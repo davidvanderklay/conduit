@@ -1673,7 +1673,11 @@ function CatalogShelf({
       >
         {visible.map((item) => (
           <div className="group relative" key={`${item.type}:${item.id}`}>
-            <button className="w-full text-left" onClick={() => onSelect(item)}>
+            <button
+              className="w-full text-left"
+              aria-label={`View ${item.name}`}
+              onClick={() => onSelect(item)}
+            >
               <div className={posterCoverClass}>
                 {item.poster ? (
                   <img
