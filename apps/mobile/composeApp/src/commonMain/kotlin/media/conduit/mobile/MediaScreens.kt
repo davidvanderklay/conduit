@@ -2243,6 +2243,12 @@ internal fun MediaDetailsScreen(
         }
     }
     val saved = snapshot?.library.orEmpty().any { it.type == actionItem.type && it.id == actionItem.id }
+            title = ResumeTitle(
+                name = meta?.name ?: item.name,
+                video = selectedVideo,
+                durationMs = progressForVideoId(playingVideoId)?.durationMs ?: 0L,
+                artwork = listOfNotNull(selectedVideo?.thumbnail, meta?.background ?: item.background, meta?.poster ?: item.poster),
+            ),
     resumePrompt?.let { (position, answer) ->
         PlaybackResumeDialog(
             positionMs = position,

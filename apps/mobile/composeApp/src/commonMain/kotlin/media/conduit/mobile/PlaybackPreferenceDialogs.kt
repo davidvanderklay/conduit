@@ -54,52 +54,17 @@ internal fun ResumeBehaviorDialog(selected: ResumeBehavior, onSelect: (ResumeBeh
 internal fun ReadAheadDialog(seconds: Int?, onSave: (Int?) -> Unit, onDismiss: () -> Unit) {
     var automatic by remember { mutableStateOf(seconds == null) }
     var target by remember { mutableStateOf((seconds ?: 30).coerceIn(10, 120)) }
-    AlertDialog(
-        containerColor = Color.Black,
-        onDismissRequest = onDismiss,
-        title = { Text("Network read-ahead") },
-        text = {
-            Column {
-                listOf(true to "Automatic", false to "Custom").forEach { (value, label) ->
-                    Row(Modifier.fillMaxWidth().clickable { automatic = value }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(automatic == value, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(label)
-                    }
-                }
-                if (!automatic) {
-                    Text("$target seconds")
-                    Slider(value = target.toFloat(), onValueChange = { target = it.roundToInt() }, valueRange = 10f..120f, steps = 109)
-                }
-                Text("Applies to the next playback. Memory limits may reduce the buffered duration.")
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(target.takeUnless { automatic }) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Give the resume action initial focus so a TV remote can answer the prompt. */
-@Composable
-internal fun PlaybackResumeDialog(positionMs: Long, onResume: () -> Unit, onRestart: () -> Unit, onDismiss: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    // The iOS edge swipe would otherwise reach the player under the prompt, which closes on Back.
-    CompositionLocalProvider(LocalPlatformBackEnabled provides true) { PlatformBackHandler(onBack = onDismiss) }
-    AlertDialog(
-        containerColor = Color.Black,
-        onDismissRequest = onDismiss,
-        title = { Text("Resume playback?") },
-        text = { Text("Continue from ${resumePositionLabel(positionMs)}?") },
-        confirmButton = { TextButton(onClick = onResume, modifier = Modifier.focusRequester(focus)) { Text("Resume") } },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onRestart) { Text("Start over") }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
-    )
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        focus.requestFocus()
+    ConduitDialog(
+        "Network read-ahead",
+        onDismiss,
+        message = "Applies to the next playback. Memory limits may reduce the buffered duration.",
+        confirm = DialogAction("Save") { onSave(target.takeUnless { automatic }) },
+    ) {
+        DialogChoice("Automatic", automatic) { automatic = true }
+        DialogChoice("Custom", !automatic) { automatic = false }
+        if (!automatic) {
+            Text("$target seconds", Modifier.padding(start = 12.dp, top = 12.dp))
+            Slider(value = target.toFloat(), onValueChange = { target = it.roundToInt() }, valueRange = 10f..120f, steps = 109)
+        }
     }
 }
