@@ -56,6 +56,12 @@ describe("collections", () => {
     expect(first).toEqual({ items: [movie("big")], next: [["movie:big"]] })
     expect(await loadCollection(hanks, [], first.next)).toEqual({ items: [] })
     expect(api).toHaveBeenLastCalledWith("/v1/metadata/lists/person/31?skip=1")
+
+    // An import can hold any text here, and it must not lead to another address.
+    const odd = { ...hanks, sources: [{ ...sources[0]!, type: "../../profiles?", id: "a/b" }] }
+    api.mockResolvedValueOnce({ metas: [] })
+    await loadCollection(odd, [])
+    expect(api).toHaveBeenLastCalledWith("/v1/metadata/lists/..%2F..%2Fprofiles%3F/a%2Fb?skip=0")
   })
 
   it("load titles once and then only page the catalogs", async () => {
