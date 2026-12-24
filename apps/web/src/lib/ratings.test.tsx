@@ -35,6 +35,14 @@ function answerWith(ratings: Record<string, string | null>, asked: string[] = []
   })
 }
 
+/** Waits for the lookup to finish and for its answer to be shown. */
+async function settle(client: QueryClient) {
+  await act(async () => {
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+}
+
 it("shows a limited profile only titles with a rating within its limit", async () => {
   const asked: string[] = []
   answerWith(RATINGS, asked)
@@ -51,7 +59,7 @@ it("shows a limited profile only titles with a rating within its limit", async (
         </QueryClientProvider>,
       )
     })
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
+    await settle(client)
     return host.textContent
   }
   const movies = ["tt1", "tt2", "tt3", "tt5", "kitsu:1"].map((id) => ({ id, type: "movie" }))
@@ -87,7 +95,7 @@ it("keeps a title closed until it is known to be within the limit", async () => 
       ),
     )
     look()
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
+    await settle(client)
     look()
     return seen
   }
