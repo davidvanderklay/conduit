@@ -284,7 +284,8 @@ impl SettingsPage {
                 let (profile, addons) = (self.profile.clone(), self.addons.clone());
                 let collections = profile.collections.clone().map(|collections| {
                     let (api, page, profile) = (api.clone(), this.clone(), profile.id.clone());
-                    cx.new(|_| Collections::new(api, page, profile, collections, &addons))
+                    let tmdb = self.accounts.tmdb_lists;
+                    cx.new(|_| Collections::new(api, page, profile, collections, &addons, tmdb))
                 });
                 let rows = cx.new(|cx| HomeRows::new(api, this, profile, &addons, window, cx));
                 Content::Discovery(collections, rows)

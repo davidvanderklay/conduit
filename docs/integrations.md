@@ -43,7 +43,7 @@ The client ids identify the app, not anyone's account. Each profile still signs 
 
 ## TMDB
 
-With a [TMDB](https://www.themoviedb.org) token, the server can look up details that add-ons do not provide, such as age ratings. One token covers everyone on the server, and nobody needs a TMDB account to use it. Without a token everything works as before, and the clients show nothing about TMDB.
+With a [TMDB](https://www.themoviedb.org) token, the server can look up what add-ons do not provide. Collections can then have a franchise, the movies and shows of an actor or director, or the shows of a network. One token covers everyone on the server, and nobody needs a TMDB account to use it. Without a token everything works as before, and the clients show nothing about TMDB.
 
 1. Sign in at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) and request an API key. It is free for non-commercial use.
 2. Copy the **API Read Access Token**, the long one. The shorter **API Key** on the same page does not work.
@@ -55,4 +55,4 @@ TMDB_READ_ACCESS_TOKEN=...
 
 4. Run `docker compose up -d`. A plain `docker compose restart` keeps the old settings.
 
-Only the server talks to TMDB with the token. It never sends the token to a client or writes it to a log. Answers are kept in the database and shared by all profiles, so TMDB sees few requests and does not see who asked. Removing the token deletes the saved answers at the next start.
+Only the server talks to TMDB with the token. It never sends the token to a client or writes it to a log. Answers are kept in the database and shared by all profiles, so TMDB sees few requests and does not see who asked. Removing the token deletes the saved answers at the next start, and lists from TMDB in saved collections are then empty.

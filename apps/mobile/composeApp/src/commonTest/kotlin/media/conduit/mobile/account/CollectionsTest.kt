@@ -77,6 +77,18 @@ class CollectionsTest {
     }
 
     @Test
+    fun theServerLoadsTmdbLists() = runTest {
+        val hanks = TmdbList("31", "Tom Hanks").asCollectionSource("person")
+        api.session = StoredSession("https://server.example", "token")
+        val page = api.loadCollection(addons, listOf(hanks))
+        assertEquals("/v1/metadata/lists/person/31", requested.single())
+        assertEquals(listOf("tt1"), page.items.map { it.id })
+        assertEquals(listOf<List<String>?>(listOf("movie:tt1")), page.next)
+        assertEquals("Tom Hanks" to "Person", collectionSourceLabel(hanks, addons))
+        assertEquals("1 TMDB list", collectionSummary(MediaCollection("a", "A", listOf(hanks))))
+    }
+
+    @Test
     fun sourcesAreNamed() {
         assertEquals("Popular · Movies · Crime" to "Fixture", collectionSourceLabel(collection.sources[0], addons))
         assertEquals("Movies" to "gone is not installed", collectionSourceLabel(collection.sources[2].let { json(it.toString().replace("\"top\"", "\"movie\"")) }, addons))

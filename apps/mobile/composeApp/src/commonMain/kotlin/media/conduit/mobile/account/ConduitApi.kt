@@ -6,6 +6,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.patch
 import io.ktor.client.request.put
@@ -18,6 +19,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlin.concurrent.Volatile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
@@ -120,6 +122,8 @@ data class BootstrapResponse(
     val user: AccountUser? = null,
     /** Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not. */
     val tmdbEnabled: Boolean = false,
+    /** Whether collections can have lists from TMDB. */
+    val tmdbListsEnabled: Boolean = false,
 )
 
 @Serializable
@@ -733,6 +737,10 @@ private data class MetadataCacheKey(val type: String, val id: String, val addons
 class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     private val metadataCache = linkedMapOf<MetadataCacheKey, MetaItem>()
 
+    /** Who is signed in, for the lists of a collection that the server loads. */
+    @Volatile
+    internal var session: StoredSession? = null
+
     /** A title's details, when they were loaded before. */
     fun cachedMeta(addons: List<InstalledAddonSummary>, type: String, id: String): MetaItem? =
         metadataCache[MetadataCacheKey(type, id, addons.filter { it.enabled })]
@@ -1032,6 +1040,26 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         }
         if (!response.status.isSuccess()) throw serverMessage(response, "Collection change")
         return response.body<ProfileResponse>().profile
+    }
+
+    /** Finds franchises, people, or networks on TMDB by name. [type] is a key of [TmdbLists]. */
+    internal suspend fun findTmdbLists(type: String, query: String): List<TmdbList> {
+        val session = session ?: return emptyList()
+        val response = client.get("${session.serverBaseUrl}/v1/metadata/lists") {
+            bearerAuth(session.token); parameter("type", type); parameter("query", query)
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "TMDB search")
+        return response.body<TmdbListsResponse>().lists
+    }
+
+    /** The titles of a list on TMDB after the first [skip]. */
+    internal suspend fun loadTmdbTitles(type: String, id: String, skip: Int): List<CatalogItem> {
+        val session = session ?: return emptyList()
+        val response = client.get("${session.serverBaseUrl}/v1/metadata/lists/${type.encodeURLPathPart()}/${id.encodeURLPathPart()}") {
+            bearerAuth(session.token); parameter("skip", skip)
+        }
+        if (!response.status.isSuccess()) throw ServerRequestException("TMDB list returned HTTP ${response.status.value}", response.status.value)
+        return response.decodeAddonBody<CatalogResponse>().metas
     }
 
     suspend fun deleteCollection(baseUrl: String, token: String, profileId: String, id: String) {

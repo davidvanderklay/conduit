@@ -4,7 +4,9 @@ import { collectionFor, loadCollection, withCollections } from "./collections"
 import { arrangeHomeRows } from "./home-rows"
 
 const loadCatalog = vi.hoisted(() => vi.fn())
+const api = vi.hoisted(() => vi.fn())
 vi.mock("./core", async (original) => ({ ...(await original<object>()), loadCatalog }))
+vi.mock("./api", async (original) => ({ ...(await original<object>()), api }))
 
 const addon: InstalledAddon = {
   id: "install",
@@ -44,6 +46,22 @@ describe("collections", () => {
     expect(rows.map((row) => row.title)).toEqual(["Heists", "Popular · Movies"])
     expect(collectionFor(rows[0]!.addonId, rows[0]!.catalogId, [heists])).toBe(heists)
     expect(collectionFor(rows[1]!.addonId, rows[1]!.catalogId, [heists])).toBeUndefined()
+  })
+
+  it("page the lists that the server gets from TMDB", async () => {
+    const sources = [{ kind: "tmdb" as const, type: "person", id: "31", name: "Tom Hanks" }]
+    const hanks = { id: "hanks", name: "Hanks", sources }
+    api.mockResolvedValueOnce({ metas: [movie("big")] }).mockResolvedValueOnce({ metas: [] })
+    const first = await loadCollection(hanks, [])
+    expect(first).toEqual({ items: [movie("big")], next: [["movie:big"]] })
+    expect(await loadCollection(hanks, [], first.next)).toEqual({ items: [] })
+    expect(api).toHaveBeenLastCalledWith("/v1/metadata/lists/person/31?skip=1")
+
+    // An import can hold any text here, and it must not lead to another address.
+    const odd = { ...hanks, sources: [{ ...sources[0]!, type: "../../profiles?", id: "a/b" }] }
+    api.mockResolvedValueOnce({ metas: [] })
+    await loadCollection(odd, [])
+    expect(api).toHaveBeenLastCalledWith("/v1/metadata/lists/..%2F..%2Fprofiles%3F/a%2Fb?skip=0")
   })
 
   it("load titles once and then only page the catalogs", async () => {

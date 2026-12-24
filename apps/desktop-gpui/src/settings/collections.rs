@@ -4,10 +4,11 @@
 
 use super::{SettingsPage, divider, problem};
 use crate::{
-    api::{Addon, Api},
-    collections::{Collection, KnownSource, NAME_LENGTH, Source},
+    api::{Addon, Api, TmdbList},
+    collections::{Collection, KnownSource, NAME_LENGTH, Source, TMDB_LISTS},
     discover::{genres, is_browsable},
     focus::Press as _,
+    images,
     input::{Kind, Submitted, TextField},
     meta::catalog_title,
     page::{card, section},
@@ -19,10 +20,13 @@ use crate::{
 use anyhow::Result;
 use conduit_core::CatalogDescriptor;
 use gpui::{
-    Context, Div, Entity, Focusable as _, IntoElement, Render, SharedString, Stateful, WeakEntity,
-    Window, div, prelude::*,
+    Context, Div, Entity, Focusable as _, IntoElement, Render, SharedString, Stateful, Task,
+    WeakEntity, Window, div, prelude::*,
 };
-use std::{collections::HashSet, future::Future};
+use std::{collections::HashSet, future::Future, time::Duration};
+
+/// How long typing has to pause before TMDB is searched.
+const SEARCH_AFTER: Duration = Duration::from_millis(350);
 
 pub struct Collections {
     api: Api,
@@ -33,6 +37,8 @@ pub struct Collections {
     /// The catalogs to choose from, each with its add-on.
     catalogs: Vec<(usize, CatalogDescriptor)>,
     collections: Vec<Collection>,
+    /// Whether the server can look lists up on TMDB.
+    tmdb: bool,
     /// Takes the place of the list.
     editor: Option<Editor>,
     pending: bool,
@@ -47,6 +53,13 @@ struct Editor {
     /// The catalog to add next, and the place of its genre.
     catalog: usize,
     genre: usize,
+    /// What to add from: an add-on's catalog, or the place in `TMDB_LISTS` after it.
+    from: usize,
+    query: Entity<TextField>,
+    /// What TMDB has for `query`, once it answered.
+    found: Option<Result<Vec<TmdbList>>>,
+    /// Replacing it cancels the previous search.
+    searching: Task<()>,
 }
 
 impl Collections {
@@ -56,6 +69,7 @@ impl Collections {
         profile: String,
         collections: Vec<Collection>,
         addons: &[Addon],
+        tmdb: bool,
     ) -> Self {
         // A second copy of an add-on repeats the first one's catalogs.
         let mut seen = HashSet::new();
@@ -74,6 +88,7 @@ impl Collections {
             catalogs: catalogs.collect(),
             addons,
             collections,
+            tmdb,
             editor: None,
             pending: false,
             error: None,
@@ -93,6 +108,17 @@ impl Collections {
         })
         .detach();
         window.focus(&name.focus_handle(cx), cx);
+        let query = cx.new(|cx| TextField::new("", "Search TMDB", Kind::Search, cx).compact());
+        let mut searched = String::new();
+        cx.observe(&query, move |this, query, cx| {
+            // Moving the caret is a change too.
+            let text = query.read(cx).text().trim();
+            if searched != text {
+                searched = text.to_owned();
+                this.search(cx);
+            }
+        })
+        .detach();
         self.error = None;
         self.editor = Some(Editor {
             id: edited.map_or_else(|| uuid::Uuid::new_v4().to_string(), |old| old.id.clone()),
@@ -101,6 +127,10 @@ impl Collections {
             sources: edited.map(|old| old.sources.clone()).unwrap_or_default(),
             catalog: 0,
             genre: 0,
+            from: 0,
+            query,
+            found: None,
+            searching: Task::ready(()),
         });
         cx.notify();
     }
@@ -175,6 +205,56 @@ impl Collections {
             });
         })
         .detach();
+    }
+
+    /// Looks for what is typed, after a pause.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let query = editor.query.read(cx).text().trim().to_owned();
+        let kind = editor.from.checked_sub(1).map(|place| TMDB_LISTS[place].0);
+        editor.found = None;
+        cx.notify();
+        let Some(kind) = kind.filter(|_| !query.is_empty()) else {
+            editor.searching = Task::ready(());
+            return;
+        };
+        let api = self.api.clone();
+        editor.searching = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_AFTER).await;
+            let found = api.find_tmdb_lists(kind, &query).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(editor) = &mut this.editor {
+                    editor.found = Some(found);
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    /// Adds a list that was found, and starts over.
+    fn add_found(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let Some(Ok(found)) = &editor.found else {
+            return;
+        };
+        let (Some(list), Some(place)) = (found.get(index), editor.from.checked_sub(1)) else {
+            return;
+        };
+        let source = Source::Known(KnownSource::Tmdb {
+            list: TMDB_LISTS[place].0.into(),
+            id: list.id.clone(),
+            name: list.name.clone(),
+        });
+        if !editor.sources.contains(&source) {
+            editor.sources.push(source);
+        }
+        editor.found = None;
+        editor.query.update(cx, |query, cx| query.set_text("", cx));
+        cx.notify();
     }
 
     /// Adds the chosen catalog, unless it is there.
@@ -332,8 +412,74 @@ impl Collections {
             .when(count > 0, |form| {
                 form.child(div().flex().flex_col().children(sources))
             })
-            .children(self.adder(editor, cx))
+            .children(self.tmdb.then(|| self.chooser(editor, cx)))
+            .children(match editor.from {
+                0 => self.adder(editor, cx),
+                _ => Some(self.finder(editor, cx)),
+            })
             .child(buttons)
+    }
+
+    /// Chooses between add-on catalogs and the kinds of lists on TMDB.
+    fn chooser(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let kinds = TMDB_LISTS.iter().map(|(_, name)| (*name).into());
+        let this = cx.weak_entity();
+        select(
+            "collection-from",
+            std::iter::once("Add-on catalog".into())
+                .chain(kinds)
+                .collect(),
+            editor.from,
+            false,
+            move |chosen, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(editor) = &mut this.editor {
+                        editor.from = chosen;
+                    }
+                    this.search(cx);
+                });
+            },
+        )
+        .w_full()
+    }
+
+    /// Finds a list on TMDB to add.
+    fn finder(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
+        let finder = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(editor.query.clone());
+        let found = match &editor.found {
+            None => return finder,
+            Some(Err(error)) => {
+                return finder.child(problem(&format!("Unable to search TMDB: {error:#}").into()));
+            }
+            Some(Ok(found)) => found,
+        };
+        if found.is_empty() {
+            return finder.child(line("Nothing found", "Try another name."));
+        }
+        finder.children(found.iter().enumerate().map(|(index, list)| {
+            let image = list.image.clone();
+            let image = image.map(|image| images::whole(image, (56., 40.)).size_full());
+            div()
+                .id(("found-list", index))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(8.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(|row| row.bg(theme::alpha(theme::white(), 0.05)))
+                .on_press(cx.listener(move |this, _, _, cx| this.add_found(index, cx)))
+                .child(div().flex_none().w(px(56.)).h(px(40.)).children(image))
+                .child(
+                    line(list.name.clone(), list.detail.clone().unwrap_or_default())
+                        .flex_1()
+                        .min_w_0(),
+                )
+        }))
     }
 
     /// Chooses a catalog to add.

@@ -6,6 +6,9 @@ import { coreValue, loadCatalog, type CatalogItem } from "./core"
 const COLLECTIONS_ADDON = "conduit.collections"
 export const COLLECTION_TYPE = "collection"
 
+export const TMDB_LISTS = { franchise: "Franchise", person: "Person", network: "Network" }
+export type TmdbListType = keyof typeof TMDB_LISTS
+
 /** The titles each source of a collection has sent so far, or null for one that has ended. */
 export type CollectionCursor = Array<string[] | null>
 
@@ -59,6 +62,11 @@ export async function loadCollection(
         const { type, id, name, poster } = source
         return [{ type, id, name, poster }]
       }
+      if (source.kind === "tmdb") {
+        const list = `${encodeURIComponent(source.type)}/${encodeURIComponent(source.id)}`
+        const path = `/v1/metadata/lists/${list}?skip=${skip}`
+        return (await api<{ metas: CatalogItem[] }>(path)).metas
+      }
       if (source.kind !== "catalog") return []
       const addon = addons.find((entry) => entry.enabled && entry.manifestId === source.addon)
       if (!addon) return []
@@ -73,7 +81,7 @@ export async function loadCollection(
   if (failed && sources.every((items) => items.length === 0)) throw failed.reason
   const next = sources.map((items, index) => {
     const sent = cursor[index]
-    if (!sent || collection.sources[index]!.kind !== "catalog") return null
+    if (!sent || collection.sources[index]!.kind === "title") return null
     // An add-on without pages sends the same titles again.
     const known = new Set(sent)
     const keys = items.map((item) => `${item.type}:${item.id}`)

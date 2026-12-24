@@ -6,6 +6,7 @@
 
 use crate::{
     api::{Addon, Api, Checkpoint, LibraryItem, Profile, WatchProgress, Watching, load_meta},
+    collections::Catalogs,
     meta::{Meta, Video, now_ms},
     queue::Queue,
 };
@@ -73,6 +74,11 @@ pub struct Library {
 }
 
 impl Library {
+    /// The add-ons' catalogs together with the profile's collections.
+    pub fn catalogs(&self, profile: &Profile) -> Catalogs {
+        Catalogs::new(&self.api, &self.addons(), profile)
+    }
+
     pub fn new(
         api: Api,
         profile: Arc<Profile>,

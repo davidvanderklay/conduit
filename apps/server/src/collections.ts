@@ -49,7 +49,7 @@ export function putCollection(
 function parseSource(value: unknown, path: string): MediaCollection["sources"][number] {
   const source = record(value, path)
   const kind = text(source.kind, `${path}.kind`, 50)
-  if (kind !== "catalog" && kind !== "title") {
+  if (kind !== "catalog" && kind !== "title" && kind !== "tmdb") {
     // From a newer version. Clients skip it, and it has to survive an edit or an import here.
     if (JSON.stringify(source).length > MAX_UNKNOWN_SOURCE_LENGTH) {
       throw new Error(`${path} exceeds ${MAX_UNKNOWN_SOURCE_LENGTH} characters`)
@@ -67,11 +67,13 @@ function parseSource(value: unknown, path: string): MediaCollection["sources"][n
       ...(source.genre == null ? {} : { genre: text(source.genre, `${path}.genre`, 200) }),
     }
   }
+  const name = text(source.name, `${path}.name`, 500)
+  if (kind === "tmdb") return { kind: "tmdb", type, id, name }
   return {
     kind: "title",
     type,
     id,
-    name: text(source.name, `${path}.name`, 500),
+    name,
     ...(source.poster == null ? {} : { poster: text(source.poster, `${path}.poster`, 4096) }),
   }
 }

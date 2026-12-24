@@ -1,10 +1,11 @@
+import { gunzipSync } from "node:zlib"
 import { inArray, lt, sql } from "drizzle-orm"
 import type { FastifyBaseLogger } from "fastify"
 import type { Database } from "./db/index.js"
 import { tmdbCache } from "./db/schema.js"
 
 const API = "https://api.themoviedb.org/3"
-const DAY = 24 * 60 * 60_000
+export const DAY = 24 * 60 * 60_000
 /** TMDB allows about 40 requests a second. This stays at 25, also when several people browse at once. */
 const REQUEST_SPACING = 40
 /** A lookup that cannot start within this fails, so nobody waits for a long line. */
@@ -28,7 +29,7 @@ export interface Certification extends MediaKey {
 
 type Rating = Pick<Certification, "country" | "rating">
 
-interface Lookup<T extends object> {
+export interface Lookup<T extends object> {
   key: string
   load: () => Promise<T>
   /** How long the answer is good for, in milliseconds. */
@@ -121,7 +122,7 @@ export class Tmdb {
   }
 
   /** The answer to each lookup, or undefined where TMDB could not say and there is no older one. */
-  private async lookUp<T extends object>(lookups: Lookup<T>[]): Promise<Array<T | undefined>> {
+  async lookUp<T extends object>(lookups: Lookup<T>[]): Promise<Array<T | undefined>> {
     if (lookups.length === 0) return []
     const rows = await this.db
       .select()
@@ -152,6 +153,13 @@ export class Tmdb {
     return answers
   }
 
+  /** One lookup, which fails when there is no answer. */
+  async one<T extends object>(lookup: Lookup<T>): Promise<T> {
+    const [answer] = await this.lookUp([lookup])
+    if (!answer) throw new Error("TMDB did not answer")
+    return answer
+  }
+
   /** Loads and saves an answer once, however many ask for it at the same time. */
   private shared<T extends object>({ key, load, keep }: Lookup<T>): Promise<T> {
     const running = this.pending.get(key)
@@ -173,7 +181,7 @@ export class Tmdb {
   }
 
   /** One request to TMDB, or undefined for something it does not have. */
-  private async get<T>(path: string): Promise<T | undefined> {
+  async get<T>(path: string): Promise<T | undefined> {
     const deadline = Date.now() + MAX_WAIT
     for (;;) {
       await this.turn(deadline)
@@ -193,6 +201,27 @@ export class Tmdb {
       const seconds = Number(response.headers.get("retry-after")) || 5
       this.pausedUntil = Math.max(this.pausedUntil, Date.now() + seconds * 1000)
     }
+  }
+
+  /**
+   * The names of all networks, from a file TMDB publishes every morning. It
+   * needs no token and does not count as a request.
+   */
+  async networks(): Promise<Array<[id: number, name: string]>> {
+    const [year, month, day] = new Date(Date.now() - DAY).toISOString().split(/[-T]/)
+    const file = `tv_network_ids_${month}_${day}_${year}.json.gz`
+    const response = await this.fetchImpl(`https://files.tmdb.org/p/exports/${file}`, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    })
+    if (!response.ok) throw new Error(`TMDB's list of networks answered HTTP ${response.status}`)
+    const lines = gunzipSync(await response.arrayBuffer())
+      .toString()
+      .trim()
+      .split("\n")
+    return lines.map((line) => {
+      const { id, name } = JSON.parse(line) as { id: number; name: string }
+      return [id, name]
+    })
   }
 
   /** Lets requests start one at a time, with the spacing between them and none after a 429. */

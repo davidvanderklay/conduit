@@ -1,12 +1,14 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify from "fastify"
+import { gzipSync } from "node:zlib"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Auth } from "./auth.js"
 import { createDatabase } from "./db/index.js"
 import { tmdbCache } from "./db/schema.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { registerMetadataRoutes } from "./route-modules/metadata-routes.js"
+import { findLists, listTitles } from "./tmdb-lists.js"
 import { Tmdb, type MediaKey } from "./tmdb.js"
 
 vi.mock("./route-modules/helpers.js", () => ({ requireUser: async () => ({ id: "owner" }) }))
@@ -22,7 +24,8 @@ class FakeTmdb {
   fetch = (async (input: string, init?: RequestInit) => {
     const path = input.replace("https://api.themoviedb.org/3", "")
     this.requests.push({ path, at: Date.now() })
-    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret-token")
+    const authorization = path.startsWith("https://files.tmdb.org/") ? null : "Bearer secret-token"
+    expect(new Headers(init?.headers).get("authorization")).toBe(authorization)
     expect(path).not.toContain("secret-token")
     return this.answer(path) ?? Response.json(defaultAnswer(path))
   }) as typeof fetch
@@ -168,6 +171,91 @@ describe("TMDB", () => {
     await tmdb.certifications([movie("tmdb:1")])
     await new Tmdb(database.db, undefined, log).clean()
     expect(await database.db.select().from(tmdbCache)).toHaveLength(0)
+  })
+
+  /** Answers with the first path that matches, and gives title 5 the id tt5. */
+  const serve = (answers: Record<string, object>) => {
+    fake.answer = (path) => {
+      const title = path.match(/^\/(?:movie|tv)\/(\d+)\/external_ids$/)
+      if (title) return Response.json({ imdb_id: title[1] === "404" ? null : `tt${title[1]}` })
+      const match = Object.keys(answers).find((prefix) => path.startsWith(prefix))
+      return match ? Response.json(answers[match]) : undefined
+    }
+  }
+
+  it("lists a franchise in the order it came out, without titles add-ons cannot find", async () => {
+    serve({
+      "/collection/9": {
+        parts: [
+          { id: 3, title: "Announced", release_date: "" },
+          { id: 2, title: "Second", release_date: "2015-04-22", poster_path: "/2.jpg" },
+          { id: 1, title: "First", release_date: "2012-04-25" },
+          { id: 404, title: "No IMDb id", release_date: "2013-01-01" },
+        ],
+      },
+    })
+    expect(await listTitles(tmdb, "franchise", 9, 0)).toEqual([
+      { type: "movie", id: "tt1", name: "First", releaseInfo: "2012" },
+      {
+        type: "movie",
+        id: "tt2",
+        name: "Second",
+        poster: "https://image.tmdb.org/t/p/w342/2.jpg",
+        releaseInfo: "2015",
+      },
+      { type: "movie", id: "tt3", name: "Announced" },
+    ])
+    expect(await listTitles(tmdb, "franchise", 9, 3)).toEqual([])
+  })
+
+  it("lists what a person is known for, and no guest appearances", async () => {
+    const credit = { media_type: "movie", vote_count: 1 }
+    const cast = [
+      { ...credit, id: 1, title: "Small part" },
+      { ...credit, id: 2, title: "Lead", vote_count: 9 },
+      { ...credit, id: 3, title: "Interview", character: "Self - Guest" },
+      { ...credit, id: 4, name: "One episode", media_type: "tv", episode_count: 1 },
+      { ...credit, id: 5, name: "Series", media_type: "tv", episode_count: 8 },
+    ]
+    const crew = [
+      { ...credit, id: 6, title: "Directed", department: "Directing" },
+      { ...credit, id: 6, title: "Directed", department: "Directing" },
+      { ...credit, id: 7, title: "Produced", department: "Production" },
+    ]
+    serve({
+      "/person/1?": { known_for_department: "Acting", combined_credits: { cast, crew } },
+      "/person/2?": { known_for_department: "Directing", combined_credits: { cast, crew } },
+    })
+    const names = async (id: number) =>
+      (await listTitles(tmdb, "person", id, 0)).map(({ type, name }) => `${type} ${name}`)
+    expect(await names(1)).toEqual(["movie Lead", "movie Small part", "series Series"])
+    expect(await names(2)).toEqual(["movie Directed"])
+  })
+
+  it("pages a network by what was sent before, and ends", async () => {
+    const page = (ids: number[]) => ({
+      results: ids.map((id) => ({ id, name: `Show ${id}` })),
+      total_pages: 2,
+    })
+    const discover = "/discover/tv?with_networks=49&sort_by=popularity.desc&page="
+    serve({ [`${discover}1`]: page([1, 404, 2]), [`${discover}2`]: page([3]) })
+    const ids = async (skip: number) =>
+      (await listTitles(tmdb, "network", 49, skip)).map(({ id }) => id)
+    expect(await ids(0)).toEqual(["tt1", "tt2"])
+    expect(await ids(1)).toEqual(["tt2"])
+    expect(await ids(2)).toEqual(["tt3"])
+    expect(await ids(3)).toEqual([])
+  })
+
+  it("finds networks by name, the best match first", async () => {
+    const names = { 7: "The HBO Channel", 8: "HBO Asia", 9: "HBO", 49: "HBO", 50: "BBC" }
+    const file = Object.entries(names).map(([id, name]) => JSON.stringify({ id: Number(id), name }))
+    const list = gzipSync(file.join("\n"))
+    fake.answer = (path) =>
+      path.includes("tv_network_ids") ? new Response(list) : Response.json({ origin_country: "US" })
+    const found = await findLists(tmdb, "network", " hbo ")
+    expect(found.map(({ id }) => id)).toEqual(["9", "49", "8", "7"])
+    expect(found[0]).toEqual({ id: "9", name: "HBO", detail: "US" })
   })
 
   it("has a route only with a token", async () => {

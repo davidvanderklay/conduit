@@ -24,6 +24,8 @@ watch progress. Clients fetch catalogs and media directly from add-ons and sourc
 - **Collections.** Put add-on catalogs, genres, and single titles together in one
   row on Home, in **Settings > Content & discovery**, or with **Add to
   collection** in a title's menu. TV shows collections but does not edit them.
+  On a server with [TMDB](integrations.md#tmdb), they can also have a franchise,
+  everything from an actor or director, or the shows of a network.
 - **Home rows.** Reorder, rename, or hide the rows on Home for each profile, in
   **Settings > Content & discovery**, or **Settings > Home rows** on TV.
 - **Library, calendar, and queue.** Save titles, see upcoming episodes, and line

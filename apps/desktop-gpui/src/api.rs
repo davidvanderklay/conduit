@@ -18,7 +18,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail};
 use conduit_core::{
-    AddonManifest, CatalogItem, ExtraArg, PlaybackSource, ResourceRequest, Stream,
+    AddonManifest, CatalogItem, CatalogResponse, ExtraArg, PlaybackSource, ResourceRequest, Stream,
     home::HomeRowSetting,
     media::{self, Progress},
     parse_manifest_json,
@@ -166,6 +166,8 @@ pub struct Accounts {
     pub profiles: Vec<Profile>,
     /// Whether the server can look things up on TMDB. Everything about TMDB stays hidden when not.
     pub tmdb: bool,
+    /// Whether collections can have lists from TMDB.
+    pub tmdb_lists: bool,
 }
 
 impl Accounts {
@@ -175,6 +177,16 @@ impl Accounts {
         let profiles = profiles.filter(|profile| profile.household == id);
         profiles.cloned().collect()
     }
+}
+
+/// A franchise, person, or network on TMDB.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TmdbList {
+    pub id: String,
+    pub name: String,
+    /// Tells lists with the same name apart.
+    pub detail: Option<String>,
+    pub image: Option<String>,
 }
 
 /// How the account can be signed in to.
@@ -594,6 +606,8 @@ impl Api {
             households: Vec<Household>,
             #[serde(default, rename = "tmdbEnabled")]
             tmdb: bool,
+            #[serde(default, rename = "tmdbListsEnabled")]
+            tmdb_lists: bool,
         }
         let bootstrap: Bootstrap = self.get("/v1/bootstrap".into()).await?;
         let profiles = bootstrap.households.into_iter().flat_map(|household| {
@@ -607,6 +621,7 @@ impl Api {
         Ok(Accounts {
             email: bootstrap.user.email,
             tmdb: bootstrap.tmdb,
+            tmdb_lists: bootstrap.tmdb_lists,
             profiles: profiles.collect(),
         })
     }
@@ -661,6 +676,25 @@ impl Api {
             .request(Method::PUT, &collection_path(profile, &collection.id))
             .json(&json!({ "name": collection.name, "sources": collection.sources }));
         self.change_collections(request).await
+    }
+
+    /// Finds lists on TMDB by name. `kind` is one of `collections::TMDB_LISTS`.
+    pub async fn find_tmdb_lists(&self, kind: &str, query: &str) -> Result<Vec<TmdbList>> {
+        #[derive(Deserialize)]
+        struct Answer {
+            lists: Vec<TmdbList>,
+        }
+        let asked = [("type", kind), ("query", query)];
+        let url = Url::parse_with_params("http://server", asked)?;
+        let path = format!("/v1/metadata/lists?{}", url.query().unwrap_or_default());
+        Ok(self.get::<Answer>(path).await?.lists)
+    }
+
+    /// The titles of a list on TMDB after the first `skip`.
+    pub async fn tmdb_titles(&self, kind: &str, id: &str, skip: usize) -> Result<Vec<CatalogItem>> {
+        let (kind, id) = (path_segment(kind), path_segment(id));
+        let path = format!("/v1/metadata/lists/{kind}/{id}?skip={skip}");
+        Ok(self.get::<CatalogResponse>(path).await?.metas)
     }
 
     /// Returns the ones that are left.

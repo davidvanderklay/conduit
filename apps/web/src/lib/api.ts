@@ -38,6 +38,8 @@ export interface MediaCollection {
 export type CollectionSource =
   | { kind: "catalog"; addon: string; type: string; id: string; genre?: string }
   | { kind: "title"; type: string; id: string; name: string; poster?: string }
+  /** A list on TMDB, which the server loads. The type is a `TmdbListType`. */
+  | { kind: "tmdb"; type: string; id: string; name: string }
 
 export interface Household {
   id: string
@@ -52,6 +54,8 @@ export interface Bootstrap {
   households: Household[]
   /** Missing on servers without TMDB. */
   tmdbEnabled?: boolean
+  /** Whether collections can have lists from TMDB. */
+  tmdbListsEnabled?: boolean
 }
 
 export interface AddonManifest {

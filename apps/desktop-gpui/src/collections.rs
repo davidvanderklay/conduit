@@ -5,7 +5,7 @@
 
 use crate::{
     answers,
-    api::{Addon, Profile},
+    api::{Addon, Api, Profile},
     library,
     meta::catalog_title,
 };
@@ -56,7 +56,21 @@ pub enum KnownSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         poster: Option<String>,
     },
+    /// A list on TMDB, which the server loads.
+    Tmdb {
+        #[serde(rename = "type")]
+        list: String,
+        id: String,
+        name: String,
+    },
 }
+
+/// The kinds of lists on TMDB, and what to call them.
+pub const TMDB_LISTS: [(&str, &str); 3] = [
+    ("franchise", "Franchise"),
+    ("person", "Person"),
+    ("network", "Network"),
+];
 
 /// The titles each source of a collection has sent so far, or `None` for one
 /// that has ended. Empty at the start.
@@ -92,6 +106,14 @@ impl Source {
         };
         let (addon, media_type, id, genre) = match source {
             KnownSource::Title { name, .. } => return (name.clone(), "Title".into()),
+            KnownSource::Tmdb { list, name, .. } => {
+                let mut kinds = TMDB_LISTS.iter();
+                let kind = kinds.find(|(kind, _)| kind == list);
+                return (
+                    name.clone(),
+                    kind.map_or(list.as_str(), |kind| kind.1).into(),
+                );
+            }
             KnownSource::Catalog {
                 addon,
                 media_type,
@@ -115,9 +137,12 @@ impl Source {
     }
 
     /// The titles after the first `skip`.
-    async fn page(&self, addons: &[Addon], skip: usize) -> Result<Vec<CatalogItem>> {
+    async fn page(&self, api: &Api, addons: &[Addon], skip: usize) -> Result<Vec<CatalogItem>> {
         match self {
             Self::Unknown(_) => Ok(Vec::new()),
+            Self::Known(KnownSource::Tmdb { list, id, .. }) => {
+                api.tmdb_titles(list, id, skip).await
+            }
             Self::Known(KnownSource::Title {
                 media_type,
                 id,
@@ -153,13 +178,19 @@ impl Collection {
     pub fn summary(&self) -> String {
         let titles = self.sources.iter().filter(|source| source.is_title());
         let titles = titles.count();
+        let lists = self.sources.iter();
+        let lists =
+            lists.filter(|source| matches!(source, Source::Known(KnownSource::Tmdb { .. })));
+        let lists = lists.count();
         let count = |count: usize, name: &str| match count {
             0 => None,
             1 => Some(format!("1 {name}")),
             _ => Some(format!("{count} {name}s")),
         };
-        let catalogs = count(self.sources.len() - titles, "catalog");
-        let parts: Vec<_> = catalogs.into_iter().chain(count(titles, "title")).collect();
+        // Sources only a newer version knows count as catalogs.
+        let catalogs = count(self.sources.len() - titles - lists, "catalog");
+        let parts = [catalogs, count(lists, "TMDB list"), count(titles, "title")];
+        let parts: Vec<_> = parts.into_iter().flatten().collect();
         if parts.is_empty() {
             "Empty".into()
         } else {
@@ -172,15 +203,17 @@ impl Collection {
 /// more add-on at the end.
 #[derive(Clone)]
 pub struct Catalogs {
+    api: Api,
     pub addons: Arc<[Addon]>,
     collections: Arc<[Collection]>,
 }
 
 impl Catalogs {
-    pub fn new(addons: &[Addon], profile: &Profile) -> Self {
+    pub fn new(api: &Api, addons: &[Addon], profile: &Profile) -> Self {
         let collections: Arc<[_]> = profile.collections.iter().flatten().cloned().collect();
         let own = (!collections.is_empty()).then(|| addon(&profile.id, &collections));
         Self {
+            api: api.clone(),
             addons: addons.iter().cloned().chain(own).collect(),
             collections,
         }
@@ -207,7 +240,7 @@ impl Catalogs {
             let Some(sent) = sent else {
                 return Ok(Vec::new());
             };
-            source.page(&self.addons, sent.len()).await
+            source.page(&self.api, &self.addons, sent.len()).await
         });
         let mut failed = None;
         let pages: Vec<_> = join_all(pages)
@@ -274,6 +307,7 @@ fn addon(profile: &str, collections: &[Collection]) -> Addon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Session;
     use serde_json::json;
 
     #[test]
@@ -285,11 +319,14 @@ mod tests {
                 { "kind": "catalog", "addon": "org.test", "type": "movie", "id": "top" },
                 { "kind": "franchise", "id": 10 },
                 { "kind": "title", "type": "movie", "id": "tt1", "name": "One" },
+                { "kind": "tmdb", "type": "person", "id": "31", "name": "Tom Hanks" },
             ],
         });
         let collection: Collection = serde_json::from_value(saved.clone()).unwrap();
         assert!(matches!(collection.sources[1], Source::Unknown(_)));
-        assert_eq!(collection.summary(), "2 catalogs · 1 title");
+        assert_eq!(collection.summary(), "2 catalogs · 1 TMDB list · 1 title");
+        let label = collection.sources[3].label(&[]);
+        assert_eq!(label, ("Tom Hanks".into(), "Person".into()));
         assert_eq!(serde_json::to_value(&collection).unwrap(), saved);
     }
 
@@ -305,7 +342,8 @@ mod tests {
                 }]),
                 ..Default::default()
             };
-            Catalogs::new(&[], &profile)
+            let api = Api::new(Session::new(String::new(), String::new()));
+            Catalogs::new(&api, &[], &profile)
         };
         let (one, other) = (catalogs("one"), catalogs("other"));
         assert!(one.collection(0, "imported").is_some());
@@ -331,7 +369,8 @@ mod tests {
             }]),
             ..Default::default()
         };
-        let catalogs = Catalogs::new(&[], &profile);
+        let api = Api::new(Session::new(String::new(), String::new()));
+        let catalogs = Catalogs::new(&api, &[], &profile);
         let collection = catalogs.collection(0, "mine").unwrap();
         let page = futures::executor::block_on(catalogs.page(collection, &Cursor::new()));
         let (items, next) = page.unwrap();

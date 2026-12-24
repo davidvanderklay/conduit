@@ -8,21 +8,24 @@ import {
   type Profile,
 } from "../lib/api"
 import { formatCatalogTitle } from "../lib/catalog-title"
-import { useCollectionChanges } from "../lib/collections"
+import { TMDB_LISTS, useCollectionChanges, type TmdbListType } from "../lib/collections"
 import { genreFilterOptions } from "../lib/discover"
 import { Button } from "./ui/button"
 import { Dialog } from "./ui/dialog"
 import { Input } from "./ui/input"
 import { Section } from "./ui/section"
 import { Select } from "./ui/select"
+import { TmdbListPicker } from "./tmdb-list-picker"
 
 /** Makes, edits, and deletes a profile's collections. Home rows orders and hides them. */
 export function CollectionsSettings({
   profile,
   addons,
+  tmdbListsEnabled,
 }: {
   profile: Profile
   addons: InstalledAddon[]
+  tmdbListsEnabled: boolean
 }) {
   const { save, remove } = useCollectionChanges(profile.id)
   const [editing, setEditing] = useState<MediaCollection>()
@@ -109,6 +112,7 @@ export function CollectionsSettings({
           collection={editing}
           isNew={!collections.some(({ id }) => id === editing.id)}
           addons={addons}
+          tmdbListsEnabled={tmdbListsEnabled}
           pending={pending}
           error={error}
           onSave={(collection) => void run(() => save(collection))}
@@ -123,6 +127,7 @@ function CollectionEditor({
   collection,
   isNew,
   addons,
+  tmdbListsEnabled,
   pending,
   error,
   onSave,
@@ -131,6 +136,7 @@ function CollectionEditor({
   collection: MediaCollection
   isNew: boolean
   addons: InstalledAddon[]
+  tmdbListsEnabled: boolean
   pending: boolean
   error: string
   onSave: (collection: MediaCollection) => void
@@ -138,6 +144,7 @@ function CollectionEditor({
 }) {
   const [name, setName] = useState(collection.name)
   const [sources, setSources] = useState(collection.sources)
+  const [from, setFrom] = useState<"catalog" | TmdbListType>("catalog")
   const catalogs = collectionCatalogs(addons)
   const [chosen, setChosen] = useState(0)
   const [genre, setGenre] = useState("")
@@ -150,6 +157,11 @@ function CollectionEditor({
     const next = [...sources]
     next.splice(index + offset, 0, ...next.splice(index, 1))
     setSources(next)
+  }
+  const add = (added: CollectionSource) => {
+    if (!sources.some((source) => sourceKey(source) === sourceKey(added))) {
+      setSources([...sources, added])
+    }
   }
 
   return (
@@ -204,8 +216,25 @@ function CollectionEditor({
           )
         })}
       </div>
-      {current && (
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-zinc-800 pt-4">
+      {tmdbListsEnabled && (
+        <div className="mt-3 space-y-2 border-t border-zinc-800 pt-4">
+          <Select
+            label="Add from"
+            className="sm:w-full"
+            value={from}
+            onChange={setFrom}
+            options={[
+              ["catalog", "Add-on catalog"],
+              ...(Object.entries(TMDB_LISTS) as Array<[TmdbListType, string]>),
+            ]}
+          />
+          {from !== "catalog" && <TmdbListPicker key={from} type={from} onPick={add} />}
+        </div>
+      )}
+      {current && from === "catalog" && (
+        <div
+          className={`flex flex-wrap gap-2 ${tmdbListsEnabled ? "mt-2" : "mt-3 border-t border-zinc-800 pt-4"}`}
+        >
           <Select
             label="Catalog"
             className="sm:w-auto sm:min-w-0 sm:flex-1"
@@ -227,18 +256,15 @@ function CollectionEditor({
           )}
           <Button
             variant="secondary"
-            onClick={() => {
-              const added: CollectionSource = {
+            onClick={() =>
+              add({
                 kind: "catalog",
                 addon: current.addon.manifestId,
                 type: current.catalog.type,
                 id: current.catalog.id,
                 ...(shownGenre ? { genre: shownGenre } : {}),
-              }
-              if (!sources.some((source) => sourceKey(source) === sourceKey(added))) {
-                setSources([...sources, added])
-              }
-            }}
+              })
+            }
           >
             Add
           </Button>
@@ -283,13 +309,18 @@ function collectionCatalogs(addons: InstalledAddon[]) {
 }
 
 function sourceKey(source: CollectionSource): string {
-  if (source.kind === "title") return JSON.stringify([source.kind, source.type, source.id])
+  if (source.kind === "title" || source.kind === "tmdb") {
+    return JSON.stringify([source.kind, source.type, source.id])
+  }
   if (source.kind !== "catalog") return JSON.stringify(source)
   return JSON.stringify([source.kind, source.addon, source.type, source.id, source.genre])
 }
 
 function sourceLabel(source: CollectionSource, addons: InstalledAddon[]): [string, string] {
   if (source.kind === "title") return [source.name, "Title"]
+  if (source.kind === "tmdb") {
+    return [source.name, TMDB_LISTS[source.type as TmdbListType] ?? source.type]
+  }
   if (source.kind !== "catalog") return ["Unknown source", "Update conduit to see what this is"]
   const addon = addons.find((entry) => entry.manifestId === source.addon)
   const catalog = addon?.manifest.catalogs.find(
@@ -303,11 +334,17 @@ function sourceLabel(source: CollectionSource, addons: InstalledAddon[]): [strin
 }
 
 function summary({ sources }: MediaCollection): string {
-  const titles = sources.filter((source) => source.kind === "title").length
-  const catalogs = sources.length - titles
+  const count = (kind: CollectionSource["kind"]) =>
+    sources.filter((source) => source.kind === kind).length
   const parts = [
-    ...(catalogs ? [`${catalogs} catalog${catalogs === 1 ? "" : "s"}`] : []),
-    ...(titles ? [`${titles} title${titles === 1 ? "" : "s"}`] : []),
+    // Sources only a newer version knows count as catalogs.
+    [sources.length - count("title") - count("tmdb"), "catalog"] as const,
+    [count("tmdb"), "TMDB list"] as const,
+    [count("title"), "title"] as const,
   ]
-  return parts.join(" · ") || "Empty"
+  const shown = parts.filter(([number]) => number > 0)
+  return (
+    shown.map(([number, name]) => `${number} ${name}${number === 1 ? "" : "s"}`).join(" · ") ||
+    "Empty"
+  )
 }
