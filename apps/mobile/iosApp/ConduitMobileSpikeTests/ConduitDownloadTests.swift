@@ -2,7 +2,8 @@ import ComposeApp
 import Network
 import XCTest
 
-/// Runs the app's own downloads, with their background session, against a server on this machine.
+/// Runs the app's own downloads against a server on this machine. The simulator uses an ordinary session, so this
+/// doesn't cover background transfers.
 final class ConduitDownloadTests: XCTestCase {
     private let downloads = IosDownloads.shared.downloads
     private var server: FileServer!
@@ -56,7 +57,7 @@ final class ConduitDownloadTests: XCTestCase {
 
     private func add(path: String) -> String {
         let id = UUID().uuidString
-        let base = "http://127.0.0.1:\(server.port)"
+        let base = "http://localhost:\(server.port)"
         downloads.add(download: Download(
             id: id, account: "test", profileId: "test", mediaType: "movie", mediaId: id, videoId: id, name: "Test",
             source: PlaybackSource(

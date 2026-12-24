@@ -30,7 +30,7 @@ object IosDownloads {
 
     val downloads: Downloads by lazy {
         Downloads(appleSecureStore(), files, CoroutineScope(SupervisorJob() + Dispatchers.Default)).also {
-            IosTransfers(it, files, NSURLSessionConfiguration.backgroundSessionConfigurationWithIdentifier(SessionId)) {
+            IosTransfers(it, files, transferSession(SessionId)) {
                 eventsHandled?.invoke()
                 eventsHandled = null
             }
@@ -44,6 +44,9 @@ object IosDownloads {
         downloads
     }
 }
+
+/** A background session, except in the simulator. */
+internal expect fun transferSession(id: String): NSURLSessionConfiguration
 
 /** Private to the app and left out of backups. */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
@@ -98,7 +101,7 @@ internal class DownloadFiles : DownloadPlatform {
     /** iOS only lets the app open unencrypted links on this device. */
     override fun allows(url: String): Boolean {
         val target = NSURL.URLWithString(url) ?: return false
-        return target.scheme?.lowercase() == "https" || target.host in setOf("localhost", "127.0.0.1")
+        return target.scheme?.lowercase() == "https" || target.host == "localhost"
     }
 
     /** [IosTransfers] follows the list by itself. */
