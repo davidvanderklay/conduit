@@ -931,8 +931,12 @@ impl Conduit {
             let _ = this.update_in(cx, |this, window, cx| {
                 match verdict {
                     Ok(()) => this.open_details(open, window, cx),
-                    // The player waits for the title that does not come.
-                    Err(reason) => this.refuse(reason, window, cx),
+                    Err(reason) => {
+                        // The player waits for the title that does not come.
+                        this.refuse(reason, window, cx);
+                        // This may have replaced the check of the title below.
+                        this.recheck_details(window, cx);
+                    }
                 }
             });
         });
