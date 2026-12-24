@@ -4185,7 +4185,7 @@ private fun DividedColumn(modifier: Modifier = Modifier, lineStart: Dp = 0.dp, l
 @Composable
 internal fun conduitSwitchColors() = SwitchDefaults.colors(
     // A dark thumb on amber, as in Material 3, keeps a column of on switches from glaring.
-    checkedThumbColor = Color(0xFF3D2E00),
+    checkedThumbColor = MaterialTheme.colorScheme.primaryContainer,
     checkedTrackColor = MaterialTheme.colorScheme.primary,
     checkedBorderColor = Color.Transparent,
     // Off reads as "off", not "disabled": a quiet outlined track with a mid-gray thumb.
@@ -4305,6 +4305,7 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
                 Spacer(Modifier.width(28.dp))
             }
             SettingsToggle("AMOLED black", "Pure black backgrounds for OLED screens", preferences.amoledBlack) { update(preferences.copy(amoledBlack = it)) }
+            AccentColorRow(preferences.accentColor) { update(preferences.copy(accentColor = it)) }
             SettingsToggle("Reduce animations", "Simpler transitions and motion", preferences.reduceAnimations) { update(preferences.copy(reduceAnimations = it)) }
         }
         SettingsGroup("Display") {
@@ -4313,6 +4314,7 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
                 Text("System default", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp))
                 Spacer(Modifier.width(28.dp))
             }
+            SettingsToggle("Poster titles", "Show titles under posters", preferences.posterTitles) { update(preferences.copy(posterTitles = it)) }
             SettingsValueAction("Navigation style", displayedNavigationStyle.label) { showNavigation = true }
             SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }

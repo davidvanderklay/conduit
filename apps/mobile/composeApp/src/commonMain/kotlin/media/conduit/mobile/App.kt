@@ -136,9 +136,10 @@ fun App() {
     CompositionLocalProvider(
         LocalReducedMotion provides (preferences.reduceAnimations || accessibility.reduceMotion),
         LocalScreenReader provides accessibility.screenReader,
+        LocalPosterTitles provides preferences.posterTitles,
     ) {
     PicturesFadeIn()
-    ConduitTheme(amoledBlack = preferences.amoledBlack) {
+    ConduitTheme(preferences.amoledBlack, preferences.accentColor) {
         val store = remember(services.settings, services.secure) {
             AppStore(services.settings, SessionVault(services.secure))
         }
@@ -604,7 +605,7 @@ private fun ConduitLoadingScreen(
 private fun ConduitLoadingIndicator(modifier: Modifier = Modifier) {
     LoadingIndicator(
         modifier = modifier.size(29.dp),
-        color = Color(0xFFFBBF24),
+        color = MaterialTheme.colorScheme.primary,
         trackColor = Color.White.copy(alpha = .12f),
         strokeWidth = 3.dp,
         strokeCap = StrokeCap.Round,

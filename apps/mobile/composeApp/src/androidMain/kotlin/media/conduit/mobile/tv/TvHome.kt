@@ -174,10 +174,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                 }
                 if (sync.offline) {
                     rowIndex++
-                    item(key = "offline") { Text("Offline. Showing saved activity.", color = TvColors.AmberSoft, style = MaterialTheme.typography.bodyMedium) }
+                    item(key = "offline") { Text("Offline. Showing saved activity.", color = TvColors.Warning, style = MaterialTheme.typography.bodyMedium) }
                 } else if (sync.issue != null) {
                     rowIndex++
-                    item(key = "sync-issue") { Text("Sync unavailable.", color = TvColors.AmberSoft, style = MaterialTheme.typography.bodyMedium) }
+                    item(key = "sync-issue") { Text("Sync unavailable.", color = TvColors.Warning, style = MaterialTheme.typography.bodyMedium) }
                 }
                 catalogError?.let { message ->
                     rowIndex++
@@ -406,7 +406,8 @@ internal fun TvFacts(facts: List<String>, imdbRating: String?, modifier: Modifie
                     color = TvColors.OnAmber,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Black,
-                    modifier = Modifier.background(TvColors.Amber, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    // IMDb's own yellow, whatever the accent.
+                    modifier = Modifier.background(Color(0xFFFBBF24), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
                 )
                 Text(rating, color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             }

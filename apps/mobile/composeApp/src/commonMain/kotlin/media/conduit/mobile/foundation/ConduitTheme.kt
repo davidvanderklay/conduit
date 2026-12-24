@@ -7,15 +7,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 
-private fun conduitColors(amoledBlack: Boolean) = darkColorScheme(
-    primary = Color(0xFFFBBF24),
+private fun conduitColors(amoledBlack: Boolean, accent: AccentColor) = darkColorScheme(
+    primary = accent.color,
     onPrimary = Color(0xFF09090B),
-    primaryContainer = Color(0xFF422006),
-    onPrimaryContainer = Color(0xFFFDE68A),
-    secondary = Color(0xFFFCD34D),
+    primaryContainer = accent.container,
+    onPrimaryContainer = accent.onContainer,
+    secondary = accent.soft,
     onSecondary = Color(0xFF18181B),
-    secondaryContainer = Color(0xFF3D2B05),
-    onSecondaryContainer = Color(0xFFFDE68A),
+    secondaryContainer = accent.softContainer,
+    onSecondaryContainer = accent.onContainer,
+    // Warnings. They stay amber with every accent.
     tertiary = Color(0xFFF59E0B),
     onTertiary = Color(0xFF18181B),
     tertiaryContainer = Color(0xFF451A03),
@@ -53,6 +54,6 @@ private val conduitTypography = Typography().run {
 }
 
 @Composable
-fun ConduitTheme(amoledBlack: Boolean = false, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = conduitColors(amoledBlack), typography = conduitTypography, content = content)
+fun ConduitTheme(amoledBlack: Boolean = false, accent: AccentColor = AccentColor.Amber, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = conduitColors(amoledBlack, accent), typography = conduitTypography, content = content)
 }

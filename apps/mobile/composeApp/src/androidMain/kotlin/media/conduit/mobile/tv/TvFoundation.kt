@@ -24,6 +24,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,10 +70,11 @@ internal fun Context.isTelevision(): Boolean =
         Configuration.UI_MODE_TYPE_TELEVISION
 
 internal object TvColors {
-    /** Where the remote is. Amber is for what is selected, on, or in progress. */
+    /** Where the remote is. The accent color, amber by default, is for what is selected, on, or in progress. */
     val Focus = Color.White
-    val Amber = Color(0xFFFBBF24)
-    val AmberSoft = Color(0xFFFCD34D)
+    val Amber: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val AmberSoft: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.secondary
+    val Warning = Color(0xFFFCD34D)
     val OnAmber = Color(0xFF09090B)
     val Panel = Color(0xD109090B)
     val Hairline = Color.White.copy(alpha = .10f)
@@ -125,7 +127,7 @@ internal fun TvFocusable(
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     onFocused: () -> Unit = {},
-    container: (focused: Boolean) -> Color = { if (it) TvColors.ControlFocused else Color.Transparent },
+    container: @Composable (focused: Boolean) -> Color = { if (it) TvColors.ControlFocused else Color.Transparent },
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }

@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,9 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal val FocusRingColor = Color(0xFFFBBF24)
-
-/** On a TV, amber marks what is selected or in progress, so focus is white. */
+/** On a TV, the accent color marks what is selected or in progress, so focus is white. */
 private val TvFocusRingColor = Color.White
 
 /**
@@ -45,7 +44,8 @@ internal fun Modifier.focusRing(
     onFocused: () -> Unit = {},
 ): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
-    val ringColor = color.takeOrElse { if (LocalTvPresentation.current != null) TvFocusRingColor else FocusRingColor }
+    val accent = MaterialTheme.colorScheme.primary
+    val ringColor = color.takeOrElse { if (LocalTvPresentation.current != null) TvFocusRingColor else accent }
     onFocusChanged { state ->
         if (state.hasFocus && !focused) onFocused()
         focused = state.hasFocus
