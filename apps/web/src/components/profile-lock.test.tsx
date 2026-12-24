@@ -9,8 +9,8 @@ import { clearUnlocked, isLocked, markUnlocked, useUnlocked } from "../lib/profi
 import { PinSettings } from "./pin-settings"
 import { ProfileLockScreen } from "./profile-lock-screen"
 
-vi.mock("../lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/api")>()),
+vi.mock("../lib/api", async () => ({
+  ...(await vi.importActual<typeof import("../lib/api")>("../lib/api")),
   api: vi.fn(),
 }))
 
