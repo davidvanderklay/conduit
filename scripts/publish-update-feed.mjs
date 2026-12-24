@@ -55,6 +55,7 @@ export function writeFeeds(release, component, directory, artifactDirectory) {
       version: parsed.version,
       commit: release.commit,
       publishedAt: release.published_at,
+      // Installed apps from before the move reject any other owner. GitHub redirects these links.
       notesUrl: `https://github.com/davidvanderklay/conduit/releases/tag/${encodeURIComponent(parsed.tag)}`,
       apiLevel: 1,
       minimumApiLevel: 1,
@@ -72,7 +73,8 @@ export function writeFeeds(release, component, directory, artifactDirectory) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { component, tag } = parseReleaseTag(process.env.RELEASE_TAG, process.env.COMPONENT)
   const repository = process.env.GITHUB_REPOSITORY
-  if (repository !== "davidvanderklay/conduit") throw new Error("Unexpected update repository")
+  if (!["davidvanderklay/conduit", "conduit-media/conduit"].includes(repository))
+    throw new Error("Unexpected update repository")
   const release = JSON.parse(
     execFileSync("gh", ["api", `repos/${repository}/releases/tags/${encodeURIComponent(tag)}`], {
       encoding: "utf8",

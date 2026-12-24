@@ -105,6 +105,8 @@ the published files, and fails if one of them is missing. Server/web
 publication waits only for its own image and counterpart compatibility test.
 Desktop and container releases upload into drafts, then become public only after
 all their uploads finish. Updater feed publication follows release verification.
+Release notes links in the feeds keep the `davidvanderklay` owner, because older
+apps reject any other. GitHub redirects them.
 Existing release assets cannot be replaced. A changed artifact requires a new
 version; manual packaging runs produce workflow artifacts without publishing.
 
@@ -130,6 +132,9 @@ Flatpak publication and scheduled Nightly releases require:
   pushes. Fine-grained tokens need repository Contents write; classic tokens for
   a private repository need the appropriate repo scope. Do not put this token in
   app builds.
+- `GHCR_TOKEN` once the repository belongs to `conduit-media`: a classic token of
+  `davidvanderklay` with `write:packages`. The server and web images stay on that
+  account so that existing installations keep updating.
 
 Windows builds are unsigned, and Mac builds are ad-hoc signed without
 notarization. The app checks each download against the SHA-512 sum in the feed.
