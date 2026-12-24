@@ -43,7 +43,7 @@ The client ids identify the app, not anyone's account. Each profile still signs 
 
 ## TMDB
 
-With a [TMDB](https://www.themoviedb.org) token, the server can look up what add-ons do not provide. Collections can then have a franchise, everything from an actor or director, or the shows of a network. One token covers everyone on the server, and nobody needs a TMDB account to use it. Without a token everything works as before, and the clients show nothing about TMDB.
+With a [TMDB](https://www.themoviedb.org) token, the server can look up what add-ons do not provide. Collections can then have a franchise, the movies and shows of an actor or director, or the shows of a network. One token covers everyone on the server, and nobody needs a TMDB account to use it. Without a token everything works as before, and the clients show nothing about TMDB.
 
 1. Sign in at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) and request an API key. It is free for non-commercial use.
 2. Copy the **API Read Access Token**, the long one. The shorter **API Key** on the same page does not work.

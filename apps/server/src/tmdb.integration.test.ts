@@ -242,6 +242,7 @@ describe("TMDB", () => {
     const ids = async (skip: number) =>
       (await listTitles(tmdb, "network", 49, skip)).map(({ id }) => id)
     expect(await ids(0)).toEqual(["tt1", "tt2"])
+    expect(await ids(1)).toEqual(["tt2"])
     expect(await ids(2)).toEqual(["tt3"])
     expect(await ids(3)).toEqual([])
   })

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { api, apiErrorMessage, type CollectionSource } from "../lib/api"
 import type { TmdbListType } from "../lib/collections"
 import { Input } from "./ui/input"
@@ -36,9 +36,8 @@ export function TmdbListPicker({
     queryFn: () =>
       api<{ lists: FoundList[] }>(`/v1/metadata/lists?${new URLSearchParams({ type, query })}`),
     enabled: query !== "",
-    placeholderData: keepPreviousData,
   })
-  const lists = query ? found.data?.lists : undefined
+  const lists = text.trim() === query ? found.data?.lists : undefined
 
   return (
     <>

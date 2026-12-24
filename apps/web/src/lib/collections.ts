@@ -63,7 +63,8 @@ export async function loadCollection(
         return [{ type, id, name, poster }]
       }
       if (source.kind === "tmdb") {
-        const path = `/v1/metadata/lists/${source.type}/${encodeURIComponent(source.id)}?skip=${skip}`
+        const list = `${encodeURIComponent(source.type)}/${encodeURIComponent(source.id)}`
+        const path = `/v1/metadata/lists/${list}?skip=${skip}`
         return (await api<{ metas: CatalogItem[] }>(path)).metas
       }
       if (source.kind !== "catalog") return []

@@ -214,9 +214,9 @@ impl Collections {
         };
         let query = editor.query.read(cx).text().trim().to_owned();
         let kind = editor.from.checked_sub(1).map(|place| TMDB_LISTS[place].0);
+        editor.found = None;
         cx.notify();
         let Some(kind) = kind.filter(|_| !query.is_empty()) else {
-            editor.found = None;
             editor.searching = Task::ready(());
             return;
         };
@@ -434,7 +434,7 @@ impl Collections {
             move |chosen, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(editor) = &mut this.editor {
-                        (editor.from, editor.found) = (chosen, None);
+                        editor.from = chosen;
                     }
                     this.search(cx);
                 });

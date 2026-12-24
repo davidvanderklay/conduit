@@ -79,7 +79,8 @@ export async function listTitles(
   let before = 0
   for (let page = 1; page <= MAX_PAGES; page++) {
     const { titles, last } = await tmdb.one(titlePage(tmdb, kind, id, page))
-    if (before >= skip && titles.length > 0) return titles
+    // A page can have changed since it was sent, so this may start in the middle of one.
+    if (before + titles.length > skip) return titles.slice(Math.max(0, skip - before))
     if (last) break
     before += titles.length
   }
