@@ -57,8 +57,8 @@ final class ConduitDownloadTests: XCTestCase {
 
     func testShorterFileThanAnnouncedIsNotSaved() async throws {
         let id = add(path: "short.mp4")
-        try await wait("a second try", id) { $0.attempts > 0 || $0.state == .failed }
-        XCTAssertNotEqual(download(id)?.state, .done)
+        try await wait("the failure", id) { $0.state == .failed }
+        XCTAssertEqual(download(id)?.error, "The source stopped responding. Try again, or choose another source.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder(id).appendingPathComponent("video").path))
     }
 
@@ -205,6 +205,10 @@ private final class FileServer: @unchecked Sendable {
         let path = lines[0].split(separator: " ").dropFirst().first.map(String.init) ?? ""
         _requests.append("\(path) \(headers["range"] ?? "")")
         if headers[Self.header.lowercased()] != "test" { _withoutHeader += 1 }
+        if lines[0].hasPrefix("HEAD") {
+            return connection.send(content: Data("HTTP/1.1 200 OK\r\nContent-Length: \(video.count)\r\nConnection: close\r\n\r\n".utf8),
+                                   contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+        }
         switch path {
         case "/video.mp4":
             let offset = headers["range"].flatMap { range in
@@ -215,15 +219,17 @@ private final class FileServer: @unchecked Sendable {
             let range = headers["range"] == nil ? "" : "Content-Range: bytes \(offset)-\(video.count - 1)/\(video.count)\r\n"
             send(connection, status, "video/mp4", video.subdata(in: offset..<video.count),
                  extra: "Accept-Ranges: bytes\r\nETag: \"one\"\r\n\(range)")
-        case "/short.mp4": send(connection, "200 OK", "video/mp4", video.prefix(1_000_000), length: video.count)
+        case "/short.mp4": send(
+            connection, "206 Partial Content", "video/mp4", video.prefix(1_000_000),
+            extra: "Content-Range: bytes 0-999999/\(video.count)\r\n")
         case "/subtitle.srt": send(connection, "200 OK", "application/x-subrip", Self.subtitle)
         case "/page": send(connection, "200 OK", "text/html", Data("<html></html>".utf8))
         default: send(connection, "403 Forbidden", "text/plain", Data("expired".utf8))
         }
     }
 
-    private func send(_ connection: NWConnection, _ status: String, _ type: String, _ body: Data, extra: String = "", length: Int? = nil) {
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(length ?? body.count)\r\n\(extra)Connection: close\r\n\r\n"
+    private func send(_ connection: NWConnection, _ status: String, _ type: String, _ body: Data, extra: String = "") {
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(extra)Connection: close\r\n\r\n"
         connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] error in
             if error == nil { self?.sendBody(connection, body, 0) } else { connection.cancel() }
         })
