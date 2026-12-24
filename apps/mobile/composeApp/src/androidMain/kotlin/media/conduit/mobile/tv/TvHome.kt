@@ -235,6 +235,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
             }
             }
         }
+        if (model.preferences.trailers && tvPlaysTrailers) {
+            val title = hero?.item?.takeIf { focused && actionTarget == null }
+            TvTrailer(trailerId(title?.let(metadataCache::metadataFor)), Modifier.align(Alignment.TopEnd).padding(top = TvSpacing.Edge, end = TvSpacing.Edge))
+        }
     }
     MediaActionSheet(
         target = actionTarget,

@@ -49,6 +49,8 @@ data class DevicePreferences(
     val posterTitles: Boolean = true,
     val posterRatings: Boolean = false,
     val homeHero: Boolean = false,
+    /** Only the TV app has this one. */
+    val trailers: Boolean = false,
     val navigationStyle: NavigationStyle = NavigationStyle.Adaptive,
     val railOnTablets: Boolean = false,
     val reduceAnimations: Boolean = false,
@@ -107,6 +109,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         posterTitles = bool("poster-titles", true),
         posterRatings = bool("poster-ratings", false),
         homeHero = bool("home-hero", false),
+        trailers = bool("trailers", false),
         navigationStyle = store.get(prefix + "navigation")?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: NavigationStyle.Adaptive,
         railOnTablets = bool("rail-on-tablets", false),
         reduceAnimations = bool("reduce-animations", false),
@@ -155,6 +158,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "poster-titles", value.posterTitles.toString())
         store.put(prefix + "poster-ratings", value.posterRatings.toString())
         store.put(prefix + "home-hero", value.homeHero.toString())
+        store.put(prefix + "trailers", value.trailers.toString())
         store.put(prefix + "navigation", value.navigationStyle.name)
         store.put(prefix + "rail-on-tablets", value.railOnTablets.toString())
         store.put(prefix + "reduce-animations", value.reduceAnimations.toString())

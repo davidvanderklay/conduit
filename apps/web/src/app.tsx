@@ -32,6 +32,7 @@ import {
 } from "./lib/poster-layout"
 import { collectionFor, loadCollection, withCollections } from "./lib/collections"
 import { heroTitle } from "./lib/home-hero"
+import { trailerOf } from "./lib/trailers"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
 import { ProfileLockScreen } from "./components/profile-lock-screen"
 import { ProfileSwitcher } from "./components/profile-switcher"
@@ -63,6 +64,7 @@ import { VirtualVerticalList } from "./components/virtual-vertical-list"
 import { FullscreenToggle } from "./components/fullscreen-toggle"
 import { AddToCollectionProvider } from "./components/add-to-collection"
 import { HomeHero } from "./components/home-hero"
+import { TrailerPreview } from "./components/trailer-preview"
 import { BrowsePosterMenu } from "./components/browse-poster-menu"
 import { QueueDrawer, QueueIcon, QueueNotice } from "./components/queue"
 import { useQueueControls } from "./lib/use-queue"
@@ -1331,6 +1333,7 @@ function ProfileApp({
   return (
     <PosterWatchStatusProvider profileId={profile.id}>
       <AddToCollectionProvider profile={profile}>
+        <TrailerPreview />
       {!searchInput && section === "home" && (
         <MediaHome
           accountId={accountId}
@@ -1759,7 +1762,7 @@ function CatalogShelf({
               aria-label={`View ${item.name}`}
               onClick={() => onSelect(item)}
             >
-              <div className={posterCoverClass}>
+              <div className={posterCoverClass} data-trailer={trailerOf(item)}>
                 {item.poster ? (
                   <img
                     className="h-full w-full object-cover"

@@ -22,7 +22,7 @@ class DevicePreferencesTest {
         store.put("preferences.v1.accent-color", "Chartreuse")
         val repository = DevicePreferencesRepository(store)
         assertEquals(AccentColor.Amber, repository.load().accentColor)
-        val saved = repository.save(repository.load().copy(accentColor = AccentColor.Blue, posterTitles = false, posterRatings = true, homeHero = true))
+        val saved = repository.save(repository.load().copy(accentColor = AccentColor.Blue, posterTitles = false, posterRatings = true, homeHero = true, trailers = true))
         assertEquals(saved, repository.load())
     }
 

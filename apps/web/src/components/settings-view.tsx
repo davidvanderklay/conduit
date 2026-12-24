@@ -725,6 +725,13 @@ function AppearanceSettings({ preferences, update }: PreferencePageProps) {
         />
         <Divider />
         <SettingToggle
+          label="Trailers on hover"
+          description="Play a muted YouTube trailer when the pointer rests on a poster."
+          checked={preferences.posterTrailers}
+          onChange={(value) => update("posterTrailers", value)}
+        />
+        <Divider />
+        <SettingToggle
           label="Reduce animations"
           description="Use simpler transitions and less interface motion."
           checked={preferences.reducedMotion}
@@ -2079,6 +2086,7 @@ function importedPreferences(
     "posterTitles",
     "posterRatings",
     "homeHero",
+    "posterTrailers",
     "subtitleOutline",
     "rememberLastProfile",
     "debugLogging",

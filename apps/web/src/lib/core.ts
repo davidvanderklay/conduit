@@ -50,6 +50,7 @@ export interface CatalogItem {
   runtime?: string
   genres?: string[]
   imdbRating?: string
+  trailers?: Trailer[]
 }
 
 export interface Video {

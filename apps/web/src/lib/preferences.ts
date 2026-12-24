@@ -47,6 +47,8 @@ export interface DevicePreferences {
   posterRatings: boolean
   /** One large title at the top of Home. */
   homeHero: boolean
+  /** A trailer from YouTube when the pointer rests on a poster. */
+  posterTrailers: boolean
   subtitleOutline: boolean
   rememberLastProfile: boolean
   debugLogging: boolean
@@ -78,6 +80,7 @@ export const defaultPreferences: DevicePreferences = {
   posterTitles: true,
   posterRatings: false,
   homeHero: false,
+  posterTrailers: false,
   subtitleOutline: true,
   rememberLastProfile: true,
   debugLogging: false,
@@ -134,6 +137,7 @@ export function applyPreferences(preferences: DevicePreferences): void {
   document.documentElement.classList.toggle("amoled-black", preferences.amoledBlack)
   document.documentElement.classList.toggle("hide-poster-titles", !preferences.posterTitles)
   document.documentElement.classList.toggle("show-poster-ratings", preferences.posterRatings)
+  document.documentElement.classList.toggle("poster-trailers", preferences.posterTrailers)
   document.documentElement.dataset.accent = preferences.accent
   document.documentElement.classList.toggle("subtitle-outline", preferences.subtitleOutline)
 }
