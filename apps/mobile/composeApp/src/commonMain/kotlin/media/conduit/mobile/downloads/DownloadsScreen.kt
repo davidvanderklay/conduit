@@ -286,3 +286,19 @@ internal fun SourceDownloadButton(source: StreamSource, onDownload: (StreamSourc
         }
     }
 }
+
+/** Signing out deletes the account's downloads, so it asks first when there are any. */
+@Composable
+internal fun confirmSignOut(account: String, signOut: () -> Unit): () -> Unit {
+    val downloads = rememberDownloads()
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AlertDialog(
+        containerColor = Color.Black,
+        onDismissRequest = { asking = false },
+        title = { Text("Sign out?") },
+        text = { Text("Videos this account downloaded will be deleted from this device.") },
+        confirmButton = { TextButton(onClick = { asking = false; signOut() }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
+    return { if (downloads?.items?.value.orEmpty().any { it.account == account }) asking = true else signOut() }
+}

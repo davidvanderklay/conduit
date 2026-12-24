@@ -419,7 +419,9 @@ private fun AccountGate(
                         locks, current, state.activeProfileId,
                         onSelect = { dispatch(AppAction.SelectProfile(it)) },
                         onSwitched = refreshAccount,
-                        onSignOut = signOut,
+                        onSignOut = confirmSignOut(
+                            profileCacheScope(endpoint.baseUrl, current.bootstrap.user?.email ?: current.session.token), signOut,
+                        ),
                         onAuthenticationRequired = requireAuthentication,
                     ) {
                         AppShell(
@@ -990,10 +992,7 @@ private fun AppShell(
         onSignOutRequested()
     }
     val downloads = rememberDownloads()
-    var confirmingSignOut by remember { mutableStateOf(false) }
-    val onSignOut: () -> Unit = {
-        if (downloads?.items?.value.orEmpty().any { it.account == profileCacheScope }) confirmingSignOut = true else signOut()
-    }
+    val onSignOut = confirmSignOut(profileCacheScope, signOut)
     val watchParty = remember(endpoint.baseUrl, account.session.token, activeProfile?.id) {
         activeProfile?.let { WatchPartySessionController(appScope, api, endpoint.baseUrl, account.session.token, it.id, playbackSession) }
     }
@@ -1621,14 +1620,6 @@ private fun AppShell(
             )
         }
         profileDownloads?.ResumePrompt()
-        if (confirmingSignOut) AlertDialog(
-            containerColor = Color.Black,
-            onDismissRequest = { confirmingSignOut = false },
-            title = { Text("Sign out?") },
-            text = { Text("Videos this account downloaded will be deleted from this device.") },
-            confirmButton = { TextButton(onClick = { confirmingSignOut = false; signOut() }) { Text("Sign out") } },
-            dismissButton = { TextButton(onClick = { confirmingSignOut = false }) { Text("Cancel") } },
-        )
         watchParty?.let { WatchPartySheet(it, api, account.session.token, inPlayer = playbackSession.state.presentation == PlaybackPresentation.FullScreen) }
         androidx.compose.animation.AnimatedVisibility(
             initialLoading,
