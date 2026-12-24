@@ -13,6 +13,15 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    /// iOS opens the app in the background when its downloads have finished.
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        IosDownloads.shared.handleEvents(identifier: identifier, completion: completionHandler)
+    }
+
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?

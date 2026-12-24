@@ -42,16 +42,16 @@ internal class FileTransfer(
             transfer(download, file, onDetails, onBytes) ?: run {
                 file.delete()
                 transfer(download.copy(totalBytes = null, etag = null), file, onDetails, onBytes)
-            } ?: TransferResult.Failed(NotAFile)
+            } ?: TransferResult.Failed(DownloadProblem.NotAFile)
         } catch (_: UnknownServiceException) {
             // Redirected to an unencrypted link, which Android blocks.
-            TransferResult.Failed(NotAFile)
+            TransferResult.Failed(DownloadProblem.NotAFile)
         } catch (cause: IOException) {
             // Cancelling closes the connection, which also ends up here.
             ensureActive()
-            if (freeBytes() < ReservedBytes / 2) TransferResult.Failed(StorageFull) else TransferResult.Interrupted
+            if (freeBytes() < ReservedBytes / 2) TransferResult.Failed(DownloadProblem.StorageFull) else TransferResult.Interrupted
         } catch (_: IllegalArgumentException) {
-            TransferResult.Failed(NotAFile)
+            TransferResult.Failed(DownloadProblem.NotAFile)
         }
     }
 
@@ -96,28 +96,24 @@ internal class FileTransfer(
         when (response.code) {
             206 -> {
                 val range = ContentRange.matchEntire(response.header("Content-Range").orEmpty().trim())
-                start = range?.groupValues?.get(1)?.toLongOrNull() ?: return TransferResult.Failed(NotAFile)
+                start = range?.groupValues?.get(1)?.toLongOrNull() ?: return TransferResult.Failed(DownloadProblem.NotAFile)
                 total = range.groupValues[2].toLongOrNull()
-                if (start != saved || saved > 0 && total != download.totalBytes) return if (saved > 0) null else TransferResult.Failed(NotAFile)
+                if (start != saved || saved > 0 && total != download.totalBytes) return if (saved > 0) null else TransferResult.Failed(DownloadProblem.NotAFile)
             }
             200 -> {
                 start = 0
                 total = body.contentLength().takeIf { it >= 0 }
             }
-            416 -> return if (saved > 0) null else TransferResult.Failed(NotAFile)
-            401, 403, 404, 410 -> return TransferResult.Failed(LinkExpired)
-            408, 425, 429, in 500..599 -> return TransferResult.Interrupted
-            else -> return TransferResult.Failed("The source refused this download (error ${response.code}). Choose another source.")
+            416 -> return if (saved > 0) null else TransferResult.Failed(DownloadProblem.NotAFile)
+            else -> return DownloadProblem.refusal(response.code)?.let { TransferResult.Failed(it) } ?: TransferResult.Interrupted
         }
-        val type = body.contentType()?.let { "${it.type}/${it.subtype}".lowercase() }.orEmpty()
-        if (type == "text/html" || type == "application/json" || "mpegurl" in type || type == "application/dash+xml") {
-            return TransferResult.Failed(NotAFile)
-        }
+        val type = response.header("Content-Type").orEmpty()
+        if (isNotVideo(type)) return TransferResult.Failed(DownloadProblem.NotAFile)
         val source = body.source()
         if (start == 0L) {
             source.request(PlaylistMark.length.toLong())
             val head = source.buffer.snapshot(minOf(source.buffer.size, PlaylistMark.length.toLong()).toInt()).utf8()
-            if (head == PlaylistMark || head.startsWith("<")) return TransferResult.Failed(NotAFile)
+            if (isNotVideo(type, head)) return TransferResult.Failed(DownloadProblem.NotAFile)
             file.delete()
         }
         // A strong validator only: a weak one does not promise the same bytes.
@@ -125,7 +121,7 @@ internal class FileTransfer(
         onDetails(total, etag, response.code == 206 && total != null)
 
         val missing = (total ?: 0) - start + ReservedBytes - freeBytes()
-        if (missing > 0) return TransferResult.Failed("Not enough storage. Free up ${formatBytes(missing)}, then try again.")
+        if (missing > 0) return TransferResult.Failed(DownloadProblem.notEnoughStorage(missing))
 
         file.parentFile?.mkdirs()
         var written = start
@@ -142,7 +138,7 @@ internal class FileTransfer(
                     reportedAt = now
                     currentCoroutineContext().ensureActive()
                     onBytes(written)
-                    if (freeBytes() < ReservedBytes / 2) return TransferResult.Failed(StorageFull)
+                    if (freeBytes() < ReservedBytes / 2) return TransferResult.Failed(DownloadProblem.StorageFull)
                 }
             }
             output.fd.sync()
@@ -153,12 +149,6 @@ internal class FileTransfer(
 
     private companion object {
         val ContentRange = Regex("""bytes (\d+)-\d*/(\d+|\*)""", RegexOption.IGNORE_CASE)
-        const val PlaylistMark = "#EXTM3U"
-        const val LinkExpired = "This link has expired. Choose a source again to continue."
-        const val NotAFile = "This source can't be saved as a file. Choose another source."
-        const val StorageFull = "Storage is full. Free up space, then try again."
-        /** Kept free for the rest of the phone. */
-        const val ReservedBytes = 200L * 1024 * 1024
         const val BufferBytes = 128 * 1024
         const val ReportEveryMs = 500L
     }

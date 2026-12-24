@@ -92,6 +92,17 @@ class DownloadsTest {
     }
 
     @Test
+    fun finishedDownloadsWithoutTheirVideoAreForgotten() = runTest {
+        downloads().run {
+            add(download("kept").copy(state = DownloadState.Done))
+            add(download("gone").copy(state = DownloadState.Done))
+        }
+        testScheduler.runCurrent()
+        platform.bytes += "kept" to 1L
+        assertEquals(listOf("kept"), downloads().items.value.map(Download::id))
+    }
+
+    @Test
     fun choosingASourceAgainRenewsAFailedLinkAndKeepsItsProgress() = runTest {
         val downloads = downloads()
         downloads.add(download("one", video = "movie"))

@@ -177,3 +177,6 @@ environment that can load or sign unsigned apps. App Store distribution is not
 available yet. Updates use that same sideloading method, with no in-app track
 switch. See [iOS packaging](releases.md#ios) for checksum verification and the
 GPLv3 source-distribution requirements.
+
+Downloading movies and episodes needs conduit installed directly, for example
+with SideStore. It isn't supported inside LiveContainer.

@@ -15,19 +15,15 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import media.conduit.mobile.R
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -46,7 +42,7 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
         try {
             while (true) {
                 val next = downloads.next() ?: return Result.success()
-                downloads.transferring(next.id)
+                downloads.transferring(setOf(next.id))
                 showInForeground()
                 coroutineScope {
                     val transfer = launch { transfer(next.id) }
@@ -61,7 +57,7 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
                 if (downloads.find(next.id) == null) files.deleteFiles(next.id)
             }
         } finally {
-            downloads.transferring(null)
+            downloads.transferring(emptySet())
             notifications?.cancel(NotificationId)
         }
     }
@@ -85,13 +81,13 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
                 },
             )
             when (result) {
-                TransferResult.Complete -> return finish(id, file.length())
+                TransferResult.Complete -> return downloads.finish(id, file.length(), ::fetch) { name, data -> files.file(id, name).writeBytes(data) }
                 is TransferResult.Failed -> return fail(id, result.message)
                 TransferResult.Interrupted -> {
                     // A connection that keeps dropping is fine while it gets further each time.
                     val gotFurther = file.length() > before && downloads.find(id)?.canResume == true
                     attempts = if (gotFurther) 1 else attempts + 1
-                    if (attempts > MaxAttempts) return fail(id, "The source stopped responding. Try again, or choose another source.")
+                    if (attempts > MaxTransferAttempts) return fail(id, DownloadProblem.StoppedResponding)
                     delay(1_000L shl attempts)
                 }
             }
@@ -101,41 +97,15 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
     private fun fail(id: String, message: String) =
         downloads.update(id) { if (it.state == DownloadState.Queued) it.copy(state = DownloadState.Failed, error = message) else it }
 
-    private suspend fun finish(id: String, bytes: Long) {
-        downloads.awaitSubtitles(id)
-        val download = downloads.find(id) ?: return
-        val (subtitles, poster) = coroutineScope {
-            val poster = async {
-                download.poster?.let { fetch(it, download) { data -> files.file(id, Downloads.PosterFile).writeBytes(data) } } != null
-            }
-            download.subtitles.mapIndexed { index, subtitle ->
-                async {
-                    fetch(subtitle.url, download) { data ->
-                        val name = "subtitle-$index.${subtitleExtension(subtitle.url, data)}"
-                        files.file(id, name).writeBytes(data)
-                        subtitle.copy(url = name)
-                    }
-                }
-            }.awaitAll().filterNotNull() to poster.await()
-        }
-        downloads.saved(id, bytes)
-        downloads.update(id) {
-            it.copy(state = DownloadState.Done, totalBytes = bytes, savedSubtitles = subtitles, posterSaved = poster, error = null)
-        }
-    }
-
-    /** A poster or subtitle file. The video plays without them, so a failure only leaves this one out. */
-    private suspend fun <T> fetch(url: String, download: Download, save: (ByteArray) -> T): T? = withContext(Dispatchers.IO) {
+    /** A poster or subtitle file. */
+    private suspend fun fetch(url: String, headers: Map<String, String>): ByteArray? = withContext(Dispatchers.IO) {
         try {
-            val target = url.toHttpUrlOrNull() ?: return@withContext null
-            val request = Request.Builder().url(target).header("User-Agent", "conduit Mobile")
-            // The stream's headers may hold credentials, which only its own server should get.
-            val origin = download.url.toHttpUrlOrNull()
-            if (target.scheme == origin?.scheme && target.host == origin.host && target.port == origin.port) download.headers.forEach { (name, value) -> request.header(name, value) }
+            val request = Request.Builder().url(url).header("User-Agent", "conduit Mobile")
+            headers.forEach { (name, value) -> request.header(name, value) }
             smallFiles.newCall(request.build()).execute().use { response ->
                 val source = response.body.source()
                 if (!response.isSuccessful || source.request(MaxSmallFileBytes + 1)) null
-                else source.buffer.readByteArray().takeIf { it.isNotEmpty() }?.let(save)
+                else source.buffer.readByteArray().takeIf { it.isNotEmpty() }
             }
         } catch (cause: CancellationException) {
             throw cause
@@ -186,7 +156,6 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
         private const val WorkName = "downloads"
         private const val ChannelId = "conduit_downloads"
         private const val NotificationId = 0x4344
-        private const val MaxAttempts = 5
         private const val MaxSmallFileBytes = 5L * 1024 * 1024
 
         fun start(context: Context) {
@@ -196,17 +165,5 @@ internal class DownloadWorker(context: Context, parameters: WorkerParameters) : 
             // Appending covers a worker that just found nothing left. A second run with nothing to do ends at once.
             WorkManager.getInstance(context).enqueueUniqueWork(WorkName, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
-    }
-}
-
-/** Players pick the subtitle format by extension, which not every link has. */
-internal fun subtitleExtension(url: String, data: ByteArray): String {
-    val extension = url.substringBefore('?').substringBefore('#').substringAfterLast('/').substringAfterLast('.', "").lowercase()
-    if (extension in setOf("srt", "vtt", "ass", "ssa", "ttml", "xml")) return extension
-    val start = data.decodeToString(0, minOf(data.size, 64)).trimStart('\uFEFF', ' ', '\r', '\n')
-    return when {
-        start.startsWith("WEBVTT") -> "vtt"
-        start.startsWith("[Script Info]") -> "ass"
-        else -> "srt"
     }
 }

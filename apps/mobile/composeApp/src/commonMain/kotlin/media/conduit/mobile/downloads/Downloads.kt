@@ -67,6 +67,15 @@ data class Download(
     /** False once the server ignored a request for the rest of the file. */
     val canResume: Boolean = true,
     val error: String? = null,
+    /** What iOS needs to continue a transfer it stopped, and how far that one got. */
+    val resumeData: String? = null,
+    val receivedBytes: Long = 0,
+    /**
+     * iOS transfers that stopped in a row without passing [furthestBytes]. Kept here because iOS may close the
+     * app between two of them.
+     */
+    val attempts: Int = 0,
+    val furthestBytes: Long = 0,
 ) {
     val episodeLabel: String?
         get() = videoTitle?.let { title -> if (season != null && episode != null) "S${season}E$episode · $title" else title }
@@ -93,16 +102,17 @@ class Downloads(
 ) {
     private val stored = store.get(StoreKey)
         ?.let { saved -> runCatching { json.decodeFromString<List<Download>>(saved) }.getOrNull() }
-    private val restored = stored.orEmpty()
+    /** iOS keeps the list when the app is deleted, but not the videos. */
+    private val restored = stored.orEmpty().filterNot { it.state == DownloadState.Done && platform.savedBytes(it.id) == 0L }
     private val _items = MutableStateFlow(restored)
     val items: StateFlow<List<Download>> = _items.asStateFlow()
 
-    private val _savedBytes = MutableStateFlow(restored.associate { it.id to platform.savedBytes(it.id) })
+    private val _savedBytes = MutableStateFlow(restored.associate { it.id to maxOf(platform.savedBytes(it.id), it.receivedBytes) })
     val savedBytes: StateFlow<Map<String, Long>> = _savedBytes.asStateFlow()
 
-    /** The one being transferred now. Everything else that is queued waits for it or for a connection. */
-    private val _activeId = MutableStateFlow<String?>(null)
-    val activeId: StateFlow<String?> = _activeId.asStateFlow()
+    /** What is being transferred now. Everything else that is queued waits for its turn or for a connection. */
+    private val _active = MutableStateFlow(emptySet<String>())
+    val active: StateFlow<Set<String>> = _active.asStateFlow()
 
     private val subtitleSearches = MutableStateFlow<Map<String, Job>>(emptyMap())
 
@@ -151,7 +161,7 @@ class Downloads(
 
     /** Continues a paused download, or tries a failed one again. */
     fun resume(id: String) {
-        update(id) { if (it.state == DownloadState.Done) it else it.copy(state = DownloadState.Queued, error = null) }
+        update(id) { if (it.state == DownloadState.Done) it else it.copy(state = DownloadState.Queued, error = null, attempts = 0) }
         platform.transferQueued()
     }
 
@@ -197,7 +207,7 @@ class Downloads(
         withTimeoutOrNull(SubtitleSearchLimit) { subtitleSearches.value[id]?.join() }
     }
 
-    internal fun transferring(id: String?) { _activeId.value = id }
+    internal fun transferring(ids: Set<String>) { _active.value = ids }
 
     internal fun saved(id: String, bytes: Long) {
         if (find(id) != null) _savedBytes.update { it + (id to bytes) }

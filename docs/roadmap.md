@@ -28,8 +28,8 @@ The shared iOS and Android clients are in use, and the near-term work is
 The current client already includes shared browsing, profiles, library,
 history, progress synchronization, secure session storage, OAuth callbacks,
 native playback, track controls, deep-link return from OAuth, and encrypted
-offline profile snapshots. On Android, movies and episodes can also be
-downloaded for offline viewing.
+offline profile snapshots. Movies and episodes can also be downloaded for
+offline viewing.
 
 The mobile client remains a native product surface rather than a wrapped web
 page. Playback, lifecycle, orientation, and secure storage use platform-native
@@ -54,7 +54,6 @@ real devices.
 These are open for discussion and have no order or date:
 
 - [Cloudstream plugins](https://github.com/davidvanderklay/conduit/issues/330)
-- [Offline downloads on iOS](https://github.com/davidvanderklay/conduit/issues/328)
 - [More themes and layout options](https://github.com/davidvanderklay/conduit/issues/326)
 - [Collections](https://github.com/davidvanderklay/conduit/issues/323)
 
