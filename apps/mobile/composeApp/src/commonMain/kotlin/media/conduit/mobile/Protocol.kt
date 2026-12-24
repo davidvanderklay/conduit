@@ -31,6 +31,7 @@ sealed interface EngineAction {
         val requestId: String,
         val source: P2pSource,
         val cacheDirectory: String,
+        val metered: Boolean = false,
     ) : EngineAction
 
     @Serializable

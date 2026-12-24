@@ -25,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 const MIB: u64 = 1024 * 1024;
 /// Videos larger than this are kept on disk only around the viewer.
 pub const CACHE_BYTES: u64 = 2048 * MIB;
+/// The same on mobile data, so that less is downloaded and never watched.
+pub const METERED_CACHE_BYTES: u64 = 512 * MIB;
 /// The smallest cache that such a video can play with.
 const MIN_CACHE: u64 = 256 * MIB;
 /// Free space to leave on the device.
@@ -53,7 +55,7 @@ pub struct StartRequest {
     /// Look for peers through DHT and public trackers. Off only in tests.
     #[serde(default = "enabled")]
     pub public_peers: bool,
-    /// Smaller only in tests.
+    /// Smaller on mobile data and in tests.
     #[serde(default = "cache_bytes")]
     pub cache_bytes: u64,
 }
