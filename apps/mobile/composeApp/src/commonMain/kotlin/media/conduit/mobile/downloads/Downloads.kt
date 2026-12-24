@@ -70,6 +70,12 @@ data class Download(
     /** What iOS needs to continue a transfer it stopped, and how far that one got. */
     val resumeData: String? = null,
     val receivedBytes: Long = 0,
+    /**
+     * iOS transfers that stopped in a row without passing [furthestBytes]. Kept here because iOS may close the
+     * app between two of them.
+     */
+    val attempts: Int = 0,
+    val furthestBytes: Long = 0,
 ) {
     val episodeLabel: String?
         get() = videoTitle?.let { title -> if (season != null && episode != null) "S${season}E$episode · $title" else title }
@@ -155,7 +161,7 @@ class Downloads(
 
     /** Continues a paused download, or tries a failed one again. */
     fun resume(id: String) {
-        update(id) { if (it.state == DownloadState.Done) it else it.copy(state = DownloadState.Queued, error = null) }
+        update(id) { if (it.state == DownloadState.Done) it else it.copy(state = DownloadState.Queued, error = null, attempts = 0) }
         platform.transferQueued()
     }
 

@@ -76,8 +76,9 @@ internal class DownloadFiles : DownloadPlatform {
         check(saved) { "The file could not be written" }
     }
 
-    override fun savedBytes(id: String): Long =
-        (manager.attributesOfItemAtPath(path(id, Downloads.VideoFile), error = null)?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
+    override fun savedBytes(id: String): Long = size(path(id, Downloads.VideoFile))
+
+    fun size(path: String): Long = (manager.attributesOfItemAtPath(path, error = null)?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
 
     override fun fileUrl(id: String, name: String): String = NSURL.fileURLWithPath(path(id, name)).absoluteString.orEmpty()
 

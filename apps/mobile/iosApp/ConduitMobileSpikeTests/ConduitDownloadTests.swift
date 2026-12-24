@@ -55,6 +55,29 @@ final class ConduitDownloadTests: XCTestCase {
         XCTAssertEqual(download(id)?.error, "This source can't be saved as a file. Choose another source.")
     }
 
+    func testShorterFileThanAnnouncedIsNotSaved() async throws {
+        let id = add(path: "short.mp4")
+        try await wait("a second try", id) { $0.attempts > 0 || $0.state == .failed }
+        XCTAssertNotEqual(download(id)?.state, .done)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder(id).appendingPathComponent("video").path))
+    }
+
+    func testRemovingAPausedDownloadFreesItsSpace() async throws {
+        let before = try partialFiles()
+        let id = add(path: "video.mp4")
+        try await wait("the first bytes", id) { _ in self.savedBytes(id) > 2_000_000 }
+        downloads.pause(id: id)
+        try await wait("the partial file", id) { $0.resumeData != nil }
+        XCTAssertFalse(try partialFiles().subtracting(before).isEmpty, "The partial file is in the temporary folder")
+
+        downloads.remove(id: id)
+        try await wait("the partial file to go") { (try? self.partialFiles().subtracting(before).isEmpty) ?? false }
+    }
+
+    private func partialFiles() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory()).filter { $0.hasPrefix("CFNetworkDownload") })
+    }
+
     private func add(path: String) -> String {
         let id = UUID().uuidString
         let base = "http://localhost:\(server.port)"
@@ -68,7 +91,7 @@ final class ConduitDownloadTests: XCTestCase {
             videoTitle: nil, season: nil, episode: nil, aliases: [], poster: nil, artwork: nil, logo: nil,
             subtitles: [SubtitleItem(id: "en", url: "\(base)/subtitle.srt", lang: "eng", addonName: nil)],
             savedSubtitles: [], posterSaved: false, state: .queued, totalBytes: nil, etag: nil, canResume: true,
-            error: nil, resumeData: nil, receivedBytes: 0
+            error: nil, resumeData: nil, receivedBytes: 0, attempts: 0, furthestBytes: 0
         ))
         return id
     }
@@ -192,14 +215,15 @@ private final class FileServer: @unchecked Sendable {
             let range = headers["range"] == nil ? "" : "Content-Range: bytes \(offset)-\(video.count - 1)/\(video.count)\r\n"
             send(connection, status, "video/mp4", video.subdata(in: offset..<video.count),
                  extra: "Accept-Ranges: bytes\r\nETag: \"one\"\r\n\(range)")
+        case "/short.mp4": send(connection, "200 OK", "video/mp4", video.prefix(1_000_000), length: video.count)
         case "/subtitle.srt": send(connection, "200 OK", "application/x-subrip", Self.subtitle)
         case "/page": send(connection, "200 OK", "text/html", Data("<html></html>".utf8))
         default: send(connection, "403 Forbidden", "text/plain", Data("expired".utf8))
         }
     }
 
-    private func send(_ connection: NWConnection, _ status: String, _ type: String, _ body: Data, extra: String = "") {
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(extra)Connection: close\r\n\r\n"
+    private func send(_ connection: NWConnection, _ status: String, _ type: String, _ body: Data, extra: String = "", length: Int? = nil) {
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(length ?? body.count)\r\n\(extra)Connection: close\r\n\r\n"
         connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] error in
             if error == nil { self?.sendBody(connection, body, 0) } else { connection.cancel() }
         })

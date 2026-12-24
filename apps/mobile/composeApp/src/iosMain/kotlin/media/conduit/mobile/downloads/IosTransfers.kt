@@ -24,7 +24,9 @@ import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLErrorAppTransportSecurityRequiresSecureConnection
+import platform.Foundation.NSURLErrorBackgroundTaskCancelledReasonKey
 import platform.Foundation.NSURLErrorBadURL
+import platform.Foundation.NSURLErrorCancelledReasonUserForceQuitApplication
 import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.NSURLErrorUnsupportedURL
 import platform.Foundation.NSURLSession
@@ -48,6 +50,7 @@ import platform.posix.memcpy
 
 private const val ReportEveryMs = 500L
 private const val MaxSmallFileBytes = 5 * 1024 * 1024
+private val ClosedByViewer = NSURLErrorCancelledReasonUserForceQuitApplication.toString()
 
 /**
  * Hands queued downloads to iOS, which transfers them itself while the app is suspended or was closed by the
@@ -67,7 +70,8 @@ internal class IosTransfers(
     private val stopping = mutableSetOf<String>()
     private val finishing = mutableSetOf<String>()
     private val problems = mutableMapOf<ULong, String>()
-    private val attempts = mutableMapOf<String, Int>()
+    /** The resume data of every partial file iOS keeps for a stopped download. */
+    private val partials = mutableMapOf<String, String>()
     private val reportedAt = mutableMapOf<String, TimeSource.Monotonic.ValueTimeMark>()
     private var restored = false
     private val application = UIApplication.sharedApplication
@@ -80,6 +84,7 @@ internal class IosTransfers(
         session.getAllTasksWithCompletionHandler { found ->
             queue.addOperationWithBlock {
                 found.orEmpty().filterIsInstance<NSURLSessionDownloadTask>().forEach(::adopt)
+                downloads.items.value.forEach { item -> item.resumeData?.let { partials[item.id] = it } }
                 restored = true
                 followList()
             }
@@ -98,7 +103,16 @@ internal class IosTransfers(
             if (download == null) forget(id).also { task.cancel() }
             else if (download.state != DownloadState.Queued) stop(id, task)
         }
+        partials.filter { (id, data) -> downloads.find(id)?.resumeData != data }.forEach { (id, data) ->
+            partials -= id
+            discard(data)
+        }
         downloads.items.value.filter { it.state == DownloadState.Queued && it.id !in tasks && it.id !in finishing }.forEach(::begin)
+    }
+
+    /** iOS deletes a partial file with the transfer it belongs to. */
+    private fun discard(resumeData: String) {
+        NSData.create(base64EncodedString = resumeData, options = 0u)?.let { session.downloadTaskWithResumeData(it).cancel() }
     }
 
     private fun begin(download: Download) {
@@ -110,8 +124,9 @@ internal class IosTransfers(
             session.downloadTaskWithRequest(request(url, download.headers))
         }
         task.taskDescription = download.id
-        attempts[download.id]?.let { task.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow((1 shl it).toDouble()) }
+        if (download.attempts > 0) task.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow((1 shl download.attempts).toDouble())
         tasks[download.id] = task
+        partials -= download.id
         known += task.taskIdentifier
         // iOS has it now, and hands back new data if this transfer stops too.
         downloads.update(download.id) { it.copy(resumeData = null, receivedBytes = if (partial == null) 0 else it.receivedBytes) }
@@ -126,6 +141,8 @@ internal class IosTransfers(
                 if (tasks[id]?.taskIdentifier == task.taskIdentifier) {
                     keepPartial(id, data)
                     forget(id)
+                } else if (data != null && downloads.find(id) == null) {
+                    discard(data.base64EncodedStringWithOptions(0u))
                 }
                 followList()
             }
@@ -135,7 +152,9 @@ internal class IosTransfers(
     /** Null [data] means the server can't continue a file, so the next try starts over. */
     private fun keepPartial(id: String, data: NSData?) {
         val received = if (data == null) 0 else downloads.savedBytes.value[id] ?: 0
-        downloads.update(id) { it.copy(resumeData = data?.base64EncodedStringWithOptions(0u), receivedBytes = received) }
+        val resumeData = data?.base64EncodedStringWithOptions(0u)
+        if (resumeData != null) partials[id] = resumeData
+        downloads.update(id) { it.copy(resumeData = resumeData, receivedBytes = received) }
         downloads.saved(id, received)
     }
 
@@ -147,8 +166,9 @@ internal class IosTransfers(
     }
 
     private fun fail(id: String, message: String) {
-        attempts -= id
-        downloads.update(id) { if (it.state == DownloadState.Queued) it.copy(state = DownloadState.Failed, error = message) else it }
+        downloads.update(id) {
+            if (it.state == DownloadState.Queued) it.copy(state = DownloadState.Failed, error = message, attempts = 0) else it
+        }
     }
 
     /** A transfer that went on while the app was closed. */
@@ -210,10 +230,21 @@ internal class IosTransfers(
         val problem = when {
             status !in 200..299 -> DownloadProblem.refusal(status)
             isNotVideo(response?.MIMEType.orEmpty(), start(didFinishDownloadingToURL, PlaylistMark.length).decodeToString()) -> DownloadProblem.NotAFile
+            isCutShort(response, files.size(didFinishDownloadingToURL.path.orEmpty())) -> DownloadProblem.StoppedResponding
             files.keep(id, didFinishDownloadingToURL) -> null
             else -> DownloadProblem.StorageFull
         }
         if (problem != null) problems[downloadTask.taskIdentifier] = problem
+    }
+
+    /** Whether [size] differs from what the server announced for the whole file. */
+    private fun isCutShort(response: NSHTTPURLResponse?, size: Long): Boolean {
+        // The announced size is the compressed one.
+        if (response == null || response.valueForHTTPHeaderField("Content-Encoding") != null) return false
+        val announced = if (response.statusCode == 206L) {
+            response.valueForHTTPHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+        } else response.expectedContentLength.takeIf { it > 0 }
+        return announced != null && announced != size
     }
 
     /** Also follows a finished file, without an error. */
@@ -228,7 +259,6 @@ internal class IosTransfers(
             return followList()
         }
         val received = downloads.savedBytes.value[id] ?: 0
-        val before = downloads.find(id)?.receivedBytes ?: 0
         forget(id)
         problems.remove(task.taskIdentifier)?.let { return fail(id, it) }
         if (didCompleteWithError == null) {
@@ -240,10 +270,14 @@ internal class IosTransfers(
                 return fail(id, DownloadProblem.NotAFile)
             }
             if (files.freeBytes() < ReservedBytes / 2) return fail(id, DownloadProblem.StorageFull)
+            // Closing the app from the app switcher stops its transfers, which says nothing about the source.
+            if (didCompleteWithError.userInfo[NSURLErrorBackgroundTaskCancelledReasonKey]?.toString() == ClosedByViewer) return followList()
         }
-        val gotFurther = partial != null && received > before
-        attempts[id] = if (gotFurther) 1 else (attempts[id] ?: 0) + 1
-        if (attempts.getValue(id) > MaxTransferAttempts) fail(id, DownloadProblem.StoppedResponding) else followList()
+        downloads.update(id) {
+            val gotFurther = partial != null && received > it.furthestBytes
+            it.copy(attempts = if (gotFurther) 1 else it.attempts + 1, furthestBytes = maxOf(received, it.furthestBytes))
+        }
+        if ((downloads.find(id)?.attempts ?: 0) > MaxTransferAttempts) fail(id, DownloadProblem.StoppedResponding) else followList()
     }
 
     override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
@@ -253,7 +287,6 @@ internal class IosTransfers(
     /** If iOS suspends or closes the app meanwhile, the complete video stays and this runs again later. */
     private fun finish(id: String) {
         if (!finishing.add(id)) return
-        attempts -= id
         var extraTime = UIBackgroundTaskInvalid
         fun giveBack() {
             if (extraTime != UIBackgroundTaskInvalid) application.endBackgroundTask(extraTime)
