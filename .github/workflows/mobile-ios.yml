@@ -41,7 +41,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        p2p: ["0", "1"]
+        # GitHub is short on Macs, so pull requests skip the build without P2P and main runs it.
+        p2p: ${{ fromJSON(github.event_name == 'pull_request' && '["1"]' || '["0", "1"]') }}
     env:
       CONDUIT_P2P: ${{ matrix.p2p }}
       CONDUIT_IOS_TARGETS: aarch64-apple-ios-sim

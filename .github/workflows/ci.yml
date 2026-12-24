@@ -104,11 +104,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - system: Windows
-            runner: windows-latest
-          - system: macOS
-            runner: macos-15
+        # GitHub is short on Macs, so pull requests skip that check and main runs it.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"system":"Windows","runner":"windows-latest"}]'
+          || '[{"system":"Windows","runner":"windows-latest"},{"system":"macOS","runner":"macos-15"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
