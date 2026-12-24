@@ -66,7 +66,7 @@ internal class IosTransfers(
     private val known = mutableSetOf<ULong>()
     private val stopping = mutableSetOf<String>()
     private val finishing = mutableSetOf<String>()
-    private val problems = mutableMapOf<String, String>()
+    private val problems = mutableMapOf<ULong, String>()
     private val attempts = mutableMapOf<String, Int>()
     private val reportedAt = mutableMapOf<String, TimeSource.Monotonic.ValueTimeMark>()
     private var restored = false
@@ -213,7 +213,7 @@ internal class IosTransfers(
             files.keep(id, didFinishDownloadingToURL) -> null
             else -> DownloadProblem.StorageFull
         }
-        if (problem != null) problems[id] = problem
+        if (problem != null) problems[downloadTask.taskIdentifier] = problem
     }
 
     /** Also follows a finished file, without an error. */
@@ -230,7 +230,7 @@ internal class IosTransfers(
         val received = downloads.savedBytes.value[id] ?: 0
         val before = downloads.find(id)?.receivedBytes ?: 0
         forget(id)
-        problems.remove(id)?.let { return fail(id, it) }
+        problems.remove(task.taskIdentifier)?.let { return fail(id, it) }
         if (didCompleteWithError == null) {
             if (files.savedBytes(id) > 0) return finish(id)
         } else {
