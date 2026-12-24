@@ -110,7 +110,7 @@ export function UpdatesView({
               </label>
             </div>
             {nightlyPrompt && (
-              <div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/5 p-4" role="alert">
+              <div className="mt-4 rounded-xl border border-warning-400/30 bg-warning-400/5 p-4" role="alert">
                 <p className="text-sm">
                   Nightly builds may break. Switching tracks changes future checks and does not
                   update your server.

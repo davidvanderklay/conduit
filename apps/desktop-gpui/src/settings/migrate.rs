@@ -435,7 +435,7 @@ impl MigrateSettings {
         let warnings = snapshot
             .warnings
             .iter()
-            .map(|warning| note(warning.clone()).text_color(theme::amber_300()));
+            .map(|warning| note(warning.clone()).text_color(theme::warning_300()));
         let ready = !self.busy && self.selected() > 0;
         let label = format!("Migrate to {}", self.profile.name);
         let migrate = icon_label("arrow-right-left", theme::zinc_950(), label);

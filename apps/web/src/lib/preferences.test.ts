@@ -82,6 +82,11 @@ describe("device preferences", () => {
     })
   })
 
+  it("reads an accent color and falls back to amber for unknown ones", () => {
+    expect(readPreferences(storage(JSON.stringify({ accent: "blue" }))).accent).toBe("blue")
+    expect(readPreferences(storage(JSON.stringify({ accent: "toString" }))).accent).toBe("amber")
+  })
+
   it("restores the last selected stream addon", () => {
     expect(
       readPreferences(storage(JSON.stringify({ lastStreamAddonId: "torrentio" }))),

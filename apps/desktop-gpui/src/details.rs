@@ -1277,11 +1277,11 @@ impl Details {
                     .p(px(12.))
                     .rounded(px(12.))
                     .border_1()
-                    .border_color(alpha(theme::amber_400(), 0.2))
-                    .bg(alpha(theme::amber_400(), 0.05))
+                    .border_color(alpha(theme::warning_400(), 0.2))
+                    .bg(alpha(theme::warning_400(), 0.05))
                     .text_size(px(12.))
                     .line_height(px(20.))
-                    .text_color(theme::amber_300())
+                    .text_color(theme::warning_300())
                     .child(text)
             }));
         let last_used = self.suggested().filter(|(_, saved)| *saved);

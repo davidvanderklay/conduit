@@ -10,6 +10,7 @@ use crate::{
     meta::catalog_title,
     page::{self, PADDING},
     posters::{GAP, Place, Posters, menu_button, poster_columns},
+    preferences,
     scrollbar::{gutter, scrollbar},
     theme::{self, alpha, icon},
     zoom::{px, units},
@@ -37,6 +38,8 @@ pub struct Home {
     /// One entry for Continue Watching, then one per row. Rows without titles
     /// are empty, so rows that load late never move the scroll position.
     list: ListState,
+    /// Whether posters had titles when `list` measured its rows.
+    titled: bool,
     error: Option<SharedString>,
     /// Keeps what is shown for the next start, once it stops changing.
     saving: Task<()>,
@@ -75,6 +78,7 @@ impl Home {
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
             list,
+            titled: preferences::poster_titles(),
             error: None,
             saving: Task::ready(()),
         };
@@ -190,7 +194,8 @@ impl Home {
         let poster_height = poster_width * 1.5;
         let Some(items) = &row.items else {
             // Holds the row's place while its catalog loads.
-            let placeholder = div().h(px(poster_height + 28.));
+            let title = if self.titled { 28. } else { 0. };
+            let placeholder = div().h(px(poster_height + title));
             return section(row.title.clone(), None, placeholder);
         };
         if items.is_empty() {
@@ -227,6 +232,10 @@ impl Render for Home {
         // Continue Watching would push the rows down when it comes later.
         if !self.library.read(cx).answered() {
             return div().size_full();
+        }
+        let titled = preferences::poster_titles();
+        if std::mem::replace(&mut self.titled, titled) != titled {
+            self.list.remeasure();
         }
         let width = units(window.viewport_size().width - gutter(&self.list, cx))
             - theme::SIDEBAR

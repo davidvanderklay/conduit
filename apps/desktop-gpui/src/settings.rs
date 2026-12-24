@@ -14,8 +14,8 @@ use crate::{
     input::{Kind, TextField},
     page::{self, PADDING, card, section},
     preferences::{
-        self, Preferences, READ_AHEAD, ResumeBehavior, SUBTITLE_POSITION, SUBTITLE_SIZE, Side,
-        VOLUME,
+        self, Accent, Preferences, READ_AHEAD, ResumeBehavior, SUBTITLE_POSITION, SUBTITLE_SIZE,
+        Side, VOLUME,
     },
     scrollbar::scrollbar,
     select::select,
@@ -38,6 +38,14 @@ use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 const REPOSITORY: &str = "https://github.com/davidvanderklay/conduit";
 /// The space between columns and between sections.
 const GAP: f32 = 28.;
+
+const ACCENTS: [(Accent, &str); 5] = [
+    (Accent::Amber, "Amber"),
+    (Accent::Blue, "Blue"),
+    (Accent::Purple, "Purple"),
+    (Accent::Pink, "Pink"),
+    (Accent::Green, "Green"),
+];
 
 const RESUME: [(ResumeBehavior, &str); 3] = [
     (ResumeBehavior::Ask, "Ask every time"),
@@ -111,7 +119,7 @@ const ENTRIES: [Entry; 10] = [
         group: "General",
         title: "Appearance & layout",
         description: "Theme and display",
-        keywords: "amoled black",
+        keywords: "amoled black accent color poster titles labels",
         icon: "palette",
     },
     Entry {
@@ -437,18 +445,56 @@ impl SettingsPage {
     }
 
     fn appearance(&self, preferences: &Preferences, cx: &mut Context<Self>) -> Div {
-        sections([titled(
-            "Theme",
-            [self
-                .toggle(
-                    "AMOLED black",
-                    "Use pure black backgrounds throughout the app.",
-                    preferences.amoled_black,
-                    |preferences, on| preferences.amoled_black = on,
-                    cx,
+        let black = self.toggle(
+            "AMOLED black",
+            "Use pure black backgrounds throughout the app.",
+            preferences.amoled_black,
+            |preferences, on| preferences.amoled_black = on,
+            cx,
+        );
+        let accent = info_row(
+            "palette",
+            "Accent color",
+            "Buttons, progress, and highlights",
+        )
+        .child(self.accents(preferences.accent, cx));
+        let titles = self.toggle(
+            "Poster titles",
+            "Show titles under posters.",
+            preferences.poster_titles,
+            |preferences, on| preferences.poster_titles = on,
+            cx,
+        );
+        sections([
+            titled(
+                "Theme",
+                [black.into_any_element(), accent.into_any_element()],
+            ),
+            titled("Display", [titles]),
+        ])
+    }
+
+    fn accents(&self, chosen: Accent, cx: &mut Context<Self>) -> Div {
+        let swatches = ACCENTS.map(|(accent, name)| {
+            div()
+                .id(name)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme::swatch(accent))
+                .cursor_pointer()
+                .tooltip(theme::tip(name))
+                .children(
+                    (accent == chosen)
+                        .then(|| icon("check", px(16.)).text_color(theme::zinc_950())),
                 )
-                .into_any_element()],
-        )])
+                .on_press(cx.listener(move |this, _, _, cx| {
+                    this.change(|preferences| preferences.accent = accent, cx);
+                }))
+        });
+        div().flex().flex_none().gap(px(12.)).children(swatches)
     }
 
     fn content(&self, rows: &Entity<HomeRows>, wide: bool, cx: &mut Context<Self>) -> Div {

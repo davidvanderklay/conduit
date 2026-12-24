@@ -178,8 +178,8 @@ impl Search {
                 .gap(px(6.))
                 .text_size(px(12.))
                 .line_height(px(16.))
-                .text_color(theme::amber_300())
-                .child(icon("circle-alert", px(14.)).text_color(theme::amber_300()))
+                .text_color(theme::warning_300())
+                .child(icon("circle-alert", px(14.)).text_color(theme::warning_300()))
                 .child(format!("{} unavailable", sources(failed)))
         });
         let title = format!("Results for “{}”", self.field.read(cx).text().trim());

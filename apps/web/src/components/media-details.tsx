@@ -1476,7 +1476,7 @@ function StreamRail({
       {error && (
         <p
           role="alert"
-          className="m-2 rounded-xl border border-amber-400/25 bg-amber-400/8 p-3 text-xs leading-5 text-amber-100"
+          className="m-2 rounded-xl border border-warning-400/25 bg-warning-400/8 p-3 text-xs leading-5 text-warning-100"
         >
           {error}
         </p>

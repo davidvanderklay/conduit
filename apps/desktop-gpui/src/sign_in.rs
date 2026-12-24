@@ -451,8 +451,8 @@ impl SignIn {
                         .gap(px(8.))
                         .text_size(px(12.))
                         .line_height(px(16.))
-                        .text_color(theme::amber_300())
-                        .child(dot(theme::amber_400()))
+                        .text_color(theme::warning_300())
+                        .child(dot(theme::warning_400()))
                         .child("Waking server…"),
                 ];
             }
@@ -537,7 +537,7 @@ impl SignIn {
 
     fn server_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let color = match self.config {
-            Config::Loading => theme::amber_400(),
+            Config::Loading => theme::warning_400(),
             Config::Failed(_) => theme::red_400(),
             Config::Ready(_) => theme::emerald_400(),
         };

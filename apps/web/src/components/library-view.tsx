@@ -4,7 +4,12 @@ import { AlertCircle, Check, Film, Info, LoaderCircle, Play, Trash2 } from "luci
 import { api, type InstalledAddon, type LibraryItem, type WatchProgress } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
 import { loadMeta, type CatalogItem, type MetaItem } from "../lib/core"
-import { posterCoverClass, posterTitleSlotClass } from "../lib/poster-layout"
+import {
+  posterCaptionButtonClass,
+  posterCaptionClass,
+  posterCoverClass,
+  posterTitleSlotClass,
+} from "../lib/poster-layout"
 import { orderLibraryItems, type LibrarySort } from "../lib/library-order"
 import { useLibrary, useLibraryToggle } from "../lib/library"
 import { completionEpisodeIds, seriesWatchVideos } from "../lib/watch-status"
@@ -256,14 +261,14 @@ export function LibraryView({
                     onResume={() => onSelect(catalogItem, resume)}
                   />
                 </div>
-                <div className="mt-2 flex items-start gap-1">
+                <div className={posterCaptionClass}>
                   <button
-                    className="min-w-0 flex-1 text-left"
+                    className={posterCaptionButtonClass}
                     onClick={() => onSelect(catalogItem, resume)}
                   >
                     <p className={posterTitleSlotClass}>{catalogItem.name}</p>
                     {!metadataAvailable && (
-                      <p className="mt-1 text-xs text-amber-400">
+                      <p className="mt-1 text-xs text-warning-400">
                         Using saved details · source unavailable
                       </p>
                     )}

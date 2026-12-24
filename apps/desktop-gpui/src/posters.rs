@@ -6,7 +6,7 @@ use crate::{
     home::progress_line,
     images::artwork,
     library::{self, Key, Library},
-    menu,
+    menu, preferences,
     queue::{self, Queue, QueueItem},
     theme::{self, alpha, icon},
     zoom::px,
@@ -24,6 +24,8 @@ use std::{ops::Range, time::Duration};
 pub const GAP: f32 = 12.;
 const ROW_GAP: f32 = 24.;
 const TITLE_LINE: f32 = 20.;
+/// The height of a title under a poster in a grid.
+pub const CAPTION: f32 = 8. + TITLE_LINE * 2.;
 
 /// How long the pointer rests on a title before its page is made ready.
 const REST: Duration = Duration::from_millis(100);
@@ -206,7 +208,7 @@ impl Posters {
                         .truncate()
                         .text_size(px(12.))
                         .font_weight(gpui::FontWeight::NORMAL)
-                        .text_color(theme::amber_400())
+                        .text_color(theme::warning_400())
                         .child("Using saved details · source unavailable"),
                 )
             });
@@ -227,14 +229,24 @@ impl Posters {
                 fraction,
                 resumable,
             ))
-            .child(
-                div()
-                    .mt(px(8.))
-                    .h(px(TITLE_LINE * title_lines as f32))
-                    .flex()
-                    .child(title)
-                    .child(dots.mt(px(-4.))),
-            )
+            .map(|card| {
+                if !preferences::poster_titles() {
+                    return card.relative().child(
+                        dots.absolute()
+                            .right(px(8.))
+                            .bottom(px(8.))
+                            .group_hover("poster", |dots| dots.bg(alpha(theme::zinc_950(), 0.8))),
+                    );
+                }
+                card.child(
+                    div()
+                        .mt(px(8.))
+                        .h(px(TITLE_LINE * title_lines as f32))
+                        .flex()
+                        .child(title)
+                        .child(dots.mt(px(-4.))),
+                )
+            })
     }
 
     /// Titles in rows, and the height they take. `view` is the part on screen,
@@ -247,24 +259,29 @@ impl Posters {
         view: Range<f32>,
         cx: &mut Context<Self>,
     ) -> (Div, f32) {
-        lay_out(items.len(), 0., width, view, |index, width| {
+        let caption = if preferences::poster_titles() {
+            CAPTION
+        } else {
+            0.
+        };
+        lay_out(items.len(), caption, width, view, |index, width| {
             self.card(index, &items[index], place, width, cx)
         })
     }
 }
 
 /// Places posters in rows, for `Posters::grid` and for pages with posters of
-/// their own. `extra` is the height of what is below the two title lines.
+/// their own. `caption` is the height of what is below a poster.
 pub fn lay_out(
     count: usize,
-    extra: f32,
+    caption: f32,
     width: f32,
     view: Range<f32>,
     mut card: impl FnMut(usize, f32) -> Stateful<Div>,
 ) -> (Div, f32) {
     let columns = poster_columns(width);
     let poster_width = (width - GAP * (columns - 1) as f32) / columns as f32;
-    let row_height = poster_width * 1.5 + 8. + TITLE_LINE * 2. + extra + ROW_GAP;
+    let row_height = poster_width * 1.5 + caption + ROW_GAP;
     let rows = count.div_ceil(columns);
     let height = (rows as f32 * row_height - ROW_GAP).max(0.);
     // One more on each side, for Tab to go to.
