@@ -70,6 +70,16 @@ describe("a locked profile", () => {
     expect(host.textContent).not.toBe("open")
   })
 
+  it("stays locked when the answer comes after switching away and back", async () => {
+    let answer = () => {}
+    vi.mocked(api).mockReturnValueOnce(new Promise<void>((resolve) => (answer = resolve)))
+    render(<Gate key="first" profile={adult} />)
+    await type("PIN for Alex", "1234")
+    render(<Gate key="again" profile={adult} />)
+    await act(async () => answer())
+    expect(host.textContent).not.toBe("open")
+  })
+
   it("never stores the PIN", async () => {
     render(<Gate profile={adult} />)
     vi.mocked(api).mockResolvedValueOnce(undefined)

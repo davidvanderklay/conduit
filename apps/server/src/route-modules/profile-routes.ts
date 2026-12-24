@@ -217,7 +217,9 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       const [existing] = await db.select().from(profiles).where(eq(profiles.id, profileId))
       const household = await loadHousehold(db, existing!.householdId)
       // Either way changes the lock: the parental PIN leaves kids profiles open.
-      if (body.isKids !== undefined && body.isKids !== existing!.isKids) {
+      // A PIN is checked even when nothing changes, because the app that sent it opens the profile.
+      const changesKids = body.isKids !== undefined && body.isKids !== existing!.isKids
+      if (changesKids || body.currentPin !== undefined) {
         await authorizeParent(db, user, household, body)
       }
 

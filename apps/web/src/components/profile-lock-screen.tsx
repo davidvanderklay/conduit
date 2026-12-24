@@ -1,5 +1,5 @@
 import { Lock } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { apiErrorMessage, type Profile } from "../lib/api"
 import { markUnlocked, unlockProfile, type PinProof } from "../lib/profile-lock"
 import { PIN_LENGTH, PinInput } from "./pin-input"
@@ -24,13 +24,21 @@ export function ProfileLockScreen({
   const [forgot, setForgot] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
+  const shown = useRef(false)
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+    }
+  }, [])
 
   const open = async (proof: PinProof) => {
     setPending(true)
     setError("")
     try {
       await unlockProfile(profile.id, proof)
-      markUnlocked(profile)
+      // An answer that comes after switching away opens nothing.
+      if (shown.current) markUnlocked(profile)
     } catch (cause) {
       setError(apiErrorMessage(cause, "Could not open this profile"))
       setPin("")

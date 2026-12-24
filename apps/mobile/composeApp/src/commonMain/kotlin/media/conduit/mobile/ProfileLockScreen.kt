@@ -76,14 +76,23 @@ internal fun ProfileGate(
     account: AccountStatus.SignedIn,
     activeProfileId: String?,
     onSelect: (String) -> Unit,
+    /** Refreshes the account, since another device may have given the profile a PIN. */
+    onSwitched: () -> Unit,
     onSignOut: () -> Unit,
     onAuthenticationRequired: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val profiles = account.bootstrap.households.flatMap { it.profiles }
     val active = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
-    // Going back to a profile asks for its PIN again.
-    LaunchedEffect(active?.id) { active?.let { locks.leaveAllBut(it.id) } }
+    var shownId by remember { mutableStateOf(active?.id) }
+    LaunchedEffect(active?.id) {
+        // Going back to a profile asks for its PIN again.
+        active?.let { locks.leaveAllBut(it.id) }
+        if (shownId != active?.id) {
+            shownId = active?.id
+            onSwitched()
+        }
+    }
     if (active == null || !locks.isLocked(active)) return content()
     val model = remember(active, profiles, account.session) {
         ProfileLockModel(

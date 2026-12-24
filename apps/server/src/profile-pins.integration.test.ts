@@ -257,6 +257,8 @@ describe("the parental PIN", () => {
     expect((await create({ name: "New", isKids: true })).statusCode).toBe(201)
 
     expect((await patch(kids, { isKids: false, currentPin: "2222" })).statusCode).toBe(200)
+    // An app that has not heard of that change yet must not get in with any PIN.
+    expect((await patch(kids, { isKids: false, currentPin: "0000" })).statusCode).toBe(403)
     expect((await create({ name: "New", currentPin: "2222" })).statusCode).toBe(201)
     expect((await setParentalPin({ pin: null, currentPin: "2222" })).statusCode).toBe(200)
   })
