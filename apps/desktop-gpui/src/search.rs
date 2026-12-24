@@ -6,6 +6,7 @@ use crate::{
     meta::media_type_label,
     page::{self, PADDING},
     posters::{Place, Posters},
+    ratings,
     scrollbar::scrollbar,
     theme::{self, icon},
     zoom::px,
@@ -162,9 +163,14 @@ impl Search {
         });
     }
 
-    fn header(&self, cx: &App) -> Div {
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let count = self.posters.update(cx, |posters, cx| {
+            let sections = self.found.iter().flat_map(|found| &found.sections);
+            let shown = sections.map(|section| posters.shown(&section.items, cx).items.len());
+            shown.sum::<usize>()
+        });
         let description = match &self.found {
-            Some(found) if !self.busy => match found.titles.len() {
+            Some(_) if !self.busy => match count {
                 1 => "1 title from your add-ons".into(),
                 count => format!("{count} titles from your add-ons"),
             },
@@ -214,31 +220,46 @@ impl Search {
         }
         let width = page::width(&self.scroll, window, cx);
         let mut top = page::TOP + page::HEADER;
-        let sections = found.sections.iter().enumerate().map(|(index, section)| {
-            top += SECTION_TITLE;
-            let view = page::view(&self.scroll, top, window);
-            let (grid, height) = self.posters.update(cx, |posters, cx| {
-                posters.grid(&section.items, Place::Browse, width, view, cx)
+        let mut checking = false;
+        let sections = found
+            .sections
+            .iter()
+            .enumerate()
+            .filter_map(|(index, section)| {
+                let shown =
+                    (self.posters).update(cx, |posters, cx| posters.shown(&section.items, cx));
+                checking |= shown.checking;
+                if shown.items.is_empty() {
+                    return None;
+                }
+                top += SECTION_TITLE;
+                let view = page::view(&self.scroll, top, window);
+                let (grid, height) = self.posters.update(cx, |posters, cx| {
+                    posters.grid(&shown.items, Place::Browse, width, view, cx)
+                });
+                top += height + SECTION_GAP;
+                let title = div()
+                    .h(px(SECTION_TITLE))
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_weight(theme::SEMIBOLD)
+                    .child(section.title.clone())
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::NORMAL)
+                            .text_color(theme::zinc_400())
+                            .child(section.addon.clone()),
+                    );
+                Some(div().id(index).mb(px(SECTION_GAP)).child(title).child(grid))
             });
-            top += height + SECTION_GAP;
-            let title = div()
-                .h(px(SECTION_TITLE))
-                .flex()
-                .items_baseline()
-                .gap(px(8.))
-                .text_size(px(20.))
-                .line_height(px(28.))
-                .font_weight(theme::SEMIBOLD)
-                .child(section.title.clone())
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .text_color(theme::zinc_400())
-                        .child(section.addon.clone()),
-                );
-            div().id(index).mb(px(SECTION_GAP)).child(title).child(grid)
-        });
+        let sections: Vec<_> = sections.collect();
+        if sections.is_empty() {
+            return ratings::notice(checking);
+        }
         div().children(sections)
     }
 }

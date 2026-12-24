@@ -6,6 +6,7 @@ pub mod home;
 pub mod language;
 pub mod media;
 pub mod playback;
+pub mod ratings;
 mod resource;
 pub mod subtitle_sync;
 

@@ -11,6 +11,7 @@ import {
 } from "../lib/collections"
 import { loadCatalog, type CatalogItem } from "../lib/core"
 import { genreFilterOptions } from "../lib/discover"
+import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import {
   posterCaptionButtonClass,
   posterCaptionClass,
@@ -18,6 +19,8 @@ import {
   posterTitleClass,
 } from "../lib/poster-layout"
 import { trailerOf } from "../lib/trailers"
+import { RatingLimitNotice } from "./rating-limit"
+import { Button } from "./ui/button"
 import { Card } from "./ui/card"
 import { BrowsePosterMenu } from "./browse-poster-menu"
 import { PosterRating } from "./poster-rating"
@@ -34,6 +37,8 @@ export interface DiscoverSelection {
   catalogId?: string
   genre?: string
 }
+
+const MAX_EMPTY_PAGES = 3
 
 export function DiscoverView({
   profileId,
@@ -160,6 +165,15 @@ export function DiscoverView({
     () => deduplicate(results.data?.pages.flatMap((page) => page.items) ?? []),
     [results.data?.pages],
   )
+  const allowed = useAllowedTitles(items, catalogTitle)
+  // Stops looking on its own when several pages in a row had nothing for this profile.
+  const lastAllowed = allowed.items.at(-1)
+  const emptyPages = lastAllowed
+    ? [...(results.data?.pages ?? [])]
+        .reverse()
+        .findIndex((page) => page.items.includes(lastAllowed))
+    : (results.data?.pages.length ?? 0)
+  const paused = allowed.checking || (allowed.limited && emptyPages >= MAX_EMPTY_PAGES)
   const loadMoreRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -167,7 +181,7 @@ export function DiscoverView({
     if (!target || !results.hasNextPage) return
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting && !results.isFetchingNextPage) {
+        if (entry?.isIntersecting && !results.isFetchingNextPage && !paused) {
           void results.fetchNextPage()
         }
       },
@@ -175,7 +189,7 @@ export function DiscoverView({
     )
     observer.observe(target)
     return () => observer.disconnect()
-  }, [results.fetchNextPage, results.hasNextPage, results.isFetchingNextPage])
+  }, [results.fetchNextPage, results.hasNextPage, results.isFetchingNextPage, paused])
 
   return (
     <main className={pageClassName}>
@@ -239,8 +253,9 @@ export function DiscoverView({
         )}
         {items.length > 0 && (
           <>
+            {allowed.items.length === 0 && <RatingLimitNotice {...allowed} />}
             <VirtualPosterGrid
-              items={items}
+              items={allowed.items}
               itemKey={(item) => `${item.type}:${item.id}`}
               renderItem={(item) => (
                 <>
@@ -286,11 +301,16 @@ export function DiscoverView({
               )}
             />
             <div ref={loadMoreRef} className="flex min-h-28 items-center justify-center">
-              {results.isFetchingNextPage && (
+              {(results.isFetchingNextPage || (results.hasNextPage && allowed.checking)) && (
                 <span className="flex items-center gap-2 text-sm text-zinc-400">
                   <LoaderCircle className="animate-spin text-amber-400" size={18} />
-                  Loading more…
+                  {results.isFetchingNextPage ? "Loading more…" : "Checking age ratings…"}
                 </span>
+              )}
+              {results.hasNextPage && !results.isFetchingNextPage && paused && !allowed.checking && (
+                <Button variant="secondary" onClick={() => void results.fetchNextPage()}>
+                  Look further
+                </Button>
               )}
               {!results.hasNextPage && (
                 <span className="text-xs text-zinc-600">You’ve reached the end</span>

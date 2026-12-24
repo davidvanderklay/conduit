@@ -9,6 +9,7 @@ use crate::{
     library::{self, Key, Library},
     menu, preferences,
     queue::{self, Queue, QueueItem},
+    ratings::Shown,
     theme::{self, alpha, icon},
     zoom::px,
 };
@@ -20,7 +21,7 @@ use gpui::{
     Anchor, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, SharedString, Stateful,
     Task, Window, div, prelude::*,
 };
-use std::{ops::Range, time::Duration};
+use std::{borrow::Borrow, ops::Range, time::Duration};
 
 pub const GAP: f32 = 12.;
 const ROW_GAP: f32 = 24.;
@@ -90,6 +91,21 @@ impl Posters {
 
     pub fn queue(&self) -> Entity<Queue> {
         self.queue.clone()
+    }
+
+    /// The titles that the profile may see.
+    pub fn shown<'a>(
+        &self,
+        items: &'a [CatalogItem],
+        cx: &mut Context<Self>,
+    ) -> Shown<&'a CatalogItem> {
+        self.library.update(cx, |library, cx| {
+            library.shown(items, |item| library::key(item), cx)
+        })
+    }
+
+    pub fn is_limited(&self, cx: &App) -> bool {
+        self.library.read(cx).is_limited()
     }
 
     /// Loads a title's details and pictures while the pointer rests on it, so
@@ -273,9 +289,9 @@ impl Posters {
 
     /// Titles in rows, and the height they take. `view` is the part on screen,
     /// measured from the top of the grid. Only the posters in it are built.
-    pub fn grid(
+    pub fn grid<T: Borrow<CatalogItem>>(
         &self,
-        items: &[CatalogItem],
+        items: &[T],
         place: Place,
         width: f32,
         view: Range<f32>,
@@ -287,7 +303,7 @@ impl Posters {
             0.
         };
         lay_out(items.len(), caption, width, view, |index, width| {
-            self.card(index, &items[index], place, width, cx)
+            self.card(index, items[index].borrow(), place, width, cx)
         })
     }
 }

@@ -8,8 +8,9 @@ use crate::{
     images::artwork,
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
-    pin, preferences,
+    pin, preferences, ratings,
     scrollbar::scrollbar,
+    settings::labeled,
     store,
     theme::{self, alpha, icon},
     zoom::{px, units},
@@ -702,6 +703,9 @@ pub struct CreateProfile {
     profiles: Vec<Profile>,
     name: Entity<TextField>,
     is_kids: bool,
+    limit: Option<u8>,
+    /// Whether the server can limit what profiles see.
+    can_limit: bool,
     /// Whether the household has a parental PIN.
     guarded: bool,
     parental_pin: Entity<TextField>,
@@ -729,6 +733,8 @@ impl CreateProfile {
             profiles,
             name,
             is_kids: false,
+            limit: None,
+            can_limit: open.rating_limit.is_some(),
             guarded: open.parental_pin == Some(true),
             parental_pin: pin::field("Parental PIN", cx),
             addons: Some(Choice {
@@ -755,14 +761,9 @@ impl CreateProfile {
         }
     }
 
-    /// Only a kids profile can be added without the parental PIN.
-    fn needs_pin(&self) -> bool {
-        self.guarded && !self.is_kids
-    }
-
     fn is_ready(&self, cx: &App) -> bool {
         let named = !self.name.read(cx).text().trim().is_empty();
-        let proven = !self.needs_pin() || pin::is_complete(&self.parental_pin, cx);
+        let proven = !self.guarded || pin::is_complete(&self.parental_pin, cx);
         !self.pending && named && proven
     }
 
@@ -781,8 +782,10 @@ impl CreateProfile {
         cx.emit(CreateEvent::Create(ProfileValues {
             name,
             is_kids: self.is_kids,
+            rating_limit: ratings::changed_limit(self.is_kids, self.limit, None)
+                .filter(|_| self.can_limit),
             current_pin: self
-                .needs_pin()
+                .guarded
                 .then(|| self.parental_pin.read(cx).text().to_owned()),
             avatar_color,
             avatar_url,
@@ -847,12 +850,34 @@ impl CreateProfile {
                     .cursor_pointer()
                     .on_press(cx.listener(|this, _, _, cx| {
                         this.is_kids = !this.is_kids;
+                        this.limit = ratings::limit_for_kids(this.is_kids);
                         cx.notify();
                     }))
                     .child(kids)
                     .child(theme::switch(self.is_kids)),
             )
-            .when(self.needs_pin(), |options| {
+            .child(
+                option("limit")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(labeled(
+                        "Age limit",
+                        ratings::limit_description(self.can_limit),
+                        4.,
+                    ))
+                    .children(self.can_limit.then(|| {
+                        let this = cx.weak_entity();
+                        ratings::limit_select(self.limit, self.is_kids, move |limit, _, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.limit = limit;
+                                cx.notify();
+                            });
+                        })
+                    })),
+            )
+            .when(self.guarded, |options| {
                 options.child(self.parental_pin.clone())
             })
             .child(option("add-ons").child(addons))

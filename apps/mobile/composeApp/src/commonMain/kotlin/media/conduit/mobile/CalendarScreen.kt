@@ -29,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.ConduitApi
+import media.conduit.mobile.account.LibraryItemSummary
 import media.conduit.mobile.account.ProfileSnapshot
 
 private val CalendarMonthNames = listOf(
@@ -59,17 +60,18 @@ internal fun MobileCalendarScreen(
     var month by remember(snapshot?.profileId) { mutableStateOf(today.calendarMonth) }
     var selectedDay by remember(snapshot?.profileId) { mutableStateOf(today.day) }
     val metadataCache = rememberWatchMetadataCache(api, snapshot?.addons.orEmpty())
+    val library = rememberAllowed(snapshot?.library.orEmpty(), LibraryItemSummary::rated).items
     val metadataKey = buildString {
-        snapshot?.library.orEmpty().forEach { append("${it.type}:${it.id}:${it.updatedAt}|") }
+        library.forEach { append("${it.type}:${it.id}:${it.updatedAt}|") }
         snapshot?.addons.orEmpty().forEach { append("${it.id}:${it.enabled}|") }
     }
     var preparedMetadataKey by remember(snapshot?.profileId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(active, metadataKey, metadataCache, snapshot?.profileId) {
         if (!active) return@LaunchedEffect
-        val current = snapshot ?: return@LaunchedEffect
+        if (snapshot == null) return@LaunchedEffect
         coroutineScope {
-            current.library.forEach { saved ->
+            library.forEach { saved ->
                 launch { metadataCache.load(saved.asCatalogItem(), includeMovies = true) }
             }
         }
@@ -81,7 +83,7 @@ internal fun MobileCalendarScreen(
         emptyList()
     } else {
         buildMobileCalendarReleases(
-            snapshot.library.mapNotNull { saved ->
+            library.mapNotNull { saved ->
                 metadataCache.metadataFor(saved.asCatalogItem())?.let { saved to it }
             },
         )

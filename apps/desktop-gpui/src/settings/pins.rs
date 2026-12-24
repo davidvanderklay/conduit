@@ -189,8 +189,8 @@ impl PinSettings {
             Owner::Household => (
                 "parental-pin",
                 "Parental PIN".into(),
-                "Opens every profile and locks the ones that are not for kids. Changing whether \
-                 a profile is for kids takes it too.",
+                "Opens every profile, and locks those that are not for kids and have no age \
+                 limit. Adding a profile or changing its limit takes it too.",
             ),
         };
         let exists = self.exists(owner);

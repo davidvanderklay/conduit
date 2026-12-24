@@ -1012,6 +1012,14 @@ private fun AppShell(
     }
     val titles = rememberTitlePreloader(api, profileSync.snapshot?.addons.orEmpty())
     var queueManagerOpen by remember(activeProfile?.id) { mutableStateOf(false) }
+    val maxAge = activeProfile?.ratingLimit?.takeIf { account.bootstrap.canLimitRatings() }
+    val ageLimit = remember(syncRepository, endpoint.baseUrl, account.session.token, activeProfile?.id, maxAge) {
+        if (maxAge == null) return@remember null
+        AgeLimit(maxAge, syncRepository.cachedAgeLimit(activeProfile.id), { syncRepository.saveAgeLimit(activeProfile.id, it) }) {
+            api.certifications(endpoint.baseUrl, account.session.token, it)
+        }
+    }
+    LaunchedEffect(ageLimit, profileSync.lastSyncedAt) { ageLimit?.run { retries++ } }
     suspend fun synchronizeProfileData(profileId: String, fullResync: Boolean = false): ProfileSyncState {
         val progress = try {
             progressOutbox.flush(endpoint.baseUrl, account.session.token, accountId)
@@ -1129,7 +1137,7 @@ private fun AppShell(
         selectedMediaReturnsToOrigin = false
         selectedMediaOpenMode = MediaOpenMode.Details
     }
-    CompositionLocalProvider(LocalWatchParty provides watchParty, LocalTitlePreloader provides titles) {
+    CompositionLocalProvider(LocalWatchParty provides watchParty, LocalTitlePreloader provides titles, LocalAgeLimit provides ageLimit) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
         // A rotated phone can be wider than 720dp while still having very little
         // vertical room. Treat only genuinely large windows as the expanded
@@ -1373,7 +1381,7 @@ private fun AppShell(
                     details = {
                         selectedMedia?.let { media ->
                             key(MediaDetailsInstanceKey(media.type, media.id, selectedVideoId, selectedMediaOpenMode)) {
-                                MediaDetailsScreen(
+                                AgeGate(media, playbackSession, closeSelectedMedia) { MediaDetailsScreen(
                                     item = media,
                                     initialVideoId = selectedVideoId,
                                     returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
@@ -1395,7 +1403,7 @@ private fun AppShell(
                                     onReturnToPlayer = restorePlayer,
                                     onBack = closeSelectedMedia,
                                     playbackSession = playbackSession,
-                                )
+                                ) }
                             }
                         }
                     },
@@ -1819,7 +1827,7 @@ private fun DestinationContent(
             key(title) {
                 // The empty pointer input keeps taps from reaching the page below while it is still there.
                 Box(with(fade) { Modifier.zIndex(1f).fillMaxSize().pointerInput(Unit) {}.leaving(background) }) {
-                    MediaDetailsScreen(
+                    AgeGate(selectedMedia, playbackSession, onCloseMedia) { MediaDetailsScreen(
                         item = selectedMedia,
                         initialVideoId = selectedVideoId,
                         returnToHomeOnStreamBack = selectedMediaReturnsToOrigin,
@@ -1843,7 +1851,7 @@ private fun DestinationContent(
                         onInteractiveBack = onInteractiveCloseMedia,
                         onBackCancelled = onCancelInteractiveCloseMedia,
                         playbackSession = playbackSession,
-                    )
+                    ) }
                 }
             }
         }
@@ -1874,6 +1882,7 @@ private fun BoxScope.PlaybackSessionHost(
     val miniplayerOnBack = preferences.miniplayerOnBack && tv == null
     val engineBridge = remember { PlayerEngineBridge() }
     val request = session.request ?: return
+    CloseWhenRefused(request.identity, controller)
     val upNext = playbackUpNext(request, snapshot?.queue.orEmpty())
     SideEffect {
         controller.updateQueuedNext(request.identity, upNext?.queuedItem)

@@ -201,7 +201,10 @@ internal fun rememberVisibleContinueWatching(
         delay(1_000L)
         current?.let { cache.keepPictures(it) }
     }
-    return remember(current) { current?.filter { it.presentation.kind != ContinueWatchingKind.Completed } }
+    val allowed = rememberAllowed(current.orEmpty()) { it.progress.rated() }.items
+    return remember(current, allowed) {
+        if (current == null) null else allowed.filter { it.presentation.kind != ContinueWatchingKind.Completed }
+    }
 }
 
 /** [posterWatches] for the titles a screen shows, worked out off the UI thread once per data change. */

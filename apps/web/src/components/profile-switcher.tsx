@@ -16,8 +16,10 @@ import type { AddonChoice } from "../lib/addon-sharing"
 import { apiErrorMessage, type Profile } from "../lib/api"
 import { KIDS_DESCRIPTION } from "../lib/profile-lock"
 import { cn } from "../lib/utils"
+import { canLimitRatings, ratingLimitFields } from "../lib/ratings"
 import { AddonSourceRow } from "./addon-source"
 import { ParentalPinField } from "./pin-input"
+import { RatingLimitField, limitForKids } from "./rating-limit"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import { SwitchIndicator } from "./ui/switch"
@@ -27,6 +29,7 @@ export function ProfileSwitcher({
   householdProfiles = profiles,
   activeProfile,
   hasParentalPin,
+  tmdbEnabled,
   onSelect,
   onCreate,
   userName = "",
@@ -38,6 +41,7 @@ export function ProfileSwitcher({
   householdProfiles?: Profile[]
   activeProfile: Profile
   hasParentalPin?: boolean
+  tmdbEnabled?: boolean
   onSelect: (profileId: string) => void
   onCreate?: (values: CreateProfileValues) => Promise<void>
   userName?: string
@@ -200,6 +204,7 @@ export function ProfileSwitcher({
           profiles={householdProfiles}
           sourceProfile={activeProfile}
           hasParentalPin={hasParentalPin}
+          canLimit={canLimitRatings(activeProfile, tmdbEnabled)}
           onClose={() => {
             setCreating(false)
             trigger.current?.focus()
@@ -215,19 +220,21 @@ function CreateProfileDialog({
   profiles,
   sourceProfile,
   hasParentalPin,
+  canLimit,
   onClose,
   onCreate,
 }: {
   profiles: Profile[]
   sourceProfile: Profile
   hasParentalPin?: boolean
+  canLimit: boolean
   onClose: () => void
   onCreate: (values: CreateProfileValues) => Promise<void>
 }) {
   const [name, setName] = useState("")
   const [isKids, setIsKids] = useState(false)
+  const [limit, setLimit] = useState<number | null>(null)
   const [parentalPin, setParentalPin] = useState("")
-  const needsPin = Boolean(hasParentalPin) && !isKids
   const [addons, setAddons] = useState<AddonChoice>({ action: "merge", sourceId: sourceProfile.id })
   const [avatarColor, setAvatarColor] = useState(PROFILE_COLORS[0]!)
   const [avatarUrl, setAvatarUrl] = useState("")
@@ -251,7 +258,8 @@ function CreateProfileDialog({
       await onCreate({
         name: name.trim(),
         isKids,
-        ...(needsPin ? { currentPin: parentalPin } : {}),
+        ...(canLimit ? ratingLimitFields({ isKids, limit }) : {}),
+        ...(hasParentalPin ? { currentPin: parentalPin } : {}),
         addons,
         avatarColor: avatarMode === "color" ? avatarColor : null,
         avatarUrl: avatarMode === "image" ? avatarUrl.trim() || null : null,
@@ -325,9 +333,20 @@ function CreateProfileDialog({
               title="Kids profile"
               description={KIDS_DESCRIPTION}
               checked={isKids}
-              onChange={setIsKids}
+              onChange={(next) => {
+                setIsKids(next)
+                setLimit(limitForKids(next))
+              }}
             />
-            {needsPin && <ParentalPinField value={parentalPin} onChange={setParentalPin} />}
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-4 py-3">
+              <RatingLimitField
+                value={limit}
+                isKids={isKids}
+                available={canLimit}
+                onChange={setLimit}
+              />
+            </div>
+            {hasParentalPin && <ParentalPinField value={parentalPin} onChange={setParentalPin} />}
             <AddonSourceRow
               className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
               target={null}
@@ -352,7 +371,7 @@ function CreateProfileDialog({
               Cancel
             </Button>
             <Button
-              disabled={pending || name.trim().length === 0 || (needsPin && parentalPin.length < 4)}
+              disabled={pending || name.trim().length === 0 || (hasParentalPin && parentalPin.length < 4)}
             >
               <Plus size={16} />
               {pending ? "Creating…" : "Create profile"}
@@ -496,7 +515,9 @@ export function ProfileColorPicker({
 export interface CreateProfileValues {
   name: string
   isKids: boolean
-  /** The parental PIN, when the household has one and the new profile is not for kids. */
+  /** Only on a server that can limit what profiles see. */
+  ratingLimit?: number | null
+  /** The parental PIN, when the household has one. */
   currentPin?: string
   addons: AddonChoice
   avatarColor: string | null

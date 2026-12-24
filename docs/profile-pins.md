@@ -5,17 +5,16 @@ are two kinds, both four digits and both optional:
 
 - A **profile PIN** is asked for when that profile opens.
 - The **parental PIN** belongs to the household. It opens every profile, and it
-  locks every profile that is not marked as a kids profile. With a parental PIN
-  set, it also takes that PIN to change whether a profile is for kids, to add a
-  profile that is not, or to change any PIN.
+  locks every profile that is not marked as a kids profile and has no
+  [age limit](age-limits.md). With a parental PIN set, it also takes that PIN to
+  add a profile, to change whether one is for kids, or to change an age limit or
+  any PIN.
 
 Set both in the profile editor, under **Settings**, on any client. An app asks
 for the PIN after it starts, after you switch to another profile and back, and
 after the PIN changes. On the web that means once per browser tab. An app that is
 already open may not notice a PIN set on another device until you switch profiles
 or start it again.
-
-The kids setting labels a profile. It does not hide any titles yet.
 
 ## Forgotten PIN
 
@@ -48,8 +47,8 @@ about the change until it reconnects.
 A PIN is a gate between people who share a signed-in app. It is not a second
 account password:
 
-- The server checks PINs, limits guesses, and refuses changes to PINs and kids
-  profiles without one. It stores only a slow salted hash and never sends it to
+- The server checks PINs, limits guesses, and refuses changes to PINs, kids
+  profiles, and age limits without one. It stores only a slow salted hash and never sends it to
   an app.
 - The server does not check the PIN on every request. Someone who can use the
   signed-in session outside the app, for example with the browser's developer

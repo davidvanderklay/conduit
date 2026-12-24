@@ -10,14 +10,18 @@ import {
   posterGridClass,
   posterTitleClass,
 } from "../lib/poster-layout"
+import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import { searchAddons, searchableCatalogs, type SearchResult } from "../lib/search"
 import { trailerOf } from "../lib/trailers"
 import { BrowsePosterMenu } from "./browse-poster-menu"
 import { PosterRating } from "./poster-rating"
 import { PosterWatchStatus } from "./poster-watch-status"
+import { RatingLimitNotice } from "./rating-limit"
 import { PageHeader, pageClassName } from "./ui/page"
 import { EmptyState } from "./ui/empty-state"
 import { mediaTypeLabel } from "../lib/catalog-title"
+
+const NO_RESULTS: SearchResult[] = []
 
 export function SearchView({
   profileId,
@@ -36,7 +40,9 @@ export function SearchView({
     enabled: query.length > 0 && capableCount > 0,
     queryFn: () => searchAddons(addons, query),
   })
-  const sections = useMemo(() => groupByPrimarySource(search.data?.results ?? []), [search.data])
+  const allowed = useAllowedTitles(search.data?.results ?? NO_RESULTS, catalogTitle)
+  const sections = useMemo(() => groupByPrimarySource(allowed.items), [allowed.items])
+  const hidesAll = allowed.items.length === 0 && Boolean(search.data?.results.length)
 
   return (
     <main className={pageClassName}>
@@ -44,7 +50,7 @@ export function SearchView({
         title={<>Results for “{query}”</>}
         description={
           search.data
-            ? `${search.data.results.length} ${search.data.results.length === 1 ? "title" : "titles"} from your add-ons`
+            ? `${allowed.items.length} ${allowed.items.length === 1 ? "title" : "titles"} from your add-ons`
             : "Searching your add-ons…"
         }
         actions={
@@ -74,7 +80,8 @@ export function SearchView({
         {search.isError && (
           <SearchMessage title="Search could not start" message={search.error.message} error />
         )}
-        {search.data && sections.length === 0 && (
+        {hidesAll && <RatingLimitNotice {...allowed} />}
+        {search.data && sections.length === 0 && !hidesAll && (
           <SearchMessage
             title={`No results for “${query}”`}
             message={

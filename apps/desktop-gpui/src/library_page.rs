@@ -107,8 +107,9 @@ fn arrange(
     page: usize,
     cx: &mut Context<Library>,
 ) -> Option<Vec<CatalogItem>> {
-    let items: Vec<_> = library
-        .items()?
+    let items = library.items()?.to_vec();
+    let items = library.shown(items, |item| item.key(), cx).items;
+    let items: Vec<_> = items
         .iter()
         .filter(|item| media_type.is_none_or(|kind| item.core.media_type == kind))
         .cloned()

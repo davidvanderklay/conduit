@@ -58,7 +58,9 @@ pub struct ContinueCard {
 /// looked up, because episode lists decide what comes next.
 pub fn cards(library: &Entity<Library>, cx: &mut App) -> Vec<ContinueCard> {
     library.update(cx, |library, cx| {
-        let candidates = library.candidates();
+        let candidates = library.candidates().to_vec();
+        let key = |row: &WatchProgress| library::key(&catalog_item(row));
+        let candidates = library.shown(candidates, key, cx).items;
         let progress: Vec<_> = candidates.iter().map(|item| item.core.clone()).collect();
         let grouped: Vec<_> = group_continue_watching(&progress)
             .into_iter()

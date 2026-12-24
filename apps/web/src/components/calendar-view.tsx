@@ -24,6 +24,7 @@ import {
 import { addonsForResource } from "../lib/addons"
 import { loadMeta, type CatalogItem, type MetaItem, type Video } from "../lib/core"
 import { useLibrary } from "../lib/library"
+import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import { episodeLabel, normalizeMetaItem } from "../lib/metadata"
 import { Card } from "./ui/card"
 import { PageHeader, pageClassName } from "./ui/page"
@@ -48,6 +49,8 @@ interface ResolvedLibraryItem {
   meta: MetaItem
 }
 
+const NO_ITEMS: LibraryItem[] = []
+
 export function CalendarView({
   profileId,
   addons,
@@ -60,17 +63,18 @@ export function CalendarView({
   const [month, setMonth] = useState<CalendarMonth>(() => monthFor(new Date()))
   const currentMonth = monthFor(new Date())
   const library = useLibrary(profileId)
+  const { items } = useAllowedTitles(library.data?.items ?? NO_ITEMS, catalogTitle)
   const metadata = useQuery({
     queryKey: [
       "calendar-metadata",
       profileId,
-      library.data?.items.map((item) => `${item.type}:${item.id}:${item.updatedAt}`),
+      items.map((item) => `${item.type}:${item.id}:${item.updatedAt}`),
       addons.map((addon) => [addon.id, addon.enabled]),
     ],
     enabled: Boolean(library.data),
     queryFn: async (): Promise<ResolvedLibraryItem[]> =>
       Promise.all(
-        (library.data?.items ?? []).map(async (saved) => ({
+        items.map(async (saved) => ({
           saved,
           meta: await resolveMetadata(addons, saved),
         })),

@@ -243,6 +243,8 @@ export const profiles = pgTable(
     avatarUrl: text("avatar_url"),
     homeRows: jsonb("home_rows").$type<HomeRowSetting[]>().notNull().default([]),
     collections: jsonb("collections").$type<MediaCollection[]>().notNull().default([]),
+    /** The oldest age a title may be rated for. Null follows the kids setting. */
+    ratingLimit: integer("rating_limit"),
     /** Never sent to clients. */
     pinHash: text("pin_hash"),
     pinUpdatedAt: timestamp("pin_updated_at", { withTimezone: true }),

@@ -9,6 +9,7 @@ use crate::{
     collections::Catalogs,
     meta::{Meta, Video, now_ms},
     queue::Queue,
+    ratings::{self, Ratings, Shown},
 };
 use conduit_core::{
     CatalogItem,
@@ -28,6 +29,8 @@ const AT_ONCE: usize = 6;
 const FRESH: Duration = Duration::from_secs(30 * 60);
 /// The same for a title that no add-on knew.
 const RETRY: Duration = Duration::from_secs(60);
+/// The same for a rating that the server could not check.
+const RATING_RETRY: Duration = Duration::from_secs(3);
 
 /// A title's type and id.
 pub type Key = (String, String);
@@ -71,6 +74,7 @@ pub struct Library {
     /// Titles in `wanted` or being looked up, and who waits for them.
     requested: HashMap<Key, Vec<oneshot::Sender<()>>>,
     lookups: usize,
+    ratings: Ratings,
 }
 
 impl Library {
@@ -88,6 +92,7 @@ impl Library {
     ) -> Self {
         let mut library = Self {
             api,
+            ratings: Ratings::new(&profile),
             profile,
             addons,
             queue,
@@ -117,6 +122,105 @@ impl Library {
         self.addons = addons;
         self.metas.retain(|_, known| known.meta.is_some());
         cx.notify();
+    }
+
+    /// Takes over a changed age limit.
+    pub fn set_profile(&mut self, profile: Arc<Profile>, cx: &mut Context<Self>) {
+        self.ratings.set_limit(&profile);
+        self.profile = profile;
+        cx.notify();
+    }
+
+    /// Whether the profile has an age limit.
+    pub fn is_limited(&self) -> bool {
+        self.ratings.is_limited()
+    }
+
+    /// Leaves out what the profile may not see. Titles stay out until their rating is known, which
+    /// is looked up here.
+    pub fn shown<T>(
+        &mut self,
+        items: impl IntoIterator<Item = T>,
+        key: impl Fn(&T) -> Key,
+        cx: &mut Context<Self>,
+    ) -> Shown<T> {
+        let items = items.into_iter();
+        if !self.is_limited() {
+            return Shown {
+                items: items.collect(),
+                checking: false,
+            };
+        }
+        let items: Vec<_> = items.map(|item| (key(&item), item)).collect();
+        let missing = self.ratings.missing(items.iter().map(|(key, _)| key));
+        for asked in missing.chunks(ratings::AT_ONCE) {
+            self.ask_ratings(asked.to_vec(), cx);
+        }
+        let checking = items.iter().any(|(key, _)| self.ratings.is_asking(key));
+        let items = items.into_iter();
+        let allowed = items.filter(|(key, _)| self.ratings.allows(key));
+        Shown {
+            items: allowed.map(|(_, item)| item).collect(),
+            checking,
+        }
+    }
+
+    fn ask_ratings(&self, asked: Vec<Key>, cx: &mut Context<Self>) {
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let answer = api.certifications(&asked).await.unwrap_or_else(|error| {
+                eprintln!("could not check age ratings: {error:#}");
+                Vec::new()
+            });
+            let failed = this.update(cx, |this, cx| {
+                cx.notify();
+                this.ratings.answered(&asked, answer)
+            });
+            let Ok(failed) = failed else { return };
+            if failed.is_empty() {
+                return;
+            }
+            cx.background_executor().timer(RATING_RETRY).await;
+            // The pages that still show them ask again.
+            let _ = this.update(cx, |this, cx| {
+                this.ratings.retry(&failed);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the profile may open a title, or why not.
+    pub fn may_open(
+        &mut self,
+        item: &CatalogItem,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        let (key, name) = (key(item), item.name.clone());
+        let verdict = move |ratings: &Ratings| {
+            if ratings.allows(&key) {
+                Ok(())
+            } else if ratings.is_unknown(&key) {
+                Err("The age rating could not be checked. Try again in a moment.".into())
+            } else {
+                Err(format!(
+                    "{name} is above this profile's age limit, or its rating is not known."
+                ))
+            }
+        };
+        if !self.ratings.is_unknown(&self::key(item)) {
+            return Task::ready(verdict(&self.ratings));
+        }
+        let (api, asked) = (self.api.clone(), vec![self::key(item)]);
+        cx.spawn(async move |this, cx| {
+            let answer = api.certifications(&asked).await.unwrap_or_default();
+            let verdict = this.update(cx, |this, cx| {
+                this.ratings.answered(&asked, answer);
+                cx.notify();
+                verdict(&this.ratings)
+            });
+            verdict.unwrap_or_else(|error| Err(error.to_string()))
+        })
     }
 
     /// Whether the server keeps collections.
@@ -155,6 +259,7 @@ impl Library {
     /// Asks the server again. Resolves when it has answered.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> Task<()> {
         self.refreshes += 1;
+        self.ratings.try_again();
         let (refresh, changes) = (self.refreshes, self.changes);
         let (api, profile) = (self.api.clone(), self.profile.clone());
         cx.spawn(async move |this, cx| {

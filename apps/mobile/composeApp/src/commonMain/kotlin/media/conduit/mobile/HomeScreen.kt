@@ -109,11 +109,14 @@ internal fun HomeScreen(
     }
 
     val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)
-    val visibleCatalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
+    val catalogs = remember(result) { result?.catalogs.orEmpty().filter { it.items.isNotEmpty() } }
+    val allowed = rememberAllowedRows(catalogs, CHECKED_PER_HOME_ROW)
+    val visibleCatalogs = allowed.items
     val posterWatches = rememberPosterWatches(
         remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,
     )
-    val hero = rememberHeroTitle(visibleCatalogs, active)
+    // A changed age limit may rule out the title on screen.
+    val hero = key(LocalAgeLimit.current) { rememberHeroTitle(visibleCatalogs, active) }
     KeepHomeAtTop(
         listState,
         rowKeys = listOf(hero != null, sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
@@ -164,7 +167,7 @@ internal fun HomeScreen(
                 }
             }
         }
-        if (loading && visibleCatalogs.isEmpty()) {
+        if (visibleCatalogs.isEmpty() && (loading || allowed.checking)) {
             item(key = "loading") { CatalogSkeleton() }
         }
         catalogError?.let { message ->
@@ -211,7 +214,9 @@ internal fun HomeScreen(
         // Only once every row has answered and Continue Watching is known to be empty.
         if (!loading && sync.snapshot != null && result != null && continueWatching?.isEmpty() == true && visibleCatalogs.isEmpty()) {
             item(key = "empty") {
-                ElevatedCard(Modifier.padding(horizontal = PageGutter)) {
+                if (catalogs.isNotEmpty()) {
+                    if (!allowed.checking) Text(allowed.notice, Modifier.padding(horizontal = PageGutter), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else ElevatedCard(Modifier.padding(horizontal = PageGutter)) {
                     Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Your home is ready", style = MaterialTheme.typography.titleLarge)
                         Text(

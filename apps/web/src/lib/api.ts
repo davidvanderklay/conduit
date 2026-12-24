@@ -15,6 +15,8 @@ export interface Profile {
   homeRows?: HomeRowSetting[]
   /** Missing on servers from before collections. */
   collections?: MediaCollection[]
+  /** The oldest age it may see titles for, or null for all. Missing on servers without limits. */
+  ratingLimit?: number | null
   /** Missing on servers without PINs. */
   hasPin?: boolean
   /** Set when a PIN is needed to open the profile. Changes whenever that PIN does. */

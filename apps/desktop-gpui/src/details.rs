@@ -334,7 +334,7 @@ impl Details {
     }
 
     /// This title with the pictures and name its details have.
-    fn item(&self) -> CatalogItem {
+    pub fn item(&self) -> CatalogItem {
         let mut item = self.open.item.clone();
         if let Some(meta) = &self.meta {
             item.name = meta.name.clone();

@@ -48,6 +48,7 @@ mod profiles;
 mod prompt;
 mod queue;
 mod queue_panel;
+mod ratings;
 mod scrollbar;
 mod search;
 mod select;
@@ -139,6 +140,8 @@ struct Conduit {
     party_dialog: Option<(Entity<PartyDialog>, Option<FocusHandle>)>,
     /// Opens a profile. Replacing it cancels the previous one.
     connecting: Task<()>,
+    /// Opens a title once its age rating is known. Replacing it cancels the previous one.
+    opening: Task<()>,
     /// The profile that was just added here, which opens without its PIN.
     added: Option<String>,
     /// Home and Discover show add-ons or rows that have changed since.
@@ -247,6 +250,7 @@ impl Conduit {
             add_to_collection: None,
             party_dialog: None,
             connecting: Task::ready(()),
+            opening: Task::ready(()),
             added: None,
             outdated: false,
             hovered: None,
@@ -261,7 +265,7 @@ impl Conduit {
                 account
                     .library
                     .update(cx, |library, cx| library.refresh(cx).detach());
-                this.reload_collections(cx);
+                this.reload_profile(window, cx);
             }
         })
         .detach();
@@ -367,6 +371,7 @@ impl Conduit {
             }
         })
         .detach();
+        self.opening = Task::ready(());
         self.details = None;
         self.queue_panel = None;
         self.profile_menu = None;
@@ -510,32 +515,43 @@ impl Conduit {
         });
     }
 
-    /// Another device may have changed them.
-    fn reload_collections(&self, cx: &mut Context<Self>) {
+    /// Another device may have changed its collections or age limit.
+    fn reload_profile(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Page::Home(_, account) = &self.page else {
             return;
         };
         let (api, before) = (account.api.clone(), account.profile.clone());
-        cx.spawn(async move |this, cx| {
+        let accounts_before = account.accounts.clone();
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(accounts) = api.accounts().await else {
                 return;
             };
-            let mut profiles = accounts.profiles.into_iter();
+            let mut profiles = accounts.profiles.iter().cloned();
             let Some(profile) = profiles.find(|profile| profile.id == before.id) else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 // A change made here in the meantime is newer.
                 let Page::Home(_, account) = &this.page else {
                     return;
                 };
                 let same = account.profile.id == before.id
                     && account.profile.collections == before.collections;
-                if let Some(collections) = profile.collections
+                if let Some(collections) = profile.collections.clone()
                     && same
                     && before.collections.as_ref() != Some(&collections)
                 {
                     this.set_collections(collections, cx);
+                }
+                let Page::Home(_, account) = &this.page else {
+                    return;
+                };
+                if Arc::ptr_eq(&account.accounts, &accounts_before)
+                    && account.profile.collections == profile.collections
+                    && before.rating_limit != profile.rating_limit
+                {
+                    this.set_accounts(Arc::new(accounts), cx);
+                    this.recheck_details(window, cx);
                 }
             });
         })
@@ -637,6 +653,7 @@ impl Conduit {
             party,
         };
         self.page = Page::Home(home, account);
+        self.opening = Task::ready(());
         self.outdated = false;
         self.profile_menu = None;
         self.create_profile = None;
@@ -686,6 +703,8 @@ impl Conduit {
         self.outdated |= account.profile.collections != profile.collections;
         account.profile = Arc::new(profile.clone());
         account.accounts = accounts;
+        let (library, profile) = (account.library.clone(), account.profile.clone());
+        library.update(cx, |library, cx| library.set_profile(profile, cx));
         cx.notify();
     }
 
@@ -850,7 +869,7 @@ impl Conduit {
                 Section::Settings(page)
             }
             _ => {
-                home.update(cx, |home, _| home.opened());
+                home.update(cx, |home, cx| home.opened(cx));
                 Section::Home
             }
         };
@@ -897,7 +916,65 @@ impl Conduit {
         cx.notify();
     }
 
+    /// Every title opens and plays through here, so this is where an age limit holds.
     fn show_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        if !account.library.read(cx).is_limited() {
+            return self.open_details(open, window, cx);
+        }
+        let library = account.library.clone();
+        let check = library.update(cx, |library, cx| library.may_open(&open.item, cx));
+        self.opening = cx.spawn_in(window, async move |this, cx| {
+            let verdict = check.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match verdict {
+                    Ok(()) => this.open_details(open, window, cx),
+                    Err(reason) => {
+                        // The player waits for the title that does not come.
+                        this.refuse(reason, window, cx);
+                        // This may have replaced the check of the title below.
+                        this.recheck_details(window, cx);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Closes the open title if a changed age limit rules it out.
+    fn recheck_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Page::Home(_, account), Some(details)) = (&self.page, self.details.clone()) else {
+            return;
+        };
+        if !account.library.read(cx).is_limited() {
+            return;
+        }
+        let item = details.read(cx).item();
+        let library = account.library.clone();
+        let check = library.update(cx, |library, cx| library.may_open(&item, cx));
+        self.opening = cx.spawn_in(window, async move |this, cx| {
+            if let Err(reason) = check.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.details = None;
+                    this.refuse(reason, window, cx);
+                });
+            }
+        });
+    }
+
+    fn refuse(&mut self, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = self.player.clone() {
+            player.update(cx, |player, cx| player.close(window, cx));
+        }
+        if let Page::Home(_, account) = &self.page {
+            let queue = account.queue.clone();
+            queue.update(cx, |queue, cx| queue.show_notice(reason, cx));
+        }
+        cx.notify();
+    }
+
+    fn open_details(&mut self, open: OpenTitle, window: &mut Window, cx: &mut Context<Self>) {
         let Page::Home(_, account) = &self.page else {
             return;
         };

@@ -6,7 +6,7 @@
 
 use crate::{
     collections::Collection,
-    library,
+    library::{self, Key},
     meta::{Meta, normalize_meta},
     party::{Joined, Media, Summary, Ticket},
     pin::Proof,
@@ -145,6 +145,10 @@ pub struct Profile {
     pub home_rows: Vec<HomeRowSetting>,
     /// `None` on servers without collections.
     pub collections: Option<Vec<Collection>>,
+    /// The oldest age it may see titles for. The outer one is empty when the server cannot limit
+    /// profiles, because it is too old or has no TMDB.
+    #[serde(default, deserialize_with = "present")]
+    pub rating_limit: Option<Option<u8>>,
     #[serde(default)]
     pub has_pin: bool,
     /// Set when opening the profile takes a PIN.
@@ -156,7 +160,9 @@ pub struct Profile {
 }
 
 /// Tells `null` from a missing value.
-fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(value).map(Some)
 }
 
@@ -314,13 +320,26 @@ pub struct MigrationSnapshot {
     pub warnings: Vec<String>,
 }
 
+/// The age rating of a title.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Certification {
+    #[serde(rename = "type")]
+    pub media_type: String,
+    pub id: String,
+    /// Such as "PG-13". `None` when TMDB has none.
+    pub rating: Option<String>,
+}
+
 /// What a profile is created with.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileValues {
     pub name: String,
     pub is_kids: bool,
-    /// The parental PIN, which a profile that is not for kids needs once there is one.
+    /// The outer one is empty when there is nothing to change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating_limit: Option<Option<u8>>,
+    /// The parental PIN, once there is one.
     pub current_pin: Option<String>,
     pub avatar_color: Option<String>,
     pub avatar_url: Option<String>,
@@ -615,6 +634,7 @@ impl Api {
             household.profiles.into_iter().map(move |profile| Profile {
                 household: id.clone(),
                 parental_pin,
+                rating_limit: profile.rating_limit.filter(|_| bootstrap.tmdb),
                 ..profile
             })
         });
@@ -624,6 +644,22 @@ impl Api {
             tmdb_lists: bootstrap.tmdb_lists,
             profiles: profiles.collect(),
         })
+    }
+
+    /// The age ratings of titles. Leaves out those that the server could not check.
+    pub async fn certifications(&self, titles: &[Key]) -> Result<Vec<Certification>> {
+        #[derive(Deserialize)]
+        struct Answer {
+            certifications: Vec<Certification>,
+        }
+        let items = titles.iter();
+        let items = items.map(|(media_type, id)| json!({ "type": media_type, "id": id }));
+        let items: Vec<_> = items.collect();
+        let request = self.request(Method::POST, "/v1/metadata/certifications");
+        let answer: Answer = self
+            .receive(request.json(&json!({ "items": items })))
+            .await?;
+        Ok(answer.certifications)
     }
 
     /// The server's version. Only its owner may ask in a way that says so.

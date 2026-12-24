@@ -13,6 +13,7 @@ use crate::{
     page::{self, PADDING},
     posters::{GAP, OpenTitle, Place, Posters, Start, library_button, menu_button, poster_columns},
     preferences,
+    ratings::{self, Shown},
     scrollbar::{gutter, scrollbar},
     theme::{self, alpha, icon},
     zoom::{px, units},
@@ -100,7 +101,7 @@ impl Home {
             error: None,
             saving: Task::ready(()),
         };
-        home.pick_hero();
+        home.pick_hero(cx);
         for index in 0..home.rows.len() {
             home.load_row(index, cx);
         }
@@ -138,7 +139,7 @@ impl Home {
                     last.unwrap_or_default()
                 });
                 this.rows[index].items = Some(items);
-                this.pick_hero();
+                this.pick_hero(cx);
                 this.save(cx);
                 this.list.remeasure_items(index + 1..index + 2);
                 cx.notify();
@@ -173,24 +174,39 @@ impl Home {
         }
         // Its title may have come from a collection that is gone.
         self.hero = Hero::Waiting;
-        self.pick_hero();
+        self.pick_hero(cx);
         cx.notify();
     }
 
     /// Called when the viewer comes back to the page.
-    pub fn opened(&mut self) {
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.hero_day, hero::today()) != self.hero_day {
             self.hero = Hero::Waiting;
-            self.pick_hero();
+            self.pick_hero(cx);
         }
     }
 
-    fn pick_hero(&mut self) {
-        let mut rows = self.rows.iter().map(|row| row.items.as_deref());
+    fn pick_hero(&mut self, cx: &mut Context<Self>) {
+        // The age limit may have changed since.
+        if let Hero::Title(item) = &self.hero
+            && self
+                .shown_items(std::slice::from_ref(&**item), cx)
+                .items
+                .is_empty()
+        {
+            self.hero = Hero::Waiting;
+        }
         match &mut self.hero {
-            Hero::Waiting | Hero::Nothing => self.hero = Hero::pick(rows, self.hero_day),
+            Hero::Waiting | Hero::Nothing => {
+                let rows = self.rows.iter().map(|row| {
+                    let shown = self.shown_items(row.items.as_deref()?, cx);
+                    (!shown.checking).then_some(shown.items)
+                });
+                self.hero = Hero::pick(rows, self.hero_day);
+            }
             // The same title as its row knows it now.
             Hero::Title(shown) => {
+                let mut rows = self.rows.iter().map(|row| row.items.as_deref());
                 let same = |item: &&CatalogItem| {
                     item.background.is_some() && library::key(item) == library::key(shown)
                 };
@@ -226,7 +242,13 @@ impl Home {
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
         self.continue_cards = continuing::cards(&self.library, cx);
-        self.list.remeasure_items(0..1);
+        self.pick_hero(cx);
+        if self.library.read(cx).is_limited() {
+            // Rows come and go with the ratings of their titles.
+            self.list.remeasure();
+        } else {
+            self.list.remeasure_items(0..1);
+        }
         self.save(cx);
         cx.notify();
     }
@@ -301,12 +323,52 @@ impl Home {
         section("Continue Watching".into(), Some(all), cards)
     }
 
+    /// The titles of a row that the profile may see.
+    fn shown_items<'a>(
+        &self,
+        items: &'a [CatalogItem],
+        cx: &mut Context<Self>,
+    ) -> Shown<&'a CatalogItem> {
+        self.posters.update(cx, |posters, cx| {
+            let count = if posters.is_limited(cx) {
+                items.len().min(ratings::ROW)
+            } else {
+                items.len()
+            };
+            posters.shown(&items[..count], cx)
+        })
+    }
+
+    /// Whether every title is hidden from the profile, or still being checked.
+    fn hidden(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let limited = self.library.read(cx).is_limited();
+        if !limited || !self.continue_cards.is_empty() {
+            return None;
+        }
+        let mut checking = false;
+        let mut any = false;
+        for row in &self.rows {
+            let items = row.items.as_ref()?;
+            any |= !items.is_empty();
+            let shown = self.shown_items(items, cx);
+            if !shown.items.is_empty() {
+                return None;
+            }
+            checking |= shown.checking;
+        }
+        any.then(|| ratings::notice(checking))
+    }
+
     fn poster_row(&self, index: usize, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[index];
         let columns = poster_columns(width);
         let poster_width = (width - GAP * (columns - 1) as f32) / columns as f32;
         let poster_height = poster_width * 1.5;
-        let Some(items) = &row.items else {
+        let allowed = row.items.as_ref().map(|items| self.shown_items(items, cx));
+        let Some(items) = allowed
+            .filter(|allowed| !allowed.checking || !allowed.items.is_empty())
+            .map(|allowed| allowed.items)
+        else {
             // Holds the row's place while its catalog loads.
             let title = if self.measured.0 { 28. } else { 0. };
             let placeholder = div().h(px(poster_height + title));
@@ -319,7 +381,7 @@ impl Home {
         let shown = shown(&row.scroll, step, width, items.len());
         let posters: Vec<_> = self.posters.update(cx, |posters, cx| {
             let cards = shown.clone().map(|index| {
-                let card = posters.card(index, &items[index], Place::Home, poster_width, cx);
+                let card = posters.card(index, items[index], Place::Home, poster_width, cx);
                 card.flex_none().mr(px(GAP))
             });
             cards.collect()
@@ -367,12 +429,18 @@ impl Render for Home {
             ),
         );
         let error = self.library.read(cx).error().or(self.error.clone());
+        let hidden = self.hidden(cx);
         div()
             .size_full()
             .flex()
             .flex_col()
             .children(error.map(|error| page::error(error).mx(px(PADDING)).mt(px(16.))))
-            .child(scrollbar("home-scrollbar", &self.list, rows, window, cx).flex_1())
+            .map(|home| match hidden {
+                Some(notice) => home.child(notice),
+                None => {
+                    home.child(scrollbar("home-scrollbar", &self.list, rows, window, cx).flex_1())
+                }
+            })
     }
 }
 

@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD COLUMN "rating_limit" integer;

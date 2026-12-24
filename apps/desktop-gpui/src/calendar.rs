@@ -89,6 +89,7 @@ impl Calendar {
                 return (Vec::new(), true);
             };
             let items: Vec<_> = items.iter().map(|item| item.catalog_item()).collect();
+            let items = library.shown(items, key, cx).items;
             for item in &items {
                 library.want(item, cx);
             }

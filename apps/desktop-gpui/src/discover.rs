@@ -4,10 +4,12 @@ use crate::{
     answers,
     api::Profile,
     collections::{self, Catalogs, Cursor},
+    focus::Press as _,
     library::{self, Library},
     meta::media_type_label,
     page::{self, PADDING},
     posters::{Place, Posters},
+    ratings,
     scrollbar::scrollbar,
     select::{self, select},
     theme,
@@ -23,6 +25,8 @@ use std::collections::HashSet;
 /// More titles are fetched this far before the end.
 const AHEAD: f32 = 600.;
 const FOOTER: f32 = 112.;
+/// After this many pages in a row without a title for a limited profile, it has to ask for more.
+const EMPTY_PAGES: usize = 3;
 
 /// What a link on Home or on a title's page leads to.
 #[derive(Clone)]
@@ -57,6 +61,10 @@ pub struct Discover {
     cursor: Cursor,
     /// The catalog may have more.
     more: bool,
+    /// How many pages came, and how many of them had when the last title was found that the profile
+    /// may see.
+    pages: usize,
+    fruitful: (usize, usize),
     /// Replacing it cancels the previous request.
     loading: Option<Task<()>>,
     error: Option<SharedString>,
@@ -82,6 +90,8 @@ impl Discover {
             received: 0,
             cursor: Cursor::new(),
             more: false,
+            pages: 0,
+            fruitful: (0, 0),
             loading: None,
             error: None,
             scroll: ScrollHandle::new(),
@@ -154,6 +164,8 @@ impl Discover {
         self.received = 0;
         self.cursor.clear();
         self.more = !self.catalogs.is_empty();
+        self.pages = 0;
+        self.fruitful = (0, 0);
         self.loading = None;
         self.error = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -205,6 +217,7 @@ impl Discover {
                             source.remember(id, &items);
                         }
                         this.received += items.len();
+                        this.pages += 1;
                         // An add-on without pages sends the same titles again. A
                         // collection knows which of its sources go on.
                         let new = append(&mut this.items, items);
@@ -314,10 +327,17 @@ impl Render for Discover {
         let view = page::view(&self.scroll, top, window);
         let width = page::width(&self.scroll, window, cx);
         let end = view.end;
-        let (grid, height) = self.posters.update(cx, |posters, cx| {
-            posters.grid(&self.items, Place::Browse, width, view, cx)
+        let (grid, height, limited, found, checking) = self.posters.update(cx, |posters, cx| {
+            let shown = posters.shown(&self.items, cx);
+            let (grid, height) = posters.grid(&shown.items, Place::Browse, width, view, cx);
+            let limited = posters.is_limited(cx);
+            (grid, height, limited, shown.items.len(), shown.checking)
         });
-        let near_end = end + AHEAD >= height || self.received == 0;
+        if found != self.fruitful.0 {
+            self.fruitful = (found, self.pages);
+        }
+        let paused = limited && (checking || self.pages - self.fruitful.1 >= EMPTY_PAGES);
+        let near_end = end + AHEAD >= height && !paused || self.received == 0;
         if self.more && self.loading.is_none() && near_end {
             self.load_more(cx);
         }
@@ -340,6 +360,21 @@ impl Render for Discover {
                     .text_color(theme::zinc_400())
                     .child(theme::spinner(18., theme::amber_400()))
                     .child("Loading more…")
+            } else if self.more && checking && found > 0 {
+                footer
+                    .text_size(px(14.))
+                    .text_color(theme::zinc_400())
+                    .child(theme::spinner(18., theme::amber_400()))
+                    .child("Checking age ratings…")
+            } else if self.more && paused && !checking {
+                footer.child(
+                    theme::secondary_button("look-further", "Look further").on_press(cx.listener(
+                        |this, _, _, cx| {
+                            this.fruitful.1 = this.pages;
+                            cx.notify();
+                        },
+                    )),
+                )
             } else if self.more {
                 footer
             } else {
@@ -348,7 +383,8 @@ impl Render for Discover {
                     .text_color(theme::zinc_600())
                     .child("You’ve reached the end")
             };
-            div().child(grid).child(footer)
+            let hidden = (limited && found == 0).then(|| ratings::notice(checking));
+            div().children(hidden).child(grid).child(footer)
         } else if self.loading.is_some() {
             page::loading("Loading catalog…")
         } else if self.error.is_none() {

@@ -92,10 +92,18 @@ data class ProfileSummary(
     val hasPin: Boolean = false,
     /** Null when the profile opens without a PIN. Changes whenever a PIN that opens it does. */
     val lock: String? = null,
+    /** The oldest age the profile may see titles for, null without a limit, or [UNSUPPORTED_RATING_LIMIT]. */
+    val ratingLimit: Int? = UNSUPPORTED_RATING_LIMIT,
 )
 
 @Serializable
 private data class ProfileResponse(val profile: ProfileSummary)
+
+@Serializable
+private data class CertificationsRequest(val items: List<RatedTitle>)
+
+@Serializable
+private data class CertificationsResponse(val certifications: List<Certification>)
 
 @Serializable
 data class HouseholdSummary(
@@ -936,13 +944,14 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     suspend fun createProfile(
         baseUrl: String, token: String, householdId: String, name: String,
         isKids: Boolean, addons: JsonObject, avatarColor: String?, avatarUrl: String?, parentalPin: String? = null,
+        ratingLimit: JsonObject = JsonObject(emptyMap()),
     ): ProfileSummary {
         val response = client.post("$baseUrl/v1/households/$householdId/profiles") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
                 put("name", name.trim()); put("isKids", isKids); avatarColor?.let { put("avatarColor", it) }
                 avatarUrl?.let { put("avatarUrl", it) }
-                addons.forEach { (key, value) -> put(key, value) }
+                (addons + ratingLimit).forEach { (key, value) -> put(key, value) }
                 parentalPin?.let { put("currentPin", it) }
             })
         }
@@ -953,12 +962,14 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     suspend fun updateProfile(
         baseUrl: String, token: String, profileId: String, name: String,
         isKids: Boolean, avatarColor: String?, avatarUrl: String?, parentalPin: String? = null,
+        ratingLimit: JsonObject = JsonObject(emptyMap()),
     ): ProfileSummary {
         val response = client.patch("$baseUrl/v1/profiles/$profileId") {
             bearerAuth(token); contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
                 put("name", name.trim()); put("isKids", isKids); if (avatarColor == null) put("avatarColor", kotlinx.serialization.json.JsonNull) else put("avatarColor", avatarColor)
                 if (avatarUrl == null) put("avatarUrl", kotlinx.serialization.json.JsonNull) else put("avatarUrl", avatarUrl)
+                ratingLimit.forEach { (key, value) -> put(key, value) }
                 parentalPin?.let { put("currentPin", it) }
             })
         }
@@ -1033,6 +1044,16 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
     }
 
     /** Adds a collection, or replaces the one with its id. */
+    /** Age ratings of up to 100 titles. One that could not be checked is left out. */
+    suspend fun certifications(baseUrl: String, token: String, titles: List<RatedTitle>): List<Certification> {
+        val response = client.post("$baseUrl/v1/metadata/certifications") {
+            bearerAuth(token); contentType(ContentType.Application.Json)
+            setBody(CertificationsRequest(titles))
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Age rating check")
+        return response.body<CertificationsResponse>().certifications
+    }
+
     suspend fun saveCollection(baseUrl: String, token: String, profileId: String, collection: MediaCollection): ProfileSummary {
         val response = client.put("$baseUrl/v1/profiles/$profileId/collections/${collection.id.encodeURLPathPart()}") {
             bearerAuth(token); contentType(ContentType.Application.Json)

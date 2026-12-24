@@ -18,6 +18,7 @@ import { PaginationControls } from "./pagination-controls"
 import { PosterActionMenu, type PosterAction } from "./poster-action-menu"
 import { queueMenuActions } from "./queue"
 import { queueItemFor } from "../lib/queue"
+import { useAllowedTitles } from "../lib/ratings"
 import { useQueueControls } from "../lib/use-queue"
 import { PosterResumeButton } from "./poster-resume-button"
 import { VirtualPosterGrid } from "./virtual-poster-grid"
@@ -30,6 +31,12 @@ type Sort = "recent" | "title-asc" | "title-desc"
 const PAGE_SIZE = 48
 type ContinueWatchingOpenMode = "resume" | "details"
 type ProgressListPage = { items: WatchProgress[]; nextOffset?: number | null }
+
+export const NO_PROGRESS: WatchProgress[] = []
+
+export function progressTitle({ mediaId, mediaType }: WatchProgress) {
+  return { id: mediaId, type: mediaType }
+}
 
 export function useProgressList(
   profileId: string,
@@ -271,8 +278,9 @@ export function ContinueWatchingView({
 }) {
   const progress = useProgressList(profileId, "continue", 50)
   const watchedProgress = useProgressList(profileId, "status", 1000)
+  const allowed = useAllowedTitles(progress.data ?? NO_PROGRESS, progressTitle)
   const entries = useContinueWatchingEntries(
-    progress.data ?? [],
+    allowed.items,
     addons,
     watchedProgress.data ?? [],
   )
