@@ -168,7 +168,7 @@ export const rateLimitEntries = pgTable(
 export const households = pgTable("household", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
-  /** Opens every profile, and guards changes that relax a kids profile. Never sent to clients. */
+  /** Opens every profile, and guards which ones are for kids. Never sent to clients. */
   parentalPinHash: text("parental_pin_hash"),
   parentalPinUpdatedAt: timestamp("parental_pin_updated_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

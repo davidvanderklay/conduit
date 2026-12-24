@@ -444,7 +444,7 @@ private fun LazyListScope.profileEditor(model: TvShellModel, draft: TvProfileDra
                                     )
                                 }
                             }.onSuccess { saved ->
-                                if (asksForPin || saved.id == model.activeProfile?.id) locks?.markOpen(saved)
+                                if (asksForPin) locks?.markOpen(saved)
                                 model.onProfilesChanged(saved.id)
                                 onDone()
                             }.onFailure { error = it.message ?: "Unable to save profile" }

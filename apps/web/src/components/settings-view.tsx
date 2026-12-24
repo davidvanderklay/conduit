@@ -475,7 +475,7 @@ function ProfileEditorForm({
   const [name, setName] = useState(editing?.name ?? "")
   const [isKids, setIsKids] = useState(editing?.isKids ?? false)
   const [parentalPin, setParentalPin] = useState("")
-  const needsPin = Boolean(hasParentalPin) && !isKids && (editing?.isKids ?? true)
+  const needsPin = Boolean(hasParentalPin) && (editing ? isKids !== editing.isKids : !isKids)
   const [newAddons, setNewAddons] = useState<AddonChoice>(null)
   // Null keeps the profile's generated gradient, so an unedited profile previews as it appears elsewhere.
   const [avatarColor, setAvatarColor] = useState<string | null>(
@@ -527,7 +527,7 @@ function ProfileEditorForm({
               avatarUrl: cleanUrl || undefined,
             }),
           })
-      if (editing?.id === activeProfileId) markUnlocked(result.profile)
+      if (needsPin && editing?.id === activeProfileId) markUnlocked(result.profile)
       await queryClient.invalidateQueries({ queryKey: ["bootstrap"] })
       if (!editing) {
         onSelectProfile(result.profile.id)

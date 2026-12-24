@@ -121,6 +121,8 @@ internal class PinTarget(
     val title: String,
     val description: String,
     val path: String,
+    /** Null for the parental PIN, which opens every profile. */
+    val profileId: String?,
     val exists: Boolean,
     /** A PIN guards the change already. */
     val asksForPin: Boolean,
@@ -140,6 +142,7 @@ internal fun pinTargets(bootstrap: BootstrapResponse, profile: ProfileSummary?):
                 title = "PIN for ${it.name}",
                 description = "Asked for when this profile opens.",
                 path = "/v1/profiles/${it.id}/pin",
+                profileId = it.id,
                 exists = it.hasPin,
                 asksForPin = it.hasPin || hasParentalPin,
                 needsPassword = false,
@@ -148,8 +151,9 @@ internal fun pinTargets(bootstrap: BootstrapResponse, profile: ProfileSummary?):
         },
         PinTarget(
             title = "Parental PIN",
-            description = "Opens every profile and locks the ones that are not for kids. Turning off a kids profile takes it too.",
+            description = "Opens every profile and locks the ones that are not for kids. Changing whether a profile is for kids takes it too.",
             path = "/v1/households/${household.id}/parental-pin",
+            profileId = null,
             exists = hasParentalPin,
             asksForPin = hasParentalPin,
             needsPassword = !hasParentalPin && household.profiles.any { it.hasPin },
@@ -161,8 +165,8 @@ internal fun pinTargets(bootstrap: BootstrapResponse, profile: ProfileSummary?):
 internal fun BootstrapResponse.householdOf(profile: ProfileSummary?): HouseholdSummary =
     households.firstOrNull { household -> household.profiles.any { it.id == profile?.id } } ?: households.first()
 
-/** Whether saving takes the parental PIN: it guards every profile that stops being for kids or starts out otherwise. */
+/** Whether saving takes the parental PIN: it guards which profiles are for kids, and adding one that is not. */
 internal fun needsParentalPin(bootstrap: BootstrapResponse, profile: ProfileSummary?, kids: Boolean): Boolean =
-    !kids && profile?.isKids != false && bootstrap.householdOf(profile).hasParentalPin == true
+    kids != (profile?.isKids ?: true) && bootstrap.householdOf(profile).hasParentalPin == true
 
 internal fun pinDigits(text: String): String = text.filter { it in '0'..'9' }.take(PIN_LENGTH)

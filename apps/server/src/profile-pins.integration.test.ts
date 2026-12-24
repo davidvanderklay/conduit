@@ -3,7 +3,7 @@ import { Writable } from "node:stream"
 import sensible from "@fastify/sensible"
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import { hashPassword } from "better-auth/crypto"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import Fastify, { type FastifyInstance } from "fastify"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
@@ -205,6 +205,23 @@ describe("profile PINs", () => {
     expect(seen).not.toContain(stored!.pinHash)
     expect(seen).not.toMatch(/\b(8642|86421|9753)\b/)
   })
+
+  it("keeps the hash out of the error when saving fails", async () => {
+    const { db } = database
+    logs = ""
+    await db.execute(sql`alter table profile add constraint refused check (pin_hash is null)`)
+    await db.execute(sql`alter table household add constraint refused check (parental_pin_hash is null)`)
+    try {
+      const responses = [await setPin(adult, { pin: "8642" }), await setParentalPin({ pin: "9753" })]
+      expect(responses.map((response) => response.statusCode)).toEqual([500, 500])
+      const seen = logs + responses.map((response) => response.body).join()
+      expect(seen).toContain("Could not save the PIN")
+      expect(seen).not.toMatch(/[0-9a-f]{32}:[0-9a-f]{128}/)
+    } finally {
+      await db.execute(sql`alter table profile drop constraint refused`)
+      await db.execute(sql`alter table household drop constraint refused`)
+    }
+  })
 })
 
 describe("the parental PIN", () => {
@@ -233,6 +250,9 @@ describe("the parental PIN", () => {
     expect((await setPin(adult, { pin: "1234" })).statusCode).toBe(403)
     expect((await patch(kids, { isKids: false })).statusCode).toBe(403)
     expect((await patch(kids, { name: "Juno" })).statusCode).toBe(200)
+    // Kids profiles stay open, so marking an adult's profile as one would open it.
+    expect((await patch(adult, { isKids: true })).statusCode).toBe(403)
+    expect((await patch(adult, { name: "Ann", isKids: false })).statusCode).toBe(200)
     expect((await create({ name: "New" })).statusCode).toBe(403)
     expect((await create({ name: "New", isKids: true })).statusCode).toBe(201)
 
@@ -241,33 +261,34 @@ describe("the parental PIN", () => {
     expect((await setParentalPin({ pin: null, currentPin: "2222" })).statusCode).toBe(200)
   })
 
-  it("keeps a kids profile through an import", async () => {
-    const data = {
+  it("keeps who is a kid through an import", async () => {
+    const data = (isKids: boolean) => ({
       format: "conduit-profile",
       version: 1,
       exportedAt: new Date().toISOString(),
-      profile: { name: "Imported", isKids: false },
+      profile: { name: "Imported", isKids },
       library: [],
       progress: [],
       addons: [],
-    }
-    const importInto = () =>
+    })
+    const importInto = (profileId: string, isKids: boolean) =>
       app.inject({
         method: "POST",
-        url: `/v1/profiles/${kids}/import`,
-        payload: { mode: "replace", data },
+        url: `/v1/profiles/${profileId}/import`,
+        payload: { mode: "replace", data: data(isKids) },
       })
     await setParentalPin({ pin: "2222" })
-    expect((await importInto()).statusCode).toBe(200)
-    expect(await isKids()).toBe(true)
+    expect((await importInto(kids, false)).statusCode).toBe(200)
+    expect((await importInto(adult, true)).statusCode).toBe(200)
+    expect([await isKids(kids), await isKids(adult)]).toEqual([true, false])
     await setParentalPin({ pin: null, currentPin: "2222" })
-    await importInto()
-    expect(await isKids()).toBe(false)
+    await importInto(kids, false)
+    expect(await isKids(kids)).toBe(false)
   })
 })
 
-async function isKids() {
-  const [row] = await database.db.select().from(profiles).where(eq(profiles.id, kids))
+async function isKids(profileId: string) {
+  const [row] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
   return row!.isKids
 }
 

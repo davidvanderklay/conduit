@@ -107,12 +107,11 @@ impl ProfileSettings {
         cx.notify();
     }
 
-    /// Only the parental PIN turns a kids profile into another one, or adds one that is not for
-    /// kids.
+    /// Only the parental PIN changes whether a profile is for kids, or adds one that is not.
     fn needs_pin(&self) -> bool {
         let guarded = self.profiles.first().and_then(|p| p.parental_pin) == Some(true);
         let was_kids = self.editing.as_ref().is_none_or(|profile| profile.is_kids);
-        guarded && was_kids && !self.is_kids
+        guarded && was_kids != self.is_kids
     }
 
     fn is_ready(&self, cx: &App) -> bool {

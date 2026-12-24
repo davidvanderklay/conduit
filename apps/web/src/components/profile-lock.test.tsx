@@ -125,10 +125,13 @@ describe("PIN settings", () => {
     await type("Current PIN or parental PIN", "1234")
     await type("New PIN", "5678")
     const changed = { ...adult, lock: "2:0" }
-    vi.mocked(api).mockResolvedValueOnce({ household: { profiles: [changed, kids] } })
+    // The open profile got a PIN on another device, which this change says nothing about.
+    const active = { ...kids, lock: "3:0" }
+    vi.mocked(api).mockResolvedValueOnce({ household: { profiles: [changed, active] } })
     await click("Save PIN")
-    const open = JSON.parse(sessionStorage.getItem("conduit.unlocked")!) as string[]
+    const open = JSON.parse(sessionStorage.getItem("conduit.unlocked") ?? "[]") as string[]
     expect(isLocked(changed, open)).toBe(true)
+    expect(isLocked(active, open)).toBe(true)
   })
 
   it("asks for the account password to add a parental PIN over a profile's PIN", async () => {

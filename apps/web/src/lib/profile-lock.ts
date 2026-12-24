@@ -52,8 +52,9 @@ export async function savePin(
     method: "PUT",
     body: JSON.stringify({ pin, ...proof }),
   })
-  // Whoever just changed the PIN stays in the open profile.
-  const active = household.profiles.find(({ id }) => id === activeProfileId)
+  // Whoever just changed a PIN that opens the active profile stays in it.
+  const opens = path.startsWith("/v1/households/") || path.includes(activeProfileId)
+  const active = opens && household.profiles.find(({ id }) => id === activeProfileId)
   if (active) markUnlocked(active)
 }
 

@@ -8,7 +8,7 @@ import { consumeRateLimit, isRecentSession, toProfileSummary } from "./route-mod
 export const MAX_PIN_FAILURES = 5
 export const PIN_LOCKOUT_MS = 15 * 60_000
 
-/** Proof that a request may change a PIN or relax a kids profile. */
+/** Proof that a request may change a PIN or whether a profile is for kids. */
 export interface PinProof {
   /** The profile's own PIN where that is enough, or the household's parental PIN. */
   currentPin?: string
@@ -24,6 +24,11 @@ export async function savedPin(pin: string | null) {
   return { hash: pin === null ? null : await hashPassword(pin), updatedAt: new Date() }
 }
 
+/** A failed query's error lists its values, and the PIN's hash must not reach a log or a response. */
+export function hideFailedWrite(): never {
+  throw httpError(500, "Could not save the PIN")
+}
+
 /** Opening a profile or changing its PIN takes that PIN, the parental PIN, or the account password. */
 export async function authorizeProfilePin(
   db: Database,
@@ -35,7 +40,7 @@ export async function authorizeProfilePin(
   await authorize(db, user, household.id, pinHashes(profile, household), proof)
 }
 
-/** Relaxing a kids profile, or adding one without limits, takes the parental PIN once there is one. */
+/** Changing whether a profile is for kids, or adding one that is not, takes the parental PIN once there is one. */
 export async function authorizeParent(
   db: Database,
   user: SessionUser,

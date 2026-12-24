@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,7 +102,8 @@ internal fun ProfileGate(
         )
     }
     val tv = LocalTvPresentation.current
-    if (tv != null) tv.ProfileLock(model) else ProfileLockScreen(model)
+    // Leaving for another profile cancels an unlock that is still running.
+    key(active.id) { if (tv != null) tv.ProfileLock(model) else ProfileLockScreen(model) }
 }
 
 internal class ProfileLockModel(
@@ -241,17 +243,19 @@ internal class PinForm(val target: PinTarget) {
     suspend fun submit(remove: Boolean, api: ConduitApi, account: AccountStatus.SignedIn, locks: ProfileLocks?, activeProfileId: String?): Boolean {
         pending = true
         error = null
+        // The field can change while the server answers.
+        val pin = new.takeUnless { remove }
         try {
             val proof = when {
                 withPassword -> PinProof.Password(password)
                 withPin -> PinProof.Pin(current)
                 else -> PinProof.None
             }
-            val profiles = api.savePin(account.session.serverBaseUrl, account.session.token, target.path, new.takeUnless { remove }, proof)
-            // Whoever just changed the PIN stays in the open profile.
-            profiles.firstOrNull { it.id == activeProfileId }?.let {
+            val profiles = api.savePin(account.session.serverBaseUrl, account.session.token, target.path, pin, proof)
+            // Whoever just changed a PIN that opens the active profile stays in it.
+            profiles.firstOrNull { it.id == activeProfileId && target.profileId in listOf(null, it.id) }?.let {
                 locks?.markOpen(it)
-                if (!remove) locks?.remember(it, new)
+                if (pin != null) locks?.remember(it, pin)
             }
             return true
         } catch (cause: CancellationException) {

@@ -6,12 +6,14 @@ are two kinds, both four digits and both optional:
 - A **profile PIN** is asked for when that profile opens.
 - The **parental PIN** belongs to the household. It opens every profile, and it
   locks every profile that is not marked as a kids profile. With a parental PIN
-  set, it also takes that PIN to turn a kids profile into a normal one, to add a
-  profile that is not for kids, or to change any PIN.
+  set, it also takes that PIN to change whether a profile is for kids, to add a
+  profile that is not, or to change any PIN.
 
 Set both in the profile editor, under **Settings**, on any client. An app asks
 for the PIN after it starts, after you switch to another profile and back, and
-after the PIN changes. On the web that means once per browser tab.
+after the PIN changes. On the web that means once per browser tab. An app that is
+already open may not notice a PIN set on another device until you switch profiles
+or start it again.
 
 The kids setting labels a profile. It does not hide any titles yet.
 
@@ -60,7 +62,7 @@ account password:
 To keep somebody out completely, give them their own account.
 
 PINs are never part of a [profile export](portable-profile-format.md), and an
-import cannot turn off the kids setting while the household has a parental PIN.
+import cannot change the kids setting while the household has a parental PIN.
 
 ## API
 

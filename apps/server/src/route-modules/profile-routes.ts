@@ -216,7 +216,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
       const [existing] = await db.select().from(profiles).where(eq(profiles.id, profileId))
       const household = await loadHousehold(db, existing!.householdId)
-      if (body.isKids === false && existing!.isKids) {
+      // Either way changes the lock: the parental PIN leaves kids profiles open.
+      if (body.isKids !== undefined && body.isKids !== existing!.isKids) {
         await authorizeParent(db, user, household, body)
       }
 
@@ -376,10 +377,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             .update(profiles)
             .set({
               name: data.profile.name.trim(),
-              // An archive never turns off a kids profile that a parental PIN guards.
-              isKids: household?.parentalPinHash
-                ? sql`${profiles.isKids} or ${data.profile.isKids}`
-                : data.profile.isKids,
+              // An archive holds no proof, so it can't change what a parental PIN guards.
+              ...(household?.parentalPinHash ? {} : { isKids: data.profile.isKids }),
               updatedAt: new Date(),
             })
             .where(eq(profiles.id, profileId))

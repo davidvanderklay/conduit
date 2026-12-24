@@ -5,6 +5,7 @@ import { householdMembers, households, profiles } from "../db/schema.js"
 import {
   authorizeParentalPin,
   authorizeProfilePin,
+  hideFailedWrite,
   householdSummary,
   loadHousehold,
   savedPin,
@@ -66,6 +67,7 @@ export function registerPinRoutes(app: FastifyInstance, context: RouteContext) {
         .update(profiles)
         .set({ pinHash: pin.hash, pinUpdatedAt: pin.updatedAt })
         .where(eq(profiles.id, profileId))
+        .catch(hideFailedWrite)
       return { household: await householdSummary(db, household.id) }
     },
   )
@@ -97,6 +99,7 @@ export function registerPinRoutes(app: FastifyInstance, context: RouteContext) {
         .update(households)
         .set({ parentalPinHash: pin.hash, parentalPinUpdatedAt: pin.updatedAt })
         .where(eq(households.id, householdId))
+        .catch(hideFailedWrite)
       return { household: await householdSummary(db, householdId) }
     },
   )

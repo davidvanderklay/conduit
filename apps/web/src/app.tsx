@@ -731,7 +731,11 @@ function AuthenticatedApp({
   const [activeProfileId, setActiveProfileId] = useState<string | undefined>(readLastProfileId)
   const unlocked = useUnlocked()
   const selectProfile = (profileId: string) => {
-    if (profileId !== activeProfileId) clearUnlocked()
+    if (profileId !== activeProfileId) {
+      clearUnlocked()
+      // Another device may have given the profile a PIN since.
+      void queryClient.invalidateQueries({ queryKey: bootstrapQueryKey(userId) })
+    }
     setActiveProfileId(profileId)
   }
   const [section, setSection] = useState<AppSection>("home")
@@ -893,7 +897,7 @@ function AuthenticatedApp({
   if (locked) {
     return (
       <ProfileLockScreen
-        key={activeProfile.id}
+        key={`${activeProfile.id}:${activeProfile.lock}`}
         profile={activeProfile}
         profiles={profiles}
         onSelect={selectProfile}

@@ -236,6 +236,16 @@ private fun AccountGate(
             oauthPending = repository.hasPendingOAuth(endpoint.baseUrl)
         }
     }
+    var shownProfileId by remember(repository) { mutableStateOf(state.activeProfileId) }
+    LaunchedEffect(state.activeProfileId) {
+        val switched = shownProfileId != null && shownProfileId != state.activeProfileId
+        shownProfileId = state.activeProfileId
+        // Another device may have given this profile a PIN since the last refresh.
+        if (!switched || account !is AccountStatus.SignedIn || restoreJob?.isActive == true) return@LaunchedEffect
+        restoreJob = accountScope.launch {
+            repository.restore(endpoint).takeIf { it !is AccountStatus.Error }?.let { account = it }
+        }
+    }
     // Restore refreshes the saved expiry at launch; this keeps it current while the app stays open.
     LaunchedEffect((account as? AccountStatus.SignedIn)?.session?.token) {
         val session = (account as? AccountStatus.SignedIn)?.session ?: return@LaunchedEffect
