@@ -1,5 +1,6 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql"
 import Fastify, { type FastifyInstance } from "fastify"
+import { eq } from "drizzle-orm"
 import { migrate } from "drizzle-orm/node-postgres/migrator"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Auth } from "./auth.js"
@@ -240,6 +241,80 @@ describe("incremental progress protocol", () => {
     expect(await videos("status")).toEqual(["phone-show:1:2"])
     await operation("20000000-0000-4000-8000-000000000003", { type: "deleteTitle", identity })
     expect(await videos("status")).toEqual([])
+  })
+
+  it("keeps newer progress when an offline device syncs late", async () => {
+    const save = (id: number, session: string, positionMs: number, checkpointAgeMs?: number) =>
+      operation(`30000000-0000-4000-8000-00000000000${id}`, {
+        ...upsert("offline-movie", "offline-movie", positionMs),
+        checkpointSessionId: session,
+        checkpointSequence: id,
+        ...(checkpointAgeMs === undefined ? {} : { checkpointAgeMs }),
+      })
+    const saved = async () => {
+      const response = await app.inject({
+        method: "GET",
+        url: `/v1/profiles/${profileId}/progress/snapshot`,
+      })
+      return response
+        .json()
+        .items.find((item: { mediaId: string }) => item.mediaId === "offline-movie")
+    }
+    const hour = 3_600_000
+    expect((await save(1, "phone", 10_000, 5 * hour)).json().accepted).toBe(true)
+    // Shown at the time it was watched, not at the time it synced.
+    expect(Date.now() - Date.parse((await saved()).updatedAt)).toBeGreaterThan(4 * hour)
+    // Watched later than the row, although it also arrives late.
+    expect((await save(2, "tablet", 20_000, 2 * hour)).json().accepted).toBe(true)
+    expect((await save(3, "phone-2", 5_000, 3 * hour)).json()).toMatchObject({
+      accepted: false,
+      reason: "staleCheckpoint",
+    })
+    expect((await saved()).positionMs).toBe(20_000)
+    // An older client saves without a session, which leaves the tablet's on the row.
+    const watchedOnWeb = await app.inject({
+      method: "PUT",
+      url: `/v1/profiles/${profileId}/progress/offline-movie`,
+      payload: {
+        mediaType: "movie",
+        mediaId: "offline-movie",
+        name: "Fixture",
+        positionMs: 40_000,
+        durationMs: 100_000,
+      },
+    })
+    expect(watchedOnWeb.statusCode).toBe(200)
+    expect((await save(5, "tablet", 25_000, hour)).json()).toMatchObject({
+      accepted: false,
+      reason: "staleCheckpoint",
+    })
+    expect((await saved()).positionMs).toBe(40_000)
+    // A row saved through the older route counts too, even without canonical keys.
+    const put = await app.inject({
+      method: "PUT",
+      url: `/v1/profiles/${profileId}/progress/legacy-movie`,
+      payload: {
+        mediaType: "movie",
+        mediaId: "legacy-movie",
+        name: "Fixture",
+        positionMs: 30_000,
+        durationMs: 100_000,
+      },
+    })
+    expect(put.statusCode).toBe(200)
+    await database.db
+      .update(watchProgress)
+      .set({ canonicalTitleId: null, canonicalEpisodeKey: null })
+      .where(eq(watchProgress.videoId, "legacy-movie"))
+    const lateLegacy = await operation("30000000-0000-4000-8000-000000000009", {
+      ...upsert("legacy-movie", "legacy-movie", 5_000),
+      checkpointSessionId: "phone",
+      checkpointSequence: 1,
+      checkpointAgeMs: hour,
+    })
+    expect(lateLegacy.json()).toMatchObject({ accepted: false, reason: "staleCheckpoint" })
+    // Older apps send no age and still save.
+    expect((await save(6, "old-app", 15_000)).json().accepted).toBe(true)
   })
 
   async function operation(operationId: string, operation: Record<string, unknown>) {

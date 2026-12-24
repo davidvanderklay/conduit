@@ -15,6 +15,8 @@ import kotlin.uuid.Uuid
 
 private const val ProgressDrainBatchSize = 25L
 private const val MaxProgressAttempts = 8L
+/** Progress that waited longer than this was saved offline, and another device may have saved since. */
+private const val LateProgressMs = 60_000L
 private const val RetryBaseMs = 5_000L
 private const val RetryCapMs = 60 * 60_000L
 
@@ -98,7 +100,8 @@ class IncrementalProgressRepository(
                 is ProgressOperation.RestoreTitle,
                 is ProgressOperation.DeleteTitle -> queries.deleteOlderTitleOperations(scope, titleKey, createdAt)
                 is ProgressOperation.DeleteEpisode -> queries.deleteOlderEpisodeOperations(scope, episodeKey, createdAt)
-                is ProgressOperation.Upsert -> Unit
+                // Only the last position matters, and hours of offline playback would otherwise queue hundreds.
+                is ProgressOperation.Upsert -> queries.deleteOlderEpisodeUpserts(scope, episodeKey, createdAt)
             }
             queries.insertOperation(
                 scope,
@@ -135,11 +138,15 @@ class IncrementalProgressRepository(
                 queries.recordRetry(candidate.attempt_count + 1, Long.MAX_VALUE, "Invalid persisted operation", 1L, scope, candidate.operation_id)
                 continue
             }
+            val ageMs = Clock.System.now().toEpochMilliseconds() - candidate.created_at
+            val sent = if (operation is ProgressOperation.Upsert && ageMs > LateProgressMs) operation.copy(checkpointAgeMs = ageMs) else operation
             try {
-                api.applyProgressOperation(baseUrl, token, profileId, candidate.operation_id, operation)
+                api.applyProgressOperation(baseUrl, token, profileId, candidate.operation_id, sent)
                 queries.deleteOperation(scope, candidate.operation_id)
             } catch (cause: Throwable) {
                 if (cause is CancellationException) throw cause
+                // Being offline says nothing about the operation, however long it lasts.
+                if (syncIssue(cause) == SyncIssue.Network) throw cause
                 val attempts = candidate.attempt_count + 1
                 // Authentication failure must not consume retry attempts or discard edits.
                 if ((cause as? ServerRequestException)?.statusCode == 401) throw cause

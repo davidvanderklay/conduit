@@ -86,6 +86,42 @@ class IncrementalProgressRepositoryTest {
     }
 
     @Test
+    fun hoursOfOfflinePlaybackSyncAsOneLateCheckpoint() = runTest {
+        val database = database()
+        val requestBodies = mutableListOf<String>()
+        val offline = IncrementalProgressRepository(ConduitApi(HttpClient(MockEngine {
+            throw kotlinx.io.IOException("offline")
+        }) { install(ContentNegotiation) { json() } }), database)
+        repeat(20) { index ->
+            offline.enqueue(Server, Account, Profile, upsert().copy(positionMs = 1_000L * index, checkpointSequence = index + 1L))
+            offline.synchronize(Server, "token", Account, Profile)
+        }
+        val pending = offline.diagnostics(Server, Account, Profile).single()
+        assertEquals(0L, pending.attemptCount)
+        assertTrue(!pending.failed)
+
+        // Moves the saved checkpoint an hour back, as if the phone had been offline since.
+        val row = database.progressQueries.selectOperations(scopeKey(Server, Account, Profile)).executeAsList().single()
+        database.progressQueries.deleteOperation(row.scope_key, row.operation_id)
+        database.progressQueries.insertOperation(row.scope_key, row.operation_id, row.operation_type,
+            row.canonical_title_key, row.canonical_episode_key, row.payload, row.created_at - 3_600_000)
+        IncrementalProgressRepository(api(requestBodies), database).synchronize(Server, "token", Account, Profile)
+
+        val sent = Json.parseToJsonElement(requestBodies.single()).jsonObject.getValue("operation").jsonObject
+        assertEquals("19000", sent.getValue("positionMs").jsonPrimitive.content)
+        assertTrue(sent.getValue("checkpointAgeMs").jsonPrimitive.content.toLong() >= 3_600_000)
+    }
+
+    @Test
+    fun promptProgressSendsNoAge() = runTest {
+        val requestBodies = mutableListOf<String>()
+        val repository = IncrementalProgressRepository(api(requestBodies), database())
+        repository.enqueue(Server, Account, Profile, upsert())
+        repository.synchronize(Server, "token", Account, Profile)
+        assertTrue("checkpointAgeMs" !in requestBodies.single())
+    }
+
+    @Test
     fun retryAfterRepositoryRestartUsesTheSameOperationId() = runTest {
         val database = database()
         val requestBodies = mutableListOf<String>()
@@ -220,7 +256,7 @@ class IncrementalProgressRepositoryTest {
                 else -> error("Unexpected request ${request.url}")
             }
         }
-        return ConduitApi(HttpClient(engine) { install(ContentNegotiation) { json() } })
+        return ConduitApi(HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } })
     }
 
     private fun scopeKey(baseUrl: String, accountId: String, profileId: String): String =

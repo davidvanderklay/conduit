@@ -47,6 +47,8 @@ const operationSchema = Type.Union([
     playbackSource: playbackSourceSchema,
     checkpointSessionId: Type.String({ minLength: 1, maxLength: 200 }),
     checkpointSequence: Type.Integer({ minimum: 1 }),
+    // How long the device held this before it could send it. An age, not a time, so a wrong device clock is harmless.
+    checkpointAgeMs: Type.Optional(Type.Integer({ minimum: 0 })),
   }),
   Type.Object({
     type: Type.Union([Type.Literal("dismissTitle"), Type.Literal("restoreTitle")]),
@@ -79,6 +81,7 @@ type ProgressOperation =
       playbackSource?: PlaybackSource | null
       checkpointSessionId: string
       checkpointSequence: number
+      checkpointAgeMs?: number
     }
   | {
       type: "dismissTitle" | "restoreTitle" | "deleteEpisode" | "deleteTitle"
@@ -110,6 +113,10 @@ export function registerProgressSyncRoutes(app: FastifyInstance, context: RouteC
         operation: ProgressOperation
       }
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
+      // When playback reached this position, which is earlier than now for progress saved offline.
+      const recordedAt = new Date(
+        Date.now() - ((operation.type === "upsert" && operation.checkpointAgeMs) || 0),
+      )
 
       let upserted: Awaited<ReturnType<typeof applyOperation>>["upserted"]
       try {
@@ -142,38 +149,39 @@ export function registerProgressSyncRoutes(app: FastifyInstance, context: RouteC
           const canonicalTitleId = await resolveCanonicalTitle(tx, profileId, operation.identity)
           const episodeKey = canonicalEpisodeKey(operation.identity)
 
+          let existing: Awaited<ReturnType<typeof savedEpisode>>
           if (operation.type === "upsert") {
-            const [existing] = await tx
-              .select()
-              .from(watchProgress)
-              .where(
-                and(
-                  eq(watchProgress.profileId, profileId),
-                  eq(watchProgress.canonicalTitleId, canonicalTitleId),
-                  eq(watchProgress.canonicalEpisodeKey, episodeKey),
-                ),
-              )
-              .limit(1)
-            if (
+            existing = await savedEpisode(
+              tx,
+              profileId,
+              canonicalTitleId,
+              episodeKey,
+              operation.identity.videoId,
+            )
+            const alreadyApplied =
               existing?.checkpointSessionId === operation.checkpointSessionId &&
               existing.checkpointSequence !== null &&
               operation.checkpointSequence <= existing.checkpointSequence
-            ) {
+            // Progress saved offline must not replace what another device saved after it. Older clients
+            // leave this device's session on the row, so the session says nothing about that.
+            const savedSince =
+              existing !== undefined &&
+              operation.checkpointAgeMs !== undefined &&
+              existing.updatedAt > recordedAt
+            if (alreadyApplied || savedSince) {
               const result = {
                 accepted: false,
                 reason: "staleCheckpoint",
                 generation: state.generation,
                 revision: state.revision,
               }
-              await tx
-                .insert(progressAppliedOperations)
-                .values({
-                  profileId,
-                  operationId,
-                  revision: state.revision,
-                  generation: state.generation,
-                  result,
-                })
+              await tx.insert(progressAppliedOperations).values({
+                profileId,
+                operationId,
+                revision: state.revision,
+                generation: state.generation,
+                result,
+              })
               return result
             }
           }
@@ -190,6 +198,8 @@ export function registerProgressSyncRoutes(app: FastifyInstance, context: RouteC
             episodeKey,
             revision,
             operation,
+            recordedAt,
+            existing,
           )
           const { payload } = applied
           upserted = applied.upserted
@@ -199,16 +209,14 @@ export function registerProgressSyncRoutes(app: FastifyInstance, context: RouteC
             revision,
             event: { revision, type: operation.type, payload },
           }
-          await tx
-            .insert(progressEvents)
-            .values({
-              profileId,
-              revision,
-              generation: state.generation,
-              operationId,
-              type: operation.type,
-              payload,
-            })
+          await tx.insert(progressEvents).values({
+            profileId,
+            revision,
+            generation: state.generation,
+            operationId,
+            type: operation.type,
+            payload,
+          })
           await tx
             .insert(progressAppliedOperations)
             .values({ profileId, operationId, revision, generation: state.generation, result })
@@ -438,6 +446,36 @@ export function canonicalEpisodeKey(
     : `s${identity.season ?? 0}:e${identity.episode ?? 0}`
 }
 
+/** The row an upsert replaces, locked against older clients. Rows they saved are only findable by video. */
+async function savedEpisode(
+  tx: ProgressTransaction,
+  profileId: string,
+  canonicalTitleId: string,
+  episodeKey: string,
+  videoId: string,
+) {
+  const [canonical] = await tx
+    .select()
+    .from(watchProgress)
+    .where(
+      and(
+        eq(watchProgress.profileId, profileId),
+        eq(watchProgress.canonicalTitleId, canonicalTitleId),
+        eq(watchProgress.canonicalEpisodeKey, episodeKey),
+      ),
+    )
+    .limit(1)
+    .for("update")
+  if (canonical) return canonical
+  const [legacy] = await tx
+    .select()
+    .from(watchProgress)
+    .where(and(eq(watchProgress.profileId, profileId), eq(watchProgress.videoId, videoId)))
+    .limit(1)
+    .for("update")
+  return legacy
+}
+
 async function applyOperation(
   tx: ProgressTransaction,
   profileId: string,
@@ -445,6 +483,9 @@ async function applyOperation(
   episodeKey: string,
   revision: number,
   operation: ProgressOperation,
+  recordedAt: Date,
+  /** The row an upsert was checked against. */
+  existing: Awaited<ReturnType<typeof savedEpisode>>,
 ): Promise<{
   payload: Record<string, unknown>
   /** Set for upserts so integrations can tell playback from watched toggles. */
@@ -459,30 +500,6 @@ async function applyOperation(
     episode: operation.identity.episode,
   }
   if (operation.type === "upsert") {
-    const [canonicalExisting] = await tx
-      .select()
-      .from(watchProgress)
-      .where(
-        and(
-          eq(watchProgress.profileId, profileId),
-          eq(watchProgress.canonicalTitleId, canonicalTitleId),
-          eq(watchProgress.canonicalEpisodeKey, episodeKey),
-        ),
-      )
-      .limit(1)
-    const [legacyExisting] = canonicalExisting
-      ? []
-      : await tx
-          .select()
-          .from(watchProgress)
-          .where(
-            and(
-              eq(watchProgress.profileId, profileId),
-              eq(watchProgress.videoId, operation.identity.videoId),
-            ),
-          )
-          .limit(1)
-    const existing = canonicalExisting ?? legacyExisting
     await tx
       .insert(progressTitleDismissals)
       .values({ profileId, canonicalTitleId, dismissed: false, revision, updatedAt: new Date() })
@@ -508,8 +525,8 @@ async function applyOperation(
       playbackSource: operation.playbackSource,
       checkpointSessionId: operation.checkpointSessionId,
       checkpointSequence: operation.checkpointSequence,
-      checkpointUpdatedAt: new Date(),
-      updatedAt: new Date(),
+      checkpointUpdatedAt: recordedAt,
+      updatedAt: recordedAt,
     }
     const [row] = existing
       ? await tx
@@ -571,9 +588,7 @@ async function applyOperation(
       )
     return { payload: { kind: "deleteEpisode", ...identity } }
   }
-  await tx
-    .delete(watchProgress)
-    .where(rowsOfTitle(profileId, canonicalTitleId, operation.identity))
+  await tx.delete(watchProgress).where(rowsOfTitle(profileId, canonicalTitleId, operation.identity))
   return {
     payload: { kind: "deleteTitle", canonicalTitleId, mediaType: operation.identity.mediaType },
   }

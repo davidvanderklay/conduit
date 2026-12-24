@@ -16,6 +16,8 @@ import media.conduit.mobile.account.PlaybackQueueItem
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.VideoItem
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 enum class PlaybackPresentation {
     FullScreen,
@@ -217,9 +219,14 @@ class PlaybackSessionController(
     val hasLiveOwner: Boolean get() = owner != null
 
     private var queuedNext: PlaybackQueueItem? = null
+    /** Session ids restart with the app. The server compares checkpoints of one session, so theirs must be unique. */
+    @OptIn(ExperimentalUuidApi::class)
+    private val launchId = Uuid.random().toString()
     private var commandSequence = 0L
     private var sessionSequence = 0L
     private var checkpointSequence = 0L
+    /** What was last saved. Saving it again later would make an old position look newer than another device's. */
+    private var lastSaved: List<Any?>? = null
     private var attemptSequence = 0L
     private var activeAttemptId: Long? = null
     private val pendingPersistence = linkedMapOf<String, PendingPersistence>()
@@ -284,7 +291,10 @@ class PlaybackSessionController(
                 recoveryError = state.recoveryError,
             )
         }
-        if (!sameStream) checkpointSequence = 0L
+        if (!sameStream) {
+            checkpointSequence = 0L
+            lastSaved = null
+        }
     }
 
     fun attach(identity: PlaybackIdentity, callbacks: PlaybackSessionCallbacks, owner: Any? = null) {
@@ -388,7 +398,10 @@ class PlaybackSessionController(
         // A source that never reported a position has nothing to save over the last one that did.
         val playback = state.lastPlayback ?: return
         val callbacks = callbacks ?: return
-        val identity = PlaybackCheckpointIdentity(state.sessionId, ++checkpointSequence)
+        val saved = listOf(request.identity, request.source, playback.positionMs, playback.durationMs, playback.ended, playback.videoWidth > 0)
+        if (saved == lastSaved) return
+        lastSaved = saved
+        val identity = PlaybackCheckpointIdentity("$launchId-${state.sessionId}", ++checkpointSequence)
         pendingPersistence[request.persistenceKey()] = PendingPersistence(request, playback, identity, callbacks.persistCheckpoint)
         if (persistenceJob?.isActive != true) {
             persistenceJob = scope.launch { drainPersistence() }
@@ -406,7 +419,7 @@ class PlaybackSessionController(
                 pendingPersistence.remove(key)
                 value
             } ?: break
-            runCatching { next.callback(next.request, next.playback, next.identity) }
+            runCatching { next.callback(next.request, next.playback, next.identity) }.onFailure { lastSaved = null }
         }
         persistenceJob = null
         if (pendingPersistence.isNotEmpty() && persistenceJob?.isActive != true) {

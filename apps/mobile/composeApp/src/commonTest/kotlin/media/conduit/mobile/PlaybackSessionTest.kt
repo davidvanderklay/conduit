@@ -632,7 +632,7 @@ class PlaybackSessionTest {
                 assertNotEquals(failedSession, controller.state.sessionId)
                 assertEquals(600_000, controller.state.request?.startPositionMs)
             }
-            assertEquals(listOf(600_000L, 600_000L), saved)
+            assertEquals(listOf(600_000L), saved, "an unchanged position is saved once")
             assertEquals(0, sourceChanges)
 
             // Another source that never starts saves nothing over the place that was already kept.
@@ -648,7 +648,7 @@ class PlaybackSessionTest {
             controller.updatePlayback(PlaybackState(error = "Source failed"))
             controller.persist()
             advanceUntilIdle()
-            assertEquals(listOf(600_000L), saved)
+            assertEquals(emptyList(), saved)
         }
     }
 
@@ -930,6 +930,72 @@ class PlaybackSessionTest {
         advanceUntilIdle()
 
         assertEquals(listOf("episode-1", "episode-2"), videos)
+    }
+
+    /** Closing a video paused hours ago must not make its position look newer than another device's. */
+    @Test
+    fun closingWithoutFurtherPlaybackSavesNothingNew() = runTest {
+        val positions = mutableListOf<Long>()
+        val controller = PlaybackSessionController(this)
+        val request = PlaybackRequest(
+            identity = PlaybackIdentity("profile", "movie", "movie", "movie"),
+            url = "https://example.test/movie.mp4",
+            title = "Movie",
+            mediaName = "Movie",
+        )
+        val callbacks = PlaybackSessionCallbacks(
+            persist = { _, playback -> positions += playback.positionMs },
+            playNext = {},
+            openEpisodes = {},
+            minimized = {},
+            closed = {},
+        )
+        controller.start(request, callbacks)
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 15_000, durationMs = 100_000))
+        controller.persist()
+        advanceUntilIdle()
+        controller.updatePlayback(PlaybackState(loading = false, playing = false, positionMs = 20_000, durationMs = 100_000))
+        controller.persist()
+        advanceUntilIdle()
+        controller.close()
+        advanceUntilIdle()
+
+        assertEquals(listOf(15_000L, 20_000L), positions)
+
+        // Watching it again is new, even up to the same position.
+        controller.start(request, callbacks)
+        controller.updatePlayback(PlaybackState(loading = false, playing = false, positionMs = 20_000, durationMs = 100_000))
+        controller.persist()
+        advanceUntilIdle()
+        assertEquals(listOf(15_000L, 20_000L, 20_000L), positions)
+    }
+
+    /** The server drops a checkpoint whose session and sequence it has already seen. */
+    @Test
+    fun checkpointsAfterAnAppRestartBelongToANewSession() = runTest {
+        val sessions = mutableListOf<String>()
+        val request = PlaybackRequest(
+            identity = PlaybackIdentity("profile", "movie", "movie", "movie"),
+            url = "https://example.test/movie.mp4",
+            title = "Movie",
+            mediaName = "Movie",
+        )
+        repeat(2) {
+            val controller = PlaybackSessionController(this)
+            controller.start(request, PlaybackSessionCallbacks(
+                persist = { _, _ -> },
+                persistCheckpoint = { _, _, identity -> sessions += identity.sessionId },
+                playNext = {},
+                openEpisodes = {},
+                minimized = {},
+                closed = {},
+            ))
+            controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 15_000, durationMs = 100_000))
+            controller.persist()
+            advanceUntilIdle()
+        }
+
+        assertEquals(2, sessions.distinct().size)
     }
 
     @Test

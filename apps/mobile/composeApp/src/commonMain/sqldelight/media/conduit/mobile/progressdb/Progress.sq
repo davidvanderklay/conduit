@@ -87,6 +87,10 @@ deleteOlderEpisodeOperations:
 DELETE FROM progress_outbox_operation
 WHERE scope_key = ? AND canonical_episode_key = ? AND created_at <= ?;
 
+deleteOlderEpisodeUpserts:
+DELETE FROM progress_outbox_operation
+WHERE scope_key = ? AND canonical_episode_key = ? AND operation_type = 'upsert' AND created_at <= ?;
+
 deleteOlderTitleOperations:
 DELETE FROM progress_outbox_operation
 WHERE scope_key = ? AND canonical_title_key = ? AND created_at <= ?;
