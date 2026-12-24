@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import media.conduit.mobile.PlaybackSessionCallbacks
 import media.conduit.mobile.PlaybackSessionController
+import media.conduit.mobile.PlaybackState
 import media.conduit.mobile.account.PlaybackSource
 import media.conduit.mobile.account.StreamItem
 import media.conduit.mobile.account.SubtitleItem
@@ -110,6 +111,16 @@ class DownloadsTest {
         val request = downloads().playbackRequest(download("one"), 0, 0, null).copy(hasNextEpisode = true)
         session.start(request, callbacks("download"))
         session.attach(request.identity, callbacks("details"), Any())
+        session.playNext()
+        assertEquals("download", next)
+
+        // A replacement drives the player while it resolves. Backing out hands the download back.
+        next = ""
+        session.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 1, durationMs = 9, videoWidth = 16, videoHeight = 9))
+        val other = request.identity.copy(mediaId = "other", videoId = "other")
+        session.beginTransition("Other", "Other", null, identity = other)
+        session.attachTransition(other, callbacks("other"), Any())
+        assertEquals(request, session.returnToOutgoing())
         session.playNext()
         assertEquals("download", next)
     }

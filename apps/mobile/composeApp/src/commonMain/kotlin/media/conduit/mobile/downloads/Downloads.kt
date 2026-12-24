@@ -153,6 +153,7 @@ class Downloads(
     fun remove(id: String) {
         _items.update { items -> items.filterNot { it.id == id } }
         _savedBytes.update { it - id }
+        subtitleSearches.getAndUpdate { it - id }[id]?.cancel()
         scope.launch { platform.deleteFiles(id) }
     }
 

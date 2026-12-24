@@ -208,6 +208,8 @@ class PlaybackSessionController(
     internal val p2p = P2pSessionController()
 
     private var callbacks: PlaybackSessionCallbacks? = null
+    /** What the current video started with. No screen attaches these again for a download. */
+    private var startedWith: PlaybackSessionCallbacks? = null
 
     /**
      * The details screen whose [callbacks] drive playback, while it is composed.
@@ -270,6 +272,7 @@ class PlaybackSessionController(
         }
         if (!sameStream) queuedNext = null
         this.callbacks = callbacks
+        startedWith = callbacks
         state = if (sameStream) {
             // Reopening a minimized stream should resume the live player. Keeping
             // the existing playback state avoids rebuilding the stream and
@@ -541,6 +544,7 @@ class PlaybackSessionController(
     }
 
     fun cancelTransition() {
+        if (state.request?.isDownload == true) callbacks = startedWith
         if (state.transition != null) state = state.copy(transition = null, recoveryError = null)
     }
 
