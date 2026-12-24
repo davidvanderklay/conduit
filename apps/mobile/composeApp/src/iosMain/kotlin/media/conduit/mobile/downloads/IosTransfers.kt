@@ -149,8 +149,7 @@ internal class IosTransfers(
                 // It may have been removed, paused or renewed meanwhile.
                 if (current == null || current.state != DownloadState.Queued || current.url != download.url) return@addOperationWithBlock followList()
                 downloads.update(download.id) { it.copy(totalBytes = size) }
-                val missing = missingBytes(download.id)
-                if (size != null && missing > 0) fail(download.id, DownloadProblem.notEnoughStorage(missing)) else begin(current)
+                begin(current.copy(totalBytes = size))
             }
         }
     }
@@ -167,9 +166,11 @@ internal class IosTransfers(
     private fun begin(download: Download) {
         if (files.savedBytes(download.id) > 0) return finish(download.id)
         val partial = download.resumeData?.let { NSData.create(base64EncodedString = it, options = 0u) }
+        if (partial == null) downloads.saved(download.id, 0)
+        val missing = missingBytes(download.id)
+        if (download.totalBytes != null && missing > 0) return fail(download.id, DownloadProblem.notEnoughStorage(missing))
         val task = if (partial != null) session.downloadTaskWithResumeData(partial) else {
             val url = NSURL.URLWithString(download.url) ?: return fail(download.id, DownloadProblem.NotAFile)
-            downloads.saved(download.id, 0)
             session.downloadTaskWithRequest(request(url, download.headers))
         }
         task.taskDescription = download.id
@@ -263,7 +264,7 @@ internal class IosTransfers(
         if (first) {
             val validator = response.valueForHTTPHeaderField("ETag") ?: response.valueForHTTPHeaderField("Last-Modified")
             val ranges = response.statusCode == 206L || response.valueForHTTPHeaderField("Accept-Ranges")?.lowercase() == "bytes"
-            downloads.update(id) { it.copy(totalBytes = total, canResume = ranges && validator != null) }
+            downloads.update(id) { it.copy(totalBytes = total ?: it.totalBytes, canResume = ranges && validator != null) }
             val missing = missingBytes(id)
             if (missing > 0) fail(id, DownloadProblem.notEnoughStorage(missing))
         } else if (files.freeBytes() < ReservedBytes / 2) {
@@ -322,7 +323,7 @@ internal class IosTransfers(
             if (files.freeBytes() < ReservedBytes / 2) return fail(id, DownloadProblem.StorageFull)
             // Closing the app from the app switcher stops its transfers, which says nothing about the source.
             if (didCompleteWithError.userInfo[NSURLErrorBackgroundTaskCancelledReasonKey]?.toString() == ClosedByViewer) return followList()
-            if (code == NSURLErrorTimedOut && received <= furthest) return fail(id, DownloadProblem.StoppedResponding)
+            if (code == NSURLErrorTimedOut && (partial == null || received <= furthest)) return fail(id, DownloadProblem.StoppedResponding)
         }
         val gotFurther = partial != null && received > furthest
         downloads.update(id) { it.copy(attempts = if (gotFurther) 1 else it.attempts + 1, furthestBytes = maxOf(received, furthest)) }
@@ -381,11 +382,11 @@ internal class IosTransfers(
 
     private fun request(url: NSURL, headers: Map<String, String>) = NSMutableURLRequest(uRL = url).apply {
         setValue("conduit Mobile", forHTTPHeaderField = "User-Agent")
-        // So the announced size is the size of the file.
-        setValue("identity", forHTTPHeaderField = "Accept-Encoding")
         // The whole file, or with resume data the part iOS asks for.
         headers.filterKeys { !it.equals("Range", ignoreCase = true) }
             .forEach { (name, value) -> setValue(value, forHTTPHeaderField = name) }
+        // So the announced size is the size of the file.
+        setValue("identity", forHTTPHeaderField = "Accept-Encoding")
     }
 
     private fun start(file: NSURL, bytes: Int): ByteArray {
