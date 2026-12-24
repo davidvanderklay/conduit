@@ -115,7 +115,8 @@ internal fun HomeScreen(
     val posterWatches = rememberPosterWatches(
         remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,
     )
-    val hero = rememberHeroTitle(visibleCatalogs, active)
+    // A changed age limit may rule out the title on screen.
+    val hero = key(LocalAgeLimit.current) { rememberHeroTitle(visibleCatalogs, active) }
     KeepHomeAtTop(
         listState,
         rowKeys = listOf(hero != null, sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },

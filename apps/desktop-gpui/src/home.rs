@@ -101,7 +101,7 @@ impl Home {
             error: None,
             saving: Task::ready(()),
         };
-        home.pick_hero();
+        home.pick_hero(cx);
         for index in 0..home.rows.len() {
             home.load_row(index, cx);
         }
@@ -139,7 +139,7 @@ impl Home {
                     last.unwrap_or_default()
                 });
                 this.rows[index].items = Some(items);
-                this.pick_hero();
+                this.pick_hero(cx);
                 this.save(cx);
                 this.list.remeasure_items(index + 1..index + 2);
                 cx.notify();
@@ -174,24 +174,39 @@ impl Home {
         }
         // Its title may have come from a collection that is gone.
         self.hero = Hero::Waiting;
-        self.pick_hero();
+        self.pick_hero(cx);
         cx.notify();
     }
 
     /// Called when the viewer comes back to the page.
-    pub fn opened(&mut self) {
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.hero_day, hero::today()) != self.hero_day {
             self.hero = Hero::Waiting;
-            self.pick_hero();
+            self.pick_hero(cx);
         }
     }
 
-    fn pick_hero(&mut self) {
-        let mut rows = self.rows.iter().map(|row| row.items.as_deref());
+    fn pick_hero(&mut self, cx: &mut Context<Self>) {
+        // The age limit may have changed since.
+        if let Hero::Title(item) = &self.hero
+            && self
+                .shown_items(std::slice::from_ref(&**item), cx)
+                .items
+                .is_empty()
+        {
+            self.hero = Hero::Waiting;
+        }
         match &mut self.hero {
-            Hero::Waiting | Hero::Nothing => self.hero = Hero::pick(rows, self.hero_day),
+            Hero::Waiting | Hero::Nothing => {
+                let rows = self.rows.iter().map(|row| {
+                    let shown = self.shown_items(row.items.as_deref()?, cx);
+                    (!shown.checking).then_some(shown.items)
+                });
+                self.hero = Hero::pick(rows, self.hero_day);
+            }
             // The same title as its row knows it now.
             Hero::Title(shown) => {
+                let mut rows = self.rows.iter().map(|row| row.items.as_deref());
                 let same = |item: &&CatalogItem| {
                     item.background.is_some() && library::key(item) == library::key(shown)
                 };
@@ -227,6 +242,7 @@ impl Home {
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
         self.continue_cards = continuing::cards(&self.library, cx);
+        self.pick_hero(cx);
         if self.library.read(cx).is_limited() {
             // Rows come and go with the ratings of their titles.
             self.list.remeasure();

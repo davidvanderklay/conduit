@@ -29,12 +29,15 @@ pub enum Hero {
 impl Hero {
     /// Takes a title from the first row that has one with a picture. A row that
     /// is `None` is still loading. `day` picks whose turn it is.
-    pub fn pick<'a>(rows: impl Iterator<Item = Option<&'a [CatalogItem]>>, day: usize) -> Self {
+    pub fn pick<'a, Row>(rows: impl Iterator<Item = Option<Row>>, day: usize) -> Self
+    where
+        Row: IntoIterator<Item = &'a CatalogItem>,
+    {
         for row in rows {
             let Some(items) = row else {
                 return Self::Waiting;
             };
-            let pictured = items.iter().filter(|item| item.background.is_some());
+            let pictured = items.into_iter().filter(|item| item.background.is_some());
             let titles: Vec<_> = pictured.take(TURNS).collect();
             if !titles.is_empty() {
                 return Self::Title(Box::new(titles[day % titles.len()].clone()));

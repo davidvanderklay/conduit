@@ -869,7 +869,7 @@ impl Conduit {
                 Section::Settings(page)
             }
             _ => {
-                home.update(cx, |home, _| home.opened());
+                home.update(cx, |home, cx| home.opened(cx));
                 Section::Home
             }
         };
