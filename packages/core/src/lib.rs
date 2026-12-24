@@ -17,9 +17,9 @@ pub use error::CoreError;
 pub use playback::{PlaybackSource, Stream, StreamBehaviorHints, StreamCandidate};
 pub use resource::{ExtraArg, ResourceRequest};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogItem {
     pub id: String,
@@ -32,6 +32,22 @@ pub struct CatalogItem {
     pub background: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "loose_text")]
+    pub logo: Option<String>,
+    #[serde(default, deserialize_with = "loose_text")]
+    pub release_info: Option<String>,
+    #[serde(default, deserialize_with = "loose_text")]
+    pub imdb_rating: Option<String>,
+}
+
+/// Text that some add-ons send as a number. Anything else counts as missing, so
+/// that it does not cost the whole title.
+fn loose_text<'de, D: Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(value)? {
+        serde_json::Value::String(text) => Some(text),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

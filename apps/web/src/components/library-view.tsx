@@ -14,6 +14,7 @@ import { orderLibraryItems, type LibrarySort } from "../lib/library-order"
 import { useLibrary, useLibraryToggle } from "../lib/library"
 import { completionEpisodeIds, seriesWatchVideos } from "../lib/watch-status"
 import { mediaForWatchActions, setEpisodeWatched, setVideosWatched } from "../lib/watch-actions"
+import { PosterRating } from "./poster-rating"
 import { PosterWatchStatus } from "./poster-watch-status"
 import { useAddToCollectionAction } from "./add-to-collection"
 import { PosterActionMenu } from "./poster-action-menu"
@@ -281,6 +282,7 @@ export function LibraryView({
                     onSelect={() => onSelect(catalogItem, resume)}
                   />
                 </div>
+                <PosterRating item={catalogItem} />
                 <div className="pointer-events-none absolute right-2 top-2">
                   <PosterWatchStatus item={catalogItem} addons={addons} />
                 </div>

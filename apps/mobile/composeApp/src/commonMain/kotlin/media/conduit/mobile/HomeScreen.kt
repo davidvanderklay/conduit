@@ -113,17 +113,24 @@ internal fun HomeScreen(
     val posterWatches = rememberPosterWatches(
         remember(visibleCatalogs) { visibleCatalogs.flatMap { it.items } }, sync.snapshot, metadataCache,
     )
+    val hero = rememberHeroTitle(visibleCatalogs, active)
     KeepHomeAtTop(
         listState,
-        rowKeys = listOf(sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
+        rowKeys = listOf(hero != null, sync.offline, sync.issue != null, continueWatching.isNullOrEmpty(), loading, catalogError) + visibleCatalogs.map { it.key },
     )
     val continueRowState = rememberHomeRowState(continueWatching.orEmpty().map { progressTitleUiKey(it.progress) })
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = headerBottom() + 24.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(top = if (hero != null) 0.dp else headerBottom() + 24.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
+        hero?.let { item ->
+            item(key = "hero") {
+                val saved = sync.snapshot?.library.orEmpty().any { it.type == item.type && it.id == item.id }
+                HomeHero(item, saved, onOpen = { onSelect(item, null) }, onSave = { onMutation(ProfileMutation.SetLibrary(item, !saved)) })
+            }
+        }
         if (sync.offline) {
             item(key = "sync") { StatusPill("Offline · showing saved activity", MaterialTheme.colorScheme.tertiary, Modifier.padding(horizontal = PageGutter)) }
         } else if (sync.issue != null) {

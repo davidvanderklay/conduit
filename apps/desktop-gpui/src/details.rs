@@ -14,7 +14,7 @@ use crate::{
     opening::{self, Artwork},
     page,
     player::format_time,
-    posters::{OpenTitle, Start},
+    posters::{OpenTitle, Start, library_button},
     preferences::{self, ResumeBehavior},
     queue::{self, Action, Queue, QueueItem, UpNext},
     sources::{self, EpisodeSource},
@@ -956,7 +956,12 @@ impl Details {
                     .children(play)
                     .children(self.watched_button(cx))
                     .children(self.trailer_button())
-                    .children(self.library_button(cx))
+                    .children(library_button(
+                        "library-toggle",
+                        &self.library,
+                        &self.item(),
+                        cx,
+                    ))
                     .children(self.queue_button(cx)),
             )
             .children(source.map(|source| {
@@ -987,28 +992,6 @@ impl Details {
             theme::secondary_button("trailer", glyph)
                 .child("Trailer")
                 .on_press(move |_, _, cx| cx.open_url(&trailer)),
-        )
-    }
-
-    fn library_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let item = self.item();
-        let key = library::key(&item);
-        let library = self.library.read(cx);
-        library.items().filter(|_| library::can_save(&item))?;
-        let (name, label, color) = if library.is_saved(&key) {
-            ("check", "Remove from library", theme::amber_300())
-        } else {
-            ("plus", "Add to library", theme::zinc_100())
-        };
-        let glyph = icon(name, px(16.)).text_color(color);
-        Some(
-            theme::secondary_button("library-toggle", glyph)
-                .text_color(color)
-                .child(label)
-                .on_press(cx.listener(move |this, _, _, cx| {
-                    this.library
-                        .update(cx, |library, cx| library.toggle_saved(&item, cx));
-                })),
         )
     }
 
@@ -1123,19 +1106,20 @@ impl Details {
                 .children(description.map(paragraph));
         };
         let released = meta.released.as_deref().map(display_date);
+        // IMDb's own yellow, whatever the accent.
         let rating = meta.rating.clone().map(|rating| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(icon("star", px(14.)).text_color(theme::amber_400()))
+                .child(icon("star", px(14.)).text_color(theme::warning_400()))
                 .child(rating)
                 .child(
                     div()
                         .px(px(4.))
                         .py(px(2.))
                         .rounded(px(4.))
-                        .bg(theme::amber_400())
+                        .bg(theme::warning_400())
                         .text_size(px(9.))
                         .line_height(px(12.))
                         .font_weight(theme::BOLD)

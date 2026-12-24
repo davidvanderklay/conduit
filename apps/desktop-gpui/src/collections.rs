@@ -128,8 +128,7 @@ impl Source {
                 media_type: media_type.clone(),
                 name: name.clone(),
                 poster: poster.clone(),
-                background: None,
-                description: None,
+                ..Default::default()
             }]),
             Self::Known(KnownSource::Catalog {
                 addon,
@@ -321,9 +320,7 @@ mod tests {
             id: id.into(),
             media_type: "movie".into(),
             name: id.into(),
-            poster: None,
-            background: None,
-            description: None,
+            ..Default::default()
         };
         let sources = [item("a"), item("b"), item("a")];
         let profile = Profile {

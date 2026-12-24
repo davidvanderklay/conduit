@@ -19,11 +19,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -376,7 +378,15 @@ data class CatalogItem(
     val background: String? = null,
     val description: String? = null,
     val releaseInfo: String? = null,
+    @Serializable(with = AnyTextSerializer::class) val logo: String? = null,
+    @Serializable(with = AnyTextSerializer::class) val imdbRating: String? = null,
 )
+
+/** Some add-ons send a number, or something else, where the others send text. That must not cost the whole row. */
+internal object AnyTextSerializer : JsonTransformingSerializer<String>(String.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        JsonPrimitive((element as? JsonPrimitive)?.contentOrNull.orEmpty())
+}
 
 @Serializable
 data class VideoItem(

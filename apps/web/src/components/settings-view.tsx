@@ -708,6 +708,20 @@ function AppearanceSettings({ preferences, update }: PreferencePageProps) {
         />
         <Divider />
         <SettingToggle
+          label="Ratings on posters"
+          description="Show the IMDb rating when a catalog includes it."
+          checked={preferences.posterRatings}
+          onChange={(value) => update("posterRatings", value)}
+        />
+        <Divider />
+        <SettingToggle
+          label="Home banner"
+          description="Show one large title at the top of Home."
+          checked={preferences.homeHero}
+          onChange={(value) => update("homeHero", value)}
+        />
+        <Divider />
+        <SettingToggle
           label="Reduce animations"
           description="Use simpler transitions and less interface motion."
           checked={preferences.reducedMotion}
@@ -2053,6 +2067,8 @@ function importedPreferences(
     "reducedMotion",
     "amoledBlack",
     "posterTitles",
+    "posterRatings",
+    "homeHero",
     "subtitleOutline",
     "rememberLastProfile",
     "debugLogging",

@@ -1223,9 +1223,9 @@ function MediaSummary({
         ))}
         {imdbRating && (
           <span className="flex items-center gap-1.5">
-            <Star className="fill-amber-400 text-amber-400" size={14} />
+            <Star className="fill-warning-400 text-warning-400" size={14} />
             {imdbRating}
-            <span className="rounded bg-amber-400 px-1 py-0.5 text-[9px] font-black text-zinc-950">
+            <span className="rounded bg-warning-400 px-1 py-0.5 text-[9px] font-black text-zinc-950">
               IMDb
             </span>
           </span>

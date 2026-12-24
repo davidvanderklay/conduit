@@ -69,6 +69,10 @@ pub struct Preferences {
     pub accent: Accent,
     /// Titles under posters. Continue Watching always has them, for the episode.
     pub poster_titles: bool,
+    /// IMDb ratings on posters, where the catalog has them.
+    pub poster_ratings: bool,
+    /// One large title at the top of Home.
+    pub home_hero: bool,
     /// The size of everything, in percent. Not in the web app: browsers have it.
     pub zoom: u32,
     /// Whose sources a title's page lists. `None` lists everyone's.
@@ -100,6 +104,8 @@ impl Default for Preferences {
             amoled_black: false,
             accent: Accent::Amber,
             poster_titles: true,
+            poster_ratings: false,
+            home_hero: false,
             zoom: 100,
             last_stream_addon_id: None,
         }
@@ -171,6 +177,14 @@ pub fn accent() -> Accent {
 
 pub fn poster_titles() -> bool {
     CURRENT.read().poster_titles
+}
+
+pub fn poster_ratings() -> bool {
+    CURRENT.read().poster_ratings
+}
+
+pub fn home_hero() -> bool {
+    CURRENT.read().home_hero
 }
 
 pub fn update(change: impl FnOnce(&mut Preferences)) {

@@ -404,6 +404,7 @@ impl LibraryItem {
             poster: self.poster.clone(),
             background: self.background.clone(),
             description: self.description.clone(),
+            ..Default::default()
         }
     }
 }

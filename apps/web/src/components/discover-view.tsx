@@ -19,6 +19,7 @@ import {
 } from "../lib/poster-layout"
 import { Card } from "./ui/card"
 import { BrowsePosterMenu } from "./browse-poster-menu"
+import { PosterRating } from "./poster-rating"
 import { PosterWatchStatus } from "./poster-watch-status"
 import { VirtualPosterGrid } from "./virtual-poster-grid"
 import { PageHeader, pageClassName } from "./ui/page"
@@ -276,6 +277,7 @@ export function DiscoverView({
                       onSelect={() => onSelect(item)}
                     />
                   </div>
+                  <PosterRating item={item} />
                   <div className="pointer-events-none absolute right-2 top-2">
                     <PosterWatchStatus item={item} addons={addons} />
                   </div>

@@ -47,6 +47,8 @@ data class DevicePreferences(
     val accentColor: AccentColor = AccentColor.Amber,
     /** Titles under posters. Continue Watching always has them, for the episode. */
     val posterTitles: Boolean = true,
+    val posterRatings: Boolean = false,
+    val homeHero: Boolean = false,
     val navigationStyle: NavigationStyle = NavigationStyle.Adaptive,
     val railOnTablets: Boolean = false,
     val reduceAnimations: Boolean = false,
@@ -103,6 +105,8 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
             ?.let { runCatching { AccentColor.valueOf(it) }.getOrNull() }
             ?: AccentColor.Amber,
         posterTitles = bool("poster-titles", true),
+        posterRatings = bool("poster-ratings", false),
+        homeHero = bool("home-hero", false),
         navigationStyle = store.get(prefix + "navigation")?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: NavigationStyle.Adaptive,
         railOnTablets = bool("rail-on-tablets", false),
         reduceAnimations = bool("reduce-animations", false),
@@ -149,6 +153,8 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "amoled", value.amoledBlack.toString())
         store.put(prefix + "accent-color", value.accentColor.name)
         store.put(prefix + "poster-titles", value.posterTitles.toString())
+        store.put(prefix + "poster-ratings", value.posterRatings.toString())
+        store.put(prefix + "home-hero", value.homeHero.toString())
         store.put(prefix + "navigation", value.navigationStyle.name)
         store.put(prefix + "rail-on-tablets", value.railOnTablets.toString())
         store.put(prefix + "reduce-animations", value.reduceAnimations.toString())

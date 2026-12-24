@@ -12,6 +12,7 @@ import {
 } from "../lib/poster-layout"
 import { searchAddons, searchableCatalogs, type SearchResult } from "../lib/search"
 import { BrowsePosterMenu } from "./browse-poster-menu"
+import { PosterRating } from "./poster-rating"
 import { PosterWatchStatus } from "./poster-watch-status"
 import { PageHeader, pageClassName } from "./ui/page"
 import { EmptyState } from "./ui/empty-state"
@@ -127,6 +128,7 @@ export function SearchView({
                         onSelect={() => onSelect(item)}
                       />
                     </div>
+                    <PosterRating item={item} />
                     <div className="pointer-events-none absolute right-2 top-2">
                       <PosterWatchStatus item={item} addons={addons} />
                     </div>

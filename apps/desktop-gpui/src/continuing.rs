@@ -175,8 +175,7 @@ fn catalog_item(progress: &WatchProgress) -> CatalogItem {
         media_type: progress.core.media_type.clone(),
         name: progress.name.clone(),
         poster: progress.poster.clone(),
-        background: None,
-        description: None,
+        ..Default::default()
     }
 }
 

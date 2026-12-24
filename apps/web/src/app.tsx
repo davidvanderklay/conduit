@@ -31,6 +31,7 @@ import {
   posterTitleClass,
 } from "./lib/poster-layout"
 import { collectionFor, loadCollection, withCollections } from "./lib/collections"
+import { heroTitle } from "./lib/home-hero"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
 import { ProfileLockScreen } from "./components/profile-lock-screen"
 import { ProfileSwitcher } from "./components/profile-switcher"
@@ -45,6 +46,7 @@ import { newProfileAddonFields } from "./lib/addon-sharing"
 import { SettingsView, type SettingsPage } from "./components/settings-view"
 import { LibraryView } from "./components/library-view"
 import { CalendarView } from "./components/calendar-view"
+import { PosterRating } from "./components/poster-rating"
 import { PosterWatchStatus, PosterWatchStatusProvider } from "./components/poster-watch-status"
 import { ContinueWatching, ContinueWatchingView, useProgressList } from "./components/progress-view"
 import { applyPreferences, readPreferences } from "./lib/preferences"
@@ -60,6 +62,7 @@ import { DiscoverView, type DiscoverSelection } from "./components/discover-view
 import { VirtualVerticalList } from "./components/virtual-vertical-list"
 import { FullscreenToggle } from "./components/fullscreen-toggle"
 import { AddToCollectionProvider } from "./components/add-to-collection"
+import { HomeHero } from "./components/home-hero"
 import { BrowsePosterMenu } from "./components/browse-poster-menu"
 import { QueueDrawer, QueueIcon, QueueNotice } from "./components/queue"
 import { useQueueControls } from "./lib/use-queue"
@@ -1462,6 +1465,7 @@ function catalogItemFromPartyMedia(media: WatchPartyMedia): CatalogItem {
 }
 
 type HomeFeedItem =
+  | { key: "hero"; kind: "hero"; item?: CatalogItem }
   | { key: "continue"; kind: "continue"; items: WatchProgress[] }
   | { key: "error"; kind: "error"; errors: string[] }
   | { key: string; kind: "catalog"; row: HomeRow; items: CatalogItem[] }
@@ -1561,7 +1565,24 @@ function MediaHome({
       }
     },
   })
+  const [showsHero] = useState(() => readPreferences().homeHero)
+  // Picked once, so the title does not change while Home is open.
+  const [pickedHero, setPickedHero] = useState<CatalogItem>()
+  const hero =
+    pickedHero ??
+    (showsHero ? heroTitle(rows.map((row) => catalogs.data?.items.get(row.key) ?? [])) : undefined)
+  if (hero !== pickedHero) setPickedHero(hero)
+  const select = (item: CatalogItem) => {
+    setReturnHomeFromStreamSelection(false)
+    setSelectedVideoId(undefined)
+    setSelectedProgress(undefined)
+    setAutoResumeOnOpen(true)
+    setSelectedItem(item)
+  }
   const feedItems: HomeFeedItem[] = [
+    ...(hero || (showsHero && catalogs.isLoading)
+      ? [{ key: "hero" as const, kind: "hero" as const, item: hero }]
+      : []),
     ...(continueWatching.data?.length
       ? [{ key: "continue" as const, kind: "continue" as const, items: continueWatching.data }]
       : []),
@@ -1581,6 +1602,9 @@ function MediaHome({
         gap={32}
         itemKey={(item) => item.key}
         renderItem={(feedItem) => {
+          if (feedItem.kind === "hero") {
+            return <HomeHero item={feedItem.item} profileId={profile.id} onSelect={select} />
+          }
           if (feedItem.kind === "continue") {
             return (
               <ContinueWatching
@@ -1615,13 +1639,7 @@ function MediaHome({
               addons={addons}
               title={row.title}
               items={feedItem.items}
-              onSelect={(item) => {
-                setReturnHomeFromStreamSelection(false)
-                setSelectedVideoId(undefined)
-                setSelectedProgress(undefined)
-                setAutoResumeOnOpen(true)
-                setSelectedItem(item)
-              }}
+              onSelect={select}
               onSeeMore={() =>
                 onDiscover({
                   addonId: row.addonId,
@@ -1767,6 +1785,7 @@ function CatalogShelf({
                 onSelect={() => onSelect(item)}
               />
             </div>
+            <PosterRating item={item} />
             <div className="pointer-events-none absolute right-2 top-2">
               <PosterWatchStatus item={item} addons={addons} />
             </div>

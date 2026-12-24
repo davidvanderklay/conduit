@@ -7,10 +7,11 @@ use crate::{
     continuing::{self, CARD_WIDTH, ContinueCard},
     discover::BrowseTarget,
     focus::{self, Press as _},
-    library::Library,
+    hero::{self, Hero},
+    library::{self, Library},
     meta::catalog_title,
     page::{self, PADDING},
-    posters::{GAP, Place, Posters, menu_button, poster_columns},
+    posters::{GAP, OpenTitle, Place, Posters, Start, library_button, menu_button, poster_columns},
     preferences,
     scrollbar::{gutter, scrollbar},
     theme::{self, alpha, icon},
@@ -34,13 +35,17 @@ pub struct Home {
     library: Entity<Library>,
     posters: Entity<Posters>,
     rows: Vec<Row>,
+    /// Stays the same until the page opens on another day than `hero_day`.
+    hero: Hero,
+    hero_day: usize,
     continue_cards: Vec<ContinueCard>,
     continue_scroll: ScrollHandle,
-    /// One entry for Continue Watching, then one per row. Rows without titles
+    /// One entry for the banner and Continue Watching, then one per row. Rows without titles
     /// are empty, so rows that load late never move the scroll position.
     list: ListState,
-    /// Whether posters had titles when `list` measured its rows.
-    titled: bool,
+    /// Whether posters had titles, and Home a banner, when `list` measured its
+    /// rows.
+    measured: (bool, bool),
     error: Option<SharedString>,
     /// Keeps what is shown for the next start, once it stops changing.
     saving: Task<()>,
@@ -86,13 +91,16 @@ impl Home {
             library,
             posters,
             rows,
+            hero: Hero::default(),
+            hero_day: hero::today(),
             continue_cards: Vec::new(),
             continue_scroll: ScrollHandle::new(),
             list,
-            titled: preferences::poster_titles(),
+            measured: (preferences::poster_titles(), preferences::home_hero()),
             error: None,
             saving: Task::ready(()),
         };
+        home.pick_hero();
         for index in 0..home.rows.len() {
             home.load_row(index, cx);
         }
@@ -130,6 +138,7 @@ impl Home {
                     last.unwrap_or_default()
                 });
                 this.rows[index].items = Some(items);
+                this.pick_hero();
                 this.save(cx);
                 this.list.remeasure_items(index + 1..index + 2);
                 cx.notify();
@@ -162,7 +171,57 @@ impl Home {
                 self.load_row(index, cx);
             }
         }
+        // Its title may have come from a collection that is gone.
+        self.hero = Hero::Waiting;
+        self.pick_hero();
         cx.notify();
+    }
+
+    /// Called when the viewer comes back to the page.
+    pub fn opened(&mut self) {
+        if std::mem::replace(&mut self.hero_day, hero::today()) != self.hero_day {
+            self.hero = Hero::Waiting;
+            self.pick_hero();
+        }
+    }
+
+    fn pick_hero(&mut self) {
+        let mut rows = self.rows.iter().map(|row| row.items.as_deref());
+        match &mut self.hero {
+            Hero::Waiting | Hero::Nothing => self.hero = Hero::pick(rows, self.hero_day),
+            // The same title as its row knows it now.
+            Hero::Title(shown) => {
+                let same = |item: &&CatalogItem| {
+                    item.background.is_some() && library::key(item) == library::key(shown)
+                };
+                if let Some(item) = rows.find_map(|row| row?.iter().find(same)) {
+                    **shown = item.clone();
+                }
+            }
+        }
+        self.list.remeasure_items(0..1);
+    }
+
+    fn hero(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let item = match &self.hero {
+            _ if !preferences::home_hero() => return None,
+            Hero::Nothing => return None,
+            Hero::Waiting => return Some(div().h(px(hero::height(window)))),
+            Hero::Title(item) => item,
+        };
+        let open = OpenTitle {
+            item: (**item).clone(),
+            video_id: None,
+            start: Start::Browse,
+        };
+        let details = theme::button("hero-details", "Details").on_press(cx.listener(
+            move |this, _, _, cx| {
+                this.posters.update(cx, |_, cx| cx.emit(open.clone()));
+            },
+        ));
+        let library = library_button("hero-library", &self.library, item, cx);
+        let buttons = [Some(details), library].into_iter().flatten();
+        Some(hero::view(item, buttons, width, window, cx))
     }
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
@@ -249,7 +308,7 @@ impl Home {
         let poster_height = poster_width * 1.5;
         let Some(items) = &row.items else {
             // Holds the row's place while its catalog loads.
-            let title = if self.titled { 28. } else { 0. };
+            let title = if self.measured.0 { 28. } else { 0. };
             let placeholder = div().h(px(poster_height + title));
             return section(row.title.clone(), None, placeholder);
         };
@@ -288,8 +347,8 @@ impl Render for Home {
         if !self.library.read(cx).answered() {
             return div().size_full();
         }
-        let titled = preferences::poster_titles();
-        if std::mem::replace(&mut self.titled, titled) != titled {
+        let measured = (preferences::poster_titles(), preferences::home_hero());
+        if std::mem::replace(&mut self.measured, measured) != measured {
             self.list.remeasure();
         }
         let width = units(window.viewport_size().width - gutter(&self.list, cx))
@@ -298,8 +357,11 @@ impl Render for Home {
         let rows = list(
             self.list.clone(),
             cx.processor(
-                move |this, index: usize, _, cx| match index.checked_sub(1) {
-                    None => this.continue_row(width, cx),
+                move |this, index: usize, window, cx| match index.checked_sub(1) {
+                    None => div()
+                        .children(this.hero(width + PADDING * 2., window, cx))
+                        .child(this.continue_row(width, cx))
+                        .into_any_element(),
                     Some(row) => this.poster_row(row, width, cx),
                 },
             ),

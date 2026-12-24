@@ -3,6 +3,7 @@
 use crate::{
     details,
     focus::Press as _,
+    hero,
     home::progress_line,
     images::artwork,
     library::{self, Key, Library},
@@ -203,6 +204,14 @@ impl Posters {
         let state = self
             .library
             .update(cx, |library, cx| library.watch_state(item, cx));
+        let rating = preferences::poster_ratings()
+            .then(|| {
+                let meta = self.library.read(cx).meta(&key);
+                let known = meta.and_then(|meta| meta.rating.as_deref());
+                hero::rating(item.imdb_rating.as_deref()).or_else(|| hero::rating(known))
+            })
+            .flatten()
+            .map(rating_badge);
         let title = div()
             .flex_1()
             .min_w_0()
@@ -238,7 +247,7 @@ impl Posters {
                 cx.listener(move |_, _, _, cx| cx.emit(open.clone())),
             )
             .child(with_progress(
-                poster(item, (width, width * 1.5), state),
+                poster(item, (width, width * 1.5), state).children(rating),
                 fraction,
                 resumable,
             ))
@@ -440,6 +449,32 @@ fn library_items(
     (mark, save)
 }
 
+/// Saves a title, or takes it out again. Not there until the library is known.
+pub fn library_button(
+    id: &'static str,
+    library: &Entity<Library>,
+    item: &CatalogItem,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let known = library.read(cx);
+    known.items().filter(|_| library::can_save(item))?;
+    let (name, label, color) = if known.is_saved(&library::key(item)) {
+        ("check", "Remove from library", theme::amber_300())
+    } else {
+        ("plus", "Add to library", theme::zinc_100())
+    };
+    let glyph = icon(name, px(16.)).text_color(color);
+    let (library, item) = (library.clone(), item.clone());
+    Some(
+        theme::secondary_button(id, glyph)
+            .text_color(color)
+            .child(label)
+            .on_press(move |_, _, cx| {
+                library.update(cx, |library, cx| library.toggle_saved(&item, cx));
+            }),
+    )
+}
+
 pub fn open_item(
     posters: &Entity<Posters>,
     label: &'static str,
@@ -505,6 +540,26 @@ fn poster(item: &CatalogItem, size: (f32, f32), state: PosterWatchState) -> gpui
             }
             PosterWatchState::Unwatched => None,
         })
+}
+
+/// The IMDb rating, in the corner the watched mark leaves free.
+fn rating_badge(rating: String) -> Div {
+    div()
+        .absolute()
+        .top(px(8.))
+        .left(px(8.))
+        .h(px(24.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(6.))
+        .bg(alpha(theme::zinc_950(), 0.8))
+        .text_size(px(12.))
+        .font_weight(theme::SEMIBOLD)
+        .text_color(theme::white())
+        .child(icon("star", px(11.)).text_color(theme::zinc_300()))
+        .child(rating)
 }
 
 /// The dots that open a card's menu. They show while the card's group is hovered.
