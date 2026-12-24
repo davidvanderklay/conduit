@@ -18,7 +18,7 @@ The mobile client currently supports:
   PKCE and the `conduit://oauth/callback` deep link;
 - first-account recovery-code display and household creation;
 - household profiles, profile switching, profile creation/editing, kids
-  profiles, avatars, [PINs](profile-pins.md), and add-ons linked or copied
+  profiles, avatars, [PINs](profile-pins.md), [age limits](age-limits.md), and add-ons linked or copied
   between profiles;
 - synchronized profile state for installed add-ons, library items, watch
   status, history, and continue watching;

@@ -56,7 +56,6 @@ These are open for discussion and have no order or date:
 - [Cloudstream plugins](https://github.com/davidvanderklay/conduit/issues/330)
 - [Offline downloads](https://github.com/davidvanderklay/conduit/issues/328)
 - [More themes and layout options](https://github.com/davidvanderklay/conduit/issues/326)
-- [Profile PINs and content rating limits](https://github.com/davidvanderklay/conduit/issues/324)
 - [Collections](https://github.com/davidvanderklay/conduit/issues/323)
 
 ## Public access

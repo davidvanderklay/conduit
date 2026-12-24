@@ -21,7 +21,7 @@ By default, `addons[].manifestUrl` is omitted because configured URLs can carry
 API keys or other credentials. A user can explicitly include those URLs while
 exporting to make the add-ons transferable. Such an export should be handled
 like a password backup. Server encryption keys, account records, password
-hashes, PINs, sessions, household memberships, and data from other profiles are
+hashes, PINs, [age limits](age-limits.md), sessions, household memberships, and data from other profiles are
 never part of this format. Home row changes, links to another profile's add-ons, and
 Trakt, Simkl, or MDBList connections are not exported either.
 
