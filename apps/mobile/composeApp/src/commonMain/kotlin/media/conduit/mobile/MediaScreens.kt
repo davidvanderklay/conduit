@@ -5204,7 +5204,7 @@ private fun AddonManagerScreen(
         val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 112.dp + systemBottom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { AddonSectionLabel("Overview") }
-        item { Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(addons.size to "Add-ons", activeCount to "Active", catalogCount to "Catalogs").forEachIndexed { index, stat ->
                     if (index > 0) VerticalDivider(Modifier.height(54.dp), color = Color.White.copy(.1f))
@@ -5213,7 +5213,7 @@ private fun AddonManagerScreen(
             }
         } }
         if (profile != null) item {
-            Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 AddonSourceRow(profile, profiles, null, api, requireNotNull(state.endpoint).baseUrl, account.session.token, Modifier.padding(16.dp)) {
                     onProfilesChanged(); onChanged()
                 }
@@ -5221,18 +5221,17 @@ private fun AddonManagerScreen(
         }
         if (!linked) {
             item { AddonSectionLabel("Add add-on") }
-            item { Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(manifestUrl, { manifestUrl = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("https://…/manifest.json") }, singleLine = true)
-                Button(
-                    onClick = {
+            item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ConduitField(manifestUrl, { manifestUrl = it }, "Manifest URL", Modifier.fillMaxWidth(), placeholder = "https://…/manifest.json", showLabel = false)
+                ConduitButton(
+                    DialogAction(if (busy) "Verifying…" else "Install add-on", enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank()) {
                         val url = normalizeManifestUrl(manifestUrl)
                         runMutation(onSuccess = { manifestUrl = "" }) { base, token, id ->
                             api.installAddon(base, token, id, url)
                         }
                     },
-                    enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) { Text(if (busy) "Verifying…" else "Install add-on") }
+                    Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+                )
             } } }
         }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) } }
@@ -5250,7 +5249,7 @@ private fun AddonManagerScreen(
             val types = addon.manifest["types"]?.let { value -> runCatching { value.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull } }.getOrDefault(emptyList()) } ?: emptyList()
             val hints = addon.manifest["behaviorHints"]?.let { runCatching { it.jsonObject }.getOrNull() }
             val configurable = hints?.get("configurable")?.jsonPrimitive?.booleanOrNull == true || hints?.get("configurationRequired")?.jsonPrimitive?.booleanOrNull == true
-            Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(shape = RoundedCornerShape(14.dp), color = Color.White.copy(.045f), modifier = Modifier.size(62.dp)) {
@@ -5258,7 +5257,7 @@ private fun AddonManagerScreen(
                             else Icon(Icons.Rounded.Extension, null, Modifier.padding(16.dp), tint = MaterialTheme.colorScheme.primary)
                         }
                         Spacer(Modifier.width(14.dp)); Column(Modifier.weight(1f)) { Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis); version?.let { Text("Version $it", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                        Switch(addon.enabled, { enabled -> runMutation { base, token, id -> api.setAddonEnabled(base, token, id, addon.id, enabled) } }, enabled = !linked && !busy)
+                        ConduitSwitch(addon.enabled, { enabled -> runMutation { base, token, id -> api.setAddonEnabled(base, token, id, addon.id, enabled) } }, enabled = !linked && !busy)
                     }
                     if (!linked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         IconButton(onClick = { runMutation { base, token, id -> api.moveAddon(base, token, id, addon.id, index - 1) } }, enabled = index > 0 && !busy) { Icon(Icons.Rounded.ArrowUpward, "Move $name up") }
