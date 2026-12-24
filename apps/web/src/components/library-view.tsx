@@ -12,6 +12,7 @@ import {
 } from "../lib/poster-layout"
 import { orderLibraryItems, type LibrarySort } from "../lib/library-order"
 import { useLibrary, useLibraryToggle } from "../lib/library"
+import { catalogTitle, useAllowedTitles } from "../lib/ratings"
 import { completionEpisodeIds, seriesWatchVideos } from "../lib/watch-status"
 import { mediaForWatchActions, setEpisodeWatched, setVideosWatched } from "../lib/watch-actions"
 import { PosterRating } from "./poster-rating"
@@ -23,6 +24,7 @@ import { queueItemFor } from "../lib/queue"
 import { useQueueControls } from "../lib/use-queue"
 import { PaginationControls } from "./pagination-controls"
 import { PosterResumeButton } from "./poster-resume-button"
+import { RatingLimitNotice } from "./rating-limit"
 import { VirtualPosterGrid } from "./virtual-poster-grid"
 import { Button } from "./ui/button"
 import { Card } from "./ui/card"
@@ -39,6 +41,8 @@ interface DisplayItem {
 }
 
 const PAGE_SIZE = 48
+
+const NO_ITEMS: LibraryItem[] = []
 
 export function LibraryView({
   profileId,
@@ -93,11 +97,11 @@ export function LibraryView({
     }
     return latest
   }, [progress.data])
+  const allowed = useAllowedTitles(library.data?.items ?? NO_ITEMS, catalogTitle)
+  const hidesAll = allowed.items.length === 0 && Boolean(library.data?.items.length)
   const filteredItems = useMemo(
-    () => (library.data?.items ?? []).filter(
-      (item) => filter === "all" || item.type === filter,
-    ),
-    [filter, library.data?.items],
+    () => allowed.items.filter((item) => filter === "all" || item.type === filter),
+    [filter, allowed.items],
   )
   const statusSort = sort === "watched" || sort === "not-watched"
   const statusMetadata = useQuery({
@@ -191,7 +195,8 @@ export function LibraryView({
           {library.error?.message ?? resolved.error?.message ?? statusMetadata.error?.message}
         </Card>
       )}
-      {orderingReady && resolved.data && items.length === 0 && (
+      {hidesAll && <RatingLimitNotice {...allowed} />}
+      {orderingReady && resolved.data && items.length === 0 && !hidesAll && (
         <EmptyState
           className="mt-6"
           icon={Film}

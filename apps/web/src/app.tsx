@@ -1,7 +1,7 @@
 import { API_LEVEL } from "@conduit/updates"
 import { useUpdates } from "./lib/updates"
 import { UpdatesView } from "./components/updates-view"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Check, Film, Globe2, Search, Server, Shield, X, ChevronRight } from "lucide-react"
 import {
@@ -22,6 +22,7 @@ import {
 } from "./lib/server"
 import { loadCatalog, type CatalogItem } from "./lib/core"
 import { clearUnlocked, isLocked, markUnlocked, useUnlocked } from "./lib/profile-lock"
+import { RatingLimitContext, catalogTitle, useAllowedTitles } from "./lib/ratings"
 import { readLastProfileId, rememberLastProfileId } from "./lib/profile-preference"
 import {
   posterCaptionButtonClass,
@@ -49,7 +50,8 @@ import { LibraryView } from "./components/library-view"
 import { CalendarView } from "./components/calendar-view"
 import { PosterRating } from "./components/poster-rating"
 import { PosterWatchStatus, PosterWatchStatusProvider } from "./components/poster-watch-status"
-import { ContinueWatching, ContinueWatchingView, useProgressList } from "./components/progress-view"
+import { ContinueWatching, ContinueWatchingView, NO_PROGRESS, progressTitle, useProgressList } from "./components/progress-view"
+import { RatingGate, RatingLimitNotice } from "./components/rating-limit"
 import { applyPreferences, readPreferences } from "./lib/preferences"
 import { isDesktop } from "./lib/desktop"
 import {
@@ -1005,6 +1007,7 @@ function AuthenticatedApp({
               householdProfiles={activeHousehold.profiles}
               activeProfile={activeProfile}
               hasParentalPin={activeHousehold.hasParentalPin}
+              tmdbEnabled={bootstrap.data!.tmdbEnabled}
               onSelect={selectProfile}
               onCreate={async (values) => {
                 const result = await api<{ profile: Profile }>(
@@ -1014,6 +1017,7 @@ function AuthenticatedApp({
                     body: JSON.stringify({
                       name: values.name,
                       isKids: values.isKids,
+                      ratingLimit: values.ratingLimit,
                       currentPin: values.currentPin,
                       ...newProfileAddonFields(values.addons, activeHousehold.profiles),
                       ...(values.avatarColor ? { avatarColor: values.avatarColor } : {}),
@@ -1309,6 +1313,11 @@ function ProfileApp({
     setSelection(undefined)
   }, [profile.id])
 
+  const closeDetails = () => {
+    setSelection(undefined)
+    if (watchPartyLaunch) onWatchPartyMediaClose()
+  }
+
   // Each queued open gets a fresh number so the details view remounts even
   // when the next item belongs to the title that is already open.
   const playQueued = (item: QueueItem) => {
@@ -1331,6 +1340,7 @@ function ProfileApp({
   }
 
   return (
+    <RatingLimitContext value={tmdbEnabled ? (profile.ratingLimit ?? null) : null}>
     <PosterWatchStatusProvider profileId={profile.id}>
       <AddToCollectionProvider profile={profile}>
         <TrailerPreview />
@@ -1428,30 +1438,29 @@ function ProfileApp({
         />
       )}
       {(watchPartyItem ?? selection?.item) && addons.data && (
-        <MediaDetails
-          key={selection?.queued}
-          accountId={accountId}
-          item={watchPartyItem ?? selection!.item}
-          addons={addons.data.addons}
-          profileId={profile.id}
-          initialVideoId={watchPartyLaunch?.media?.videoId ?? selection?.videoId}
-          initialProgress={selection?.progress}
-          autoResumeOnOpen={!selection?.detailsOnly}
-          startQueued={!watchPartyItem && selection?.queued !== undefined}
-          initialWatchPartyParty={watchPartyLaunch?.party}
-          initialWatchPartySession={watchPartyLaunch?.session}
-          onWatchPartySessionChange={onWatchPartySessionChange}
-          onExternalWatchPartyJoined={onExternalWatchPartyJoined}
-          onWatchPartyJoined={onWatchPartyJoined}
-          onWatchPartyMediaChange={onWatchPartyMediaChange}
-          onBrowse={onMetadataBrowse}
-          onManageAddons={() => onNavigate("addons")}
-          onClose={() => {
-            setSelection(undefined)
-            if (watchPartyLaunch) onWatchPartyMediaClose()
-          }}
-          onPlayQueued={playQueued}
-        />
+        <RatingGate item={watchPartyItem ?? selection!.item} onClose={closeDetails}>
+          <MediaDetails
+            key={selection?.queued}
+            accountId={accountId}
+            item={watchPartyItem ?? selection!.item}
+            addons={addons.data.addons}
+            profileId={profile.id}
+            initialVideoId={watchPartyLaunch?.media?.videoId ?? selection?.videoId}
+            initialProgress={selection?.progress}
+            autoResumeOnOpen={!selection?.detailsOnly}
+            startQueued={!watchPartyItem && selection?.queued !== undefined}
+            initialWatchPartyParty={watchPartyLaunch?.party}
+            initialWatchPartySession={watchPartyLaunch?.session}
+            onWatchPartySessionChange={onWatchPartySessionChange}
+            onExternalWatchPartyJoined={onExternalWatchPartyJoined}
+            onWatchPartyJoined={onWatchPartyJoined}
+            onWatchPartyMediaChange={onWatchPartyMediaChange}
+            onBrowse={onMetadataBrowse}
+            onManageAddons={() => onNavigate("addons")}
+            onClose={closeDetails}
+            onPlayQueued={playQueued}
+          />
+        </RatingGate>
       )}
       {queueOpen && <QueueDrawer queue={queue} onClose={onQueueClose} onPlay={playQueued} />}
       {!(watchPartyItem ?? selection) && (
@@ -1459,6 +1468,7 @@ function ProfileApp({
       )}
       </AddToCollectionProvider>
     </PosterWatchStatusProvider>
+    </RatingLimitContext>
   )
 }
 
@@ -1506,6 +1516,7 @@ function MediaHome({
   onMetadataBrowse: (target: MetadataBrowseTarget) => void
   onPlayQueued: (item: QueueItem) => void
 }) {
+  const limit = useContext(RatingLimitContext)
   const [selectedItem, setSelectedItem] = useState<CatalogItem>()
   const [selectedVideoId, setSelectedVideoId] = useState<string>()
   const [selectedProgress, setSelectedProgress] = useState<WatchProgress>()
@@ -1572,13 +1583,27 @@ function MediaHome({
       }
     },
   })
+  // A limited profile gets the start of each row, so that not every title of every row is looked up.
+  const shelves = useMemo(
+    () =>
+      rows.map((row) => ({
+        row,
+        items: (catalogs.data?.items.get(row.key) ?? []).slice(0, limit === null ? undefined : 40),
+      })),
+    [rows, catalogs.data, limit],
+  )
+  const shelfItems = useMemo(() => shelves.flatMap(({ items }) => items), [shelves])
+  const allowedShelfItems = useAllowedTitles(shelfItems, catalogTitle)
+  const allowed = useMemo(() => new Set(allowedShelfItems.items), [allowedShelfItems.items])
+  const allowedProgress = useAllowedTitles(continueWatching.data ?? NO_PROGRESS, progressTitle)
   const [showsHero] = useState(() => readPreferences().homeHero)
-  // Picked once, so the title does not change while Home is open.
-  const [pickedHero, setPickedHero] = useState<CatalogItem>()
-  const hero =
-    pickedHero ??
-    (showsHero ? heroTitle(rows.map((row) => catalogs.data?.items.get(row.key) ?? [])) : undefined)
-  if (hero !== pickedHero) setPickedHero(hero)
+  // Picked once, so the title does not change while Home is open, unless the age limit does.
+  const [pickedHero, setPickedHero] = useState<{ item: CatalogItem; limit: number | null }>()
+  let hero = pickedHero?.limit === limit ? pickedHero.item : undefined
+  if (!hero && showsHero) {
+    hero = heroTitle(shelves.map(({ items }) => items.filter((item) => allowed.has(item))))
+    if (hero) setPickedHero({ item: hero, limit })
+  }
   const select = (item: CatalogItem) => {
     setReturnHomeFromStreamSelection(false)
     setSelectedVideoId(undefined)
@@ -1590,20 +1615,33 @@ function MediaHome({
     ...(hero || (showsHero && catalogs.isLoading)
       ? [{ key: "hero" as const, kind: "hero" as const, item: hero }]
       : []),
-    ...(continueWatching.data?.length
-      ? [{ key: "continue" as const, kind: "continue" as const, items: continueWatching.data }]
+    ...(allowedProgress.items.length
+      ? [{ key: "continue" as const, kind: "continue" as const, items: allowedProgress.items }]
       : []),
     ...(rows.length > 0 && catalogs.data?.errors.length
       ? [{ key: "error" as const, kind: "error" as const, errors: catalogs.data.errors }]
       : []),
-    ...rows.flatMap((row) => {
-      const items = catalogs.data?.items.get(row.key)
-      return items?.length ? [{ key: row.key, kind: "catalog" as const, row, items }] : []
+    ...shelves.flatMap(({ row, items: all }) => {
+      const items = all.filter((item) => allowed.has(item))
+      return items.length ? [{ key: row.key, kind: "catalog" as const, row, items }] : []
     }),
   ]
+  const openItem = watchPartyLaunch?.media
+    ? catalogItemFromPartyMedia(watchPartyLaunch.media)
+    : selectedItem
+  const closeDetails = () => {
+    setSelectedItem(undefined)
+    if (watchPartyLaunch) onWatchPartyMediaClose()
+    setSelectedProgress(undefined)
+    setAutoResumeOnOpen(true)
+    setReturnHomeFromStreamSelection(false)
+  }
 
   return (
     <main className={pageClassName}>
+      {feedItems.length === 0 && shelfItems.length > 0 && (
+        <RatingLimitNotice {...allowedShelfItems} />
+      )}
       <VirtualVerticalList
         items={feedItems}
         gap={32}
@@ -1659,39 +1697,31 @@ function MediaHome({
         }}
       />
 
-      {(watchPartyLaunch?.media || selectedItem) && (
-        <MediaDetails
-          accountId={accountId}
-          item={
-            watchPartyLaunch?.media
-              ? catalogItemFromPartyMedia(watchPartyLaunch.media)
-              : selectedItem!
-          }
-          addons={addons}
-          profileId={profile.id}
-          initialVideoId={watchPartyLaunch?.media?.videoId ?? selectedVideoId}
-          initialProgress={selectedProgress}
-          autoResumeOnOpen={autoResumeOnOpen}
-          streamSelectionReturnToHome={returnHomeFromStreamSelection}
-          initialWatchPartyParty={watchPartyLaunch?.party}
-          initialWatchPartySession={watchPartyLaunch?.session}
-          onWatchPartySessionChange={onWatchPartySessionChange}
-          onWatchPartyJoined={onWatchPartyJoined}
-          onWatchPartyMediaChange={onWatchPartyMediaChange}
-          onBrowse={onMetadataBrowse}
-          onManageAddons={onManageAddons}
-          onClose={() => {
-            setSelectedItem(undefined)
-            if (watchPartyLaunch) onWatchPartyMediaClose()
-            setSelectedProgress(undefined)
-            setAutoResumeOnOpen(true)
-            setReturnHomeFromStreamSelection(false)
-          }}
-          onPlayQueued={(item) => {
-            setSelectedItem(undefined)
-            onPlayQueued(item)
-          }}
-        />
+      {openItem && (
+        <RatingGate item={openItem} onClose={closeDetails}>
+          <MediaDetails
+            accountId={accountId}
+            item={openItem}
+            addons={addons}
+            profileId={profile.id}
+            initialVideoId={watchPartyLaunch?.media?.videoId ?? selectedVideoId}
+            initialProgress={selectedProgress}
+            autoResumeOnOpen={autoResumeOnOpen}
+            streamSelectionReturnToHome={returnHomeFromStreamSelection}
+            initialWatchPartyParty={watchPartyLaunch?.party}
+            initialWatchPartySession={watchPartyLaunch?.session}
+            onWatchPartySessionChange={onWatchPartySessionChange}
+            onWatchPartyJoined={onWatchPartyJoined}
+            onWatchPartyMediaChange={onWatchPartyMediaChange}
+            onBrowse={onMetadataBrowse}
+            onManageAddons={onManageAddons}
+            onClose={closeDetails}
+            onPlayQueued={(item) => {
+              setSelectedItem(undefined)
+              onPlayQueued(item)
+            }}
+          />
+        </RatingGate>
       )}
     </main>
   )

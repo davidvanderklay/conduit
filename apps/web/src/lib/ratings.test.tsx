@@ -5,7 +5,8 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 import { api } from "./api"
-import { RatingLimitContext, useAllowedTitles } from "./ratings"
+import { RatingGate } from "../components/rating-limit"
+import { RatingLimitContext, catalogTitle, ratingLimitFields, useAllowedTitles } from "./ratings"
 
 vi.mock("./api", async () => ({
   ...(await vi.importActual<typeof import("./api")>("./api")),
@@ -19,20 +20,24 @@ vi.mock("./api", async () => ({
 const RATINGS: Record<string, string | null> = { tt1: "PG", tt2: "R", tt3: null, tt4: "TV-Y7" }
 
 function List({ titles }: { titles: Array<{ id: string; type: string }> }) {
-  return <p>{useAllowedTitles(titles).titles.map(({ id }) => id).join(" ")}</p>
+  return <p>{useAllowedTitles(titles, catalogTitle).items.map(({ id }) => id).join(" ")}</p>
 }
 
-it("shows a limited profile only titles with a rating within its limit", async () => {
-  const asked: string[] = []
+function answerWith(ratings: Record<string, string | null>, asked: string[] = []) {
   vi.mocked(api).mockImplementation(async (_path, init) => {
     const { items } = JSON.parse(String(init?.body)) as {
       items: Array<{ id: string; type: string }>
     }
     asked.push(...items.map(({ type, id }) => `${type}:${id}`))
-    // tt5 could not be checked.
-    const checked = items.filter(({ id }) => id in RATINGS)
-    return { certifications: checked.map((item) => ({ ...item, rating: RATINGS[item.id] })) }
+    // A title that is not here could not be checked.
+    const checked = items.filter(({ id }) => id in ratings)
+    return { certifications: checked.map((item) => ({ ...item, rating: ratings[item.id] })) }
   })
+}
+
+it("shows a limited profile only titles with a rating within its limit", async () => {
+  const asked: string[] = []
+  answerWith(RATINGS, asked)
   const host = document.createElement("div")
   const root = createRoot(host)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -60,4 +65,48 @@ it("shows a limited profile only titles with a rating within its limit", async (
   expect(await show(10, [...movies, { id: "tt4", type: "tv" }])).toBe("tt1 tt4")
   expect(asked).toEqual(["movie:tt5", "series:tt4"])
   act(() => root.unmount())
+})
+
+it("keeps a title closed until it is known to be within the limit", async () => {
+  answerWith({ tt11: "PG", tt12: "R" })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const open = async (id: string) => {
+    const seen: string[] = []
+    const look = () => seen.push(host.textContent ?? "")
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <RatingLimitContext value={10}>
+            <RatingGate item={{ id, type: "movie", name: "Film" }} onClose={() => undefined}>
+              playing
+            </RatingGate>
+          </RatingLimitContext>
+        </QueryClientProvider>,
+      ),
+    )
+    look()
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
+    look()
+    return seen
+  }
+
+  expect(await open("tt11")).toEqual([expect.stringContaining("Checking"), "playing"])
+  // Going from one title to the next must not show the second one first.
+  expect(await open("tt12")).toEqual([
+    expect.stringContaining("Checking"),
+    expect.stringContaining("Not available in this profile"),
+  ])
+  vi.mocked(api).mockRejectedValue(new Error("offline"))
+  expect((await open("tt13"))[1]).toContain("could not be checked")
+  act(() => root.unmount())
+})
+
+it("sends a limit only when it changes, and lets a kids profile follow the default", () => {
+  const kids = { id: "kids", name: "Juno", isKids: true, ratingLimit: 10 }
+  expect(ratingLimitFields({ isKids: true, limit: 10 }, kids)).toEqual({})
+  expect(ratingLimitFields({ isKids: true, limit: 10 })).toEqual({ ratingLimit: null })
+  expect(ratingLimitFields({ isKids: true, limit: 14 }, kids)).toEqual({ ratingLimit: 14 })
+  expect(ratingLimitFields({ isKids: false, limit: null }, kids)).toEqual({ ratingLimit: null })
 })

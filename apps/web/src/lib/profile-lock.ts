@@ -8,7 +8,7 @@ const STORAGE_KEY = "conduit.unlocked"
 let unlocked: readonly string[] = read()
 const listeners = new Set<() => void>()
 
-export const KIDS_DESCRIPTION = "Labels a child's profile. It does not hide any titles yet."
+export const KIDS_DESCRIPTION = "Marks a child's profile."
 
 /** Fields that prove a change is allowed. An empty password is for accounts that have none. */
 export type PinProof = { currentPin: string } | { accountPassword: string } | Record<string, never>

@@ -62,7 +62,9 @@ import type { AppSection } from "./app-sidebar"
 import { MigrateSettings } from "./migrate-settings"
 import { ParentalPinField } from "./pin-input"
 import { PinSettings } from "./pin-settings"
+import { RatingLimitField, limitForKids } from "./rating-limit"
 import { KIDS_DESCRIPTION, markUnlocked } from "../lib/profile-lock"
+import { canLimitRatings, ratingLimitFields } from "../lib/ratings"
 import { AddonSourceRow } from "./addon-source"
 import { CollectionsSettings } from "./collections-settings"
 import { addonSource, newProfileAddonFields, type AddonChoice } from "../lib/addon-sharing"
@@ -316,6 +318,7 @@ export function SettingsView({
                 profiles={profiles}
                 householdId={householdId}
                 hasParentalPin={hasParentalPin}
+                tmdbEnabled={tmdbEnabled}
                 onSelectProfile={onSelectProfile}
               />
             )}
@@ -393,12 +396,14 @@ function ProfileSettings({
   profiles,
   householdId,
   hasParentalPin,
+  tmdbEnabled,
   onSelectProfile,
 }: {
   profile: Profile
   profiles: Profile[]
   householdId: string
   hasParentalPin?: boolean
+  tmdbEnabled: boolean
   onSelectProfile: (profileId: string) => void
 }) {
   const [editing, setEditing] = useState<Profile | null>(profile)
@@ -448,6 +453,7 @@ function ProfileSettings({
         profiles={profiles}
         householdId={householdId}
         hasParentalPin={hasParentalPin}
+        canLimit={canLimitRatings(profile, tmdbEnabled)}
         onSelectProfile={onSelectProfile}
       />
       {hasParentalPin !== undefined && (
@@ -469,6 +475,7 @@ function ProfileEditorForm({
   profiles,
   householdId,
   hasParentalPin,
+  canLimit,
   onSelectProfile,
 }: {
   editing: Profile | null
@@ -476,13 +483,18 @@ function ProfileEditorForm({
   profiles: Profile[]
   householdId: string
   hasParentalPin?: boolean
+  canLimit: boolean
   onSelectProfile: (profileId: string) => void
 }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(editing?.name ?? "")
   const [isKids, setIsKids] = useState(editing?.isKids ?? false)
   const [parentalPin, setParentalPin] = useState("")
-  const needsPin = Boolean(hasParentalPin) && (editing ? isKids !== editing.isKids : !isKids)
+  const [limit, setLimit] = useState(editing?.ratingLimit ?? null)
+  const limits = canLimit ? ratingLimitFields({ isKids, limit }, editing) : {}
+  const needsPin =
+    Boolean(hasParentalPin) &&
+    (!editing || isKids !== editing.isKids || limits.ratingLimit !== undefined)
   const [newAddons, setNewAddons] = useState<AddonChoice>(null)
   // Null keeps the profile's generated gradient, so an unedited profile previews as it appears elsewhere.
   const [avatarColor, setAvatarColor] = useState<string | null>(
@@ -515,6 +527,7 @@ function ProfileEditorForm({
       const body = {
         name: name.trim(),
         isKids,
+        ...limits,
         ...(needsPin ? { currentPin: parentalPin } : {}),
         avatarColor: avatarMode === "color" ? avatarColor : null,
         avatarUrl: cleanUrl || null,
@@ -577,7 +590,16 @@ function ProfileEditorForm({
               title="Kids profile"
               description={KIDS_DESCRIPTION}
               checked={isKids}
-              onChange={setIsKids}
+              onChange={(next) => {
+                setIsKids(next)
+                setLimit(limitForKids(next))
+              }}
+            />
+            <RatingLimitField
+              value={limit}
+              isKids={isKids}
+              available={canLimit}
+              onChange={setLimit}
             />
             {needsPin && <ParentalPinField value={parentalPin} onChange={setParentalPin} />}
             {editing ? (
