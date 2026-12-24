@@ -3761,7 +3761,7 @@ internal fun PlayerStreamDrawer(
                                         color = error?.let { MaterialTheme.colorScheme.error }
                                             ?: MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    if (error != null) Button(onClick = onRetry) { Text("Try again") }
+                                    if (error != null) ConduitButton(DialogAction("Try again", onClick = onRetry), main = true)
                                 }
                             }
                         }
@@ -3922,7 +3922,7 @@ private fun StreamSelectionScreen(
                         color = error?.let { MaterialTheme.colorScheme.error } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    if (error != null) Button(onClick = onRetry) { Text("Try again") }
+                    if (error != null) ConduitButton(DialogAction("Try again", onClick = onRetry), main = true)
                 }
             }
             else -> {

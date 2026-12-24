@@ -2471,19 +2471,19 @@ private fun BoxScope.PlaybackSessionHost(
                             Text(session.errorTitle, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(message, color = Color.White.copy(.72f), style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = controller::retry) { Text("Retry") }
-                                if (!request.isDownload) OutlinedButton(onClick = controller::openSources) { Text("Choose source") }
+                                ConduitButton(DialogAction("Retry", onClick = controller::retry), main = true)
+                                if (!request.isDownload) ConduitButton(DialogAction("Choose source", onClick = controller::openSources))
                                 val remaining = queueAfterSkip(snapshot?.queue.orEmpty(), session.targetIdentity, session.failedMidPlay)
                                 if (remaining != null) {
-                                    OutlinedButton(onClick = {
+                                    ConduitButton(DialogAction("Skip item") {
                                         scope.launch {
                                             if (onMutation(ProfileMutation.SetQueue(remaining)).isSuccess) {
                                                 remaining.firstOrNull()?.let(controller::playQueueItem) ?: controller.close()
                                             }
                                         }
-                                    }) { Text("Skip item") }
+                                    })
                                 }
-                                OutlinedButton(onClick = controller::close) { Text("Close") }
+                                ConduitButton(DialogAction("Close", onClick = controller::close))
                             }
                         }
                     }
