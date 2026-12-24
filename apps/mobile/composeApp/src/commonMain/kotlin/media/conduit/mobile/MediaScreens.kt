@@ -2144,24 +2144,18 @@ internal fun MediaDetailsScreen(
         }
     }
     torrentFiles?.let { (source, files) ->
-        AlertDialog(
-            onDismissRequest = { torrentFiles = null },
-            title = { Text("Select a torrent file") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(files) { file ->
-                        TextButton(onClick = {
-                            torrentFiles = null
-                            playing = source.copy(fileIdx = JsonPrimitive(file.index))
-                            openingPlayback = true
-                            playbackReloadKey += 1L
-                        }) { Text(file.name, color = Color.White) }
+        ConduitDialog("Select a torrent file", onDismiss = { torrentFiles = null }) {
+            LazyColumn {
+                items(files) { file ->
+                    DialogChoice(file.name, selected = false) {
+                        torrentFiles = null
+                        playing = source.copy(fileIdx = JsonPrimitive(file.index))
+                        openingPlayback = true
+                        playbackReloadKey += 1L
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { torrentFiles = null }) { Text("Cancel") } },
-            containerColor = Color.Black,
-        )
+            }
+        }
     }
     val ownsPlayback = requestIdentity != null && playbackSession.state.request?.identity == requestIdentity
     val interactiveBackAvailable = !waitingForSavedPlayback &&
@@ -2243,18 +2237,18 @@ internal fun MediaDetailsScreen(
         }
     }
     val saved = snapshot?.library.orEmpty().any { it.type == actionItem.type && it.id == actionItem.id }
-            title = ResumeTitle(
-                name = meta?.name ?: item.name,
-                video = selectedVideo,
-                durationMs = progressForVideoId(playingVideoId)?.durationMs ?: 0L,
-                artwork = listOfNotNull(selectedVideo?.thumbnail, meta?.background ?: item.background, meta?.poster ?: item.poster),
-            ),
     resumePrompt?.let { (position, answer) ->
         PlaybackResumeDialog(
             positionMs = position,
             onResume = { answer.complete(position) },
             onRestart = { answer.complete(0L) },
             onDismiss = { answer.complete(null) },
+            title = ResumeTitle(
+                name = meta?.name ?: item.name,
+                video = selectedVideo,
+                durationMs = progressForVideoId(playingVideoId)?.durationMs ?: 0L,
+                artwork = listOfNotNull(selectedVideo?.thumbnail, meta?.background ?: item.background, meta?.poster ?: item.poster),
+            ),
         )
     }
     val pageArtwork = if (settled) meta?.background ?: item.background ?: meta?.poster ?: item.poster else null
@@ -4439,22 +4433,17 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
             SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }
     }
-    if (showNavigation) AlertDialog(onDismissRequest = { showNavigation = false }, title = { Text("Navigation style") }, text = { Column { navigationStyles.forEach { style -> Row(Modifier.fillMaxWidth().clickable { update(preferences.copy(navigationStyle = style)); showNavigation = false }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(style == displayedNavigationStyle, null); Spacer(Modifier.width(8.dp)); Column { Text(style.label); Text(style.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } } } }, confirmButton = {})
-    if (showPlacement) AlertDialog(onDismissRequest = { showPlacement = false }, title = { Text("Navigation placement") }, text = {
-        Column {
-            listOf(
-                false to "Bottom bar",
-                true to "Left rail",
-            ).forEach { (rail, label) ->
-                Row(Modifier.fillMaxWidth().clickable { update(preferences.copy(railOnTablets = rail)); showPlacement = false }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(rail == preferences.railOnTablets, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(label)
-                }
-            }
-            Text("Applies on tablets and other large screens. Small windows always use the bottom bar.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    if (showNavigation) ConduitDialog("Navigation style", onDismiss = { showNavigation = false }, cancel = null) {
+        navigationStyles.forEach { style -> DialogChoice(style.label, style == displayedNavigationStyle, style.description) { update(preferences.copy(navigationStyle = style)); showNavigation = false } }
+    }
+    if (showPlacement) ConduitDialog("Navigation placement", onDismiss = { showPlacement = false }, message = "Applies on tablets and other large screens. Small windows always use the bottom bar.", cancel = null) {
+        listOf(
+            false to "Bottom bar",
+            true to "Left rail",
+        ).forEach { (rail, label) ->
+            DialogChoice(label, rail == preferences.railOnTablets) { update(preferences.copy(railOnTablets = rail)); showPlacement = false }
         }
-    }, confirmButton = {})
+    }
 }
 
 @Composable
@@ -4608,33 +4597,14 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
         onSelect = { update(preferences.copy(resumeBehavior = it)); resumePicker = false },
         onDismiss = { resumePicker = false },
     )
-    if (showSkipButtonPosition) AlertDialog(
-        onDismissRequest = { showSkipButtonPosition = false },
-        title = { Text("Skip button position") },
-        text = {
-            Column {
-                SkipButtonPosition.entries.forEach { position ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable {
-                                update(preferences.copy(skipButtonPosition = position))
-                                showSkipButtonPosition = false
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(position == preferences.skipButtonPosition, null)
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(position.label)
-                            Text(position.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+    if (showSkipButtonPosition) ConduitDialog("Skip button position", onDismiss = { showSkipButtonPosition = false }, cancel = null) {
+        SkipButtonPosition.entries.forEach { position ->
+            DialogChoice(position.label, position == preferences.skipButtonPosition, position.description) {
+                update(preferences.copy(skipButtonPosition = position))
+                showSkipButtonPosition = false
             }
-        },
-        confirmButton = {},
-    )
+        }
+    }
     picker?.let { activePicker ->
         val title = when (activePicker) {
             "audio" -> "Preferred audio language"
@@ -4646,61 +4616,32 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             "subtitle" -> preferences.preferredSubtitleLanguage
             else -> preferences.secondarySubtitleLanguage ?: "None"
         }
-        AlertDialog(
-            onDismissRequest = { picker = null },
-            title = { Text(title) },
-            text = {
-                val options = if (activePicker == "secondary-subtitle") listOf("None" to "None") + languagePreferenceOptions else languagePreferenceOptions
-                val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-                LazyColumn(Modifier.heightIn(max = 320.dp), state = rememberLazyListState(selectedIndex)) {
-                    items(options.size) { index ->
-                        val (language, label) = options[index]
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                update(when (activePicker) {
-                                    "audio" -> preferences.copy(preferredAudioLanguage = language)
-                                    "subtitle" -> preferences.copy(preferredSubtitleLanguage = language)
-                                    else -> preferences.copy(secondarySubtitleLanguage = language.takeUnless { it == "None" })
-                                })
-                                picker = null
-                            }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected == language, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(label)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
-    }
-    if (enginePicker) AlertDialog(
-        onDismissRequest = { enginePicker = false },
-        title = { Text("Player engine") },
-        text = {
-            Column {
-                AndroidPlaybackEngine.entries.forEach { engine ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            update(preferences.copy(androidPlaybackEngine = engine))
-                            enginePicker = false
-                        }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(engine == preferences.androidPlaybackEngine, null)
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(engine.label)
-                            Text(engine.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
+        ConduitDialog(title, onDismiss = { picker = null }, cancel = null) {
+            val options = if (activePicker == "secondary-subtitle") listOf("None" to "None") + languagePreferenceOptions else languagePreferenceOptions
+            val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+            LazyColumn(Modifier.heightIn(max = 360.dp), state = rememberLazyListState(selectedIndex)) {
+                items(options.size) { index ->
+                    val (language, label) = options[index]
+                    DialogChoice(label, selected == language) {
+                        update(when (activePicker) {
+                            "audio" -> preferences.copy(preferredAudioLanguage = language)
+                            "subtitle" -> preferences.copy(preferredSubtitleLanguage = language)
+                            else -> preferences.copy(secondarySubtitleLanguage = language.takeUnless { it == "None" })
+                        })
+                        picker = null
                     }
                 }
             }
-        },
-        confirmButton = {},
-    )
+        }
+    }
+    if (enginePicker) ConduitDialog("Player engine", onDismiss = { enginePicker = false }, cancel = null) {
+        AndroidPlaybackEngine.entries.forEach { engine ->
+            DialogChoice(engine.label, engine == preferences.androidPlaybackEngine, engine.description) {
+                update(preferences.copy(androidPlaybackEngine = engine))
+                enginePicker = false
+            }
+        }
+    }
 }
 
 @Composable

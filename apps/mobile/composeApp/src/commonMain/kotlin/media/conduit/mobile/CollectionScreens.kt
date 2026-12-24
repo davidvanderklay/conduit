@@ -140,27 +140,25 @@ internal fun CollectionEditorScreen(
 private fun CatalogPicker(addons: List<InstalledAddonSummary>, onDismiss: () -> Unit, onPick: (JsonObject) -> Unit) {
     val catalogs = remember(addons) { collectionCatalogs(addons) }
     var picked by remember { mutableStateOf<CollectionCatalog?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(picked?.label ?: "Add a catalog") },
-        text = {
-            LazyColumn(Modifier.fillMaxWidth()) {
-                val catalog = picked
-                if (catalog != null) {
-                    items(catalog.genres) { genre -> PickerRow(genre ?: "All genres") { onPick(catalog.source(genre)) } }
-                } else {
-                    if (catalogs.isEmpty()) item { Text("No enabled add-on offers catalogs.") }
-                    items(catalogs) { option ->
-                        PickerRow(option.label, option.addonName) {
-                            if (option.genres.size > 1) picked = option else onPick(option.source(option.genres.firstOrNull()))
-                        }
+    ConduitDialog(
+        picked?.label ?: "Add a catalog",
+        onDismiss,
+        cancel = DialogAction(if (picked != null) "Back" else "Cancel") { if (picked != null) picked = null else onDismiss() },
+    ) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            val catalog = picked
+            if (catalog != null) {
+                items(catalog.genres) { genre -> PickerRow(genre ?: "All genres") { onPick(catalog.source(genre)) } }
+            } else {
+                if (catalogs.isEmpty()) item { Text("No enabled add-on offers catalogs.") }
+                items(catalogs) { option ->
+                    PickerRow(option.label, option.addonName) {
+                        if (option.genres.size > 1) picked = option else onPick(option.source(option.genres.firstOrNull()))
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { if (picked != null) picked = null else onDismiss() }) { Text(if (picked != null) "Back" else "Cancel") } },
-    )
+        }
+    }
 }
 
 /** Searches TMDB for a franchise, person, or network. */
@@ -188,9 +186,9 @@ private fun TmdbListPicker(
     ConduitDialog("Add from TMDB", onDismiss) {
         Column(Modifier.fillMaxWidth()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TmdbLists.forEach { (key, label) -> FilterChip(key == type, { onType(key) }, { Text(label) }) }
+                TmdbLists.forEach { (key, label) -> ConduitChip(label, key == type) { onType(key) } }
             }
-            OutlinedTextField(query, { query = it.take(100) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+            ConduitField(query, { query = it.take(100) }, "Name", Modifier.fillMaxWidth().padding(top = 12.dp))
             found?.onSuccess { lists ->
                 if (lists.isEmpty()) Text("Nothing found.", Modifier.padding(top = 12.dp))
                 LazyColumn(Modifier.fillMaxWidth()) {
@@ -275,11 +273,22 @@ private fun AddToCollectionDialog(
                         val others = collection.sources.filterNot { it.isTitle(item) }
                         save(collection.copy(sources = if (on) others else others + item.asCollectionSource()))
                     },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(on, null)
+                    Text(collection.name, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Done") } },
-    )
+            ConduitField(
+                name, { name = it.take(NameLength) }, "New collection", Modifier.fillMaxWidth().padding(top = 8.dp),
+                trailing = {
+                    TextButton(
+                        onClick = { save(newCollection(name.trim(), listOf(item.asCollectionSource()))) { name = "" } },
+                        enabled = !saving && name.isNotBlank(),
+                    ) { Text("Create") }
+                },
+            )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+        }
+    }
 }
