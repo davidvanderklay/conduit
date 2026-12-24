@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -218,31 +217,23 @@ internal fun ProfileTransferScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp)) }
                 message?.let { Text(it, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp)) }
-                Button(
-                    shape = RoundedCornerShape(3.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    enabled = !busy,
-                    onClick = {
+                ConduitButton(
+                    DialogAction(if (busy) "Working…" else if (task == TransferTask.Export) "Save JSON file" else "Import into ${profile.name}", enabled = !busy) {
                         if (task == TransferTask.Export) runOperation {
                             val data = api.exportProfile(baseUrl, token, profile.id, includeSecrets)
                             if (files.save("conduit-${profile.id}.json", data.toString())) message = "Profile exported"
                         } else if (mode == ProfileImportMode.Replace) confirmReplace = true else applyImport()
                     },
-                ) {
-                    Text(if (busy) "Working…" else if (task == TransferTask.Export) "Save JSON file" else "Import into ${profile.name}", fontSize = 15.sp)
-                }
+                    Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+                )
             }
         }
     }
-    if (confirmReplace) AlertDialog(
-        onDismissRequest = { confirmReplace = false },
-        title = { Text("Replace ${profile.name}?") },
-        text = {
-            val removed = if (archive?.preview?.counts?.collections == null) "library, watch history, and add-ons" else "library, watch history, add-ons, and collections"
-            Text("The existing $removed will be removed and replaced with this file.")
-        },
-        confirmButton = { TextButton(onClick = { confirmReplace = false; applyImport() }) { Text("Replace and import", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
+    if (confirmReplace) ConduitDialog(
+        "Replace ${profile.name}?",
+        onDismiss = { confirmReplace = false },
+        message = "The existing ${if (archive?.preview?.counts?.collections == null) "library, watch history, and add-ons" else "library, watch history, add-ons, and collections"} will be removed and replaced with this file.",
+        confirm = DialogAction("Replace and import", destructive = true) { confirmReplace = false; applyImport() },
     )
 }
 

@@ -17,18 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -190,15 +186,15 @@ private fun ProfileLockScreen(model: ProfileLockModel) {
             ProfileAvatar(model.profile, 96)
             Text(model.profile.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp, bottom = 18.dp))
             if (form.forgot) {
-                OutlinedTextField(
-                    form.password, { form.password = it }, label = { Text("Account password") }, singleLine = true,
+                ConduitField(
+                    form.password, { form.password = it }, "Account password",
+                    Modifier.widthIn(max = 360.dp).fillMaxWidth().focusRequester(focus),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { form.openWithPassword() }),
-                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().focusRequester(focus),
                 )
                 Text("Then change the PIN in Settings. $NO_PASSWORD_HINT", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 360.dp).padding(vertical = 10.dp))
-                Button(onClick = form::openWithPassword, enabled = !form.pending, modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()) { Text("Open profile") }
+                ConduitButton(DialogAction("Open profile", enabled = !form.pending, onClick = form::openWithPassword), Modifier.widthIn(max = 360.dp).fillMaxWidth(), main = true)
             } else {
                 PinField(form.pin, "PIN", Modifier.width(168.dp).focusRequester(focus), form::enterPin)
             }
@@ -227,11 +223,10 @@ internal fun ProfileLockIcon(size: Dp = 12.dp, tint: Color = MaterialTheme.color
 
 @Composable
 internal fun PinField(value: String, label: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) =
-    OutlinedTextField(
-        value, { onChange(pinDigits(it)) }, label = { Text(label) }, singleLine = true,
+    ConduitField(
+        value, { onChange(pinDigits(it)) }, label, modifier,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        modifier = modifier,
     )
 
 /** What a PIN form holds, shared by the phone and TV dialogs. */
@@ -283,34 +278,28 @@ internal fun PinDialog(target: PinTarget, onSubmit: suspend (form: PinForm, remo
     val scope = rememberCoroutineScope()
     val form = remember(target.path) { PinForm(target) }
     fun submit(remove: Boolean) { scope.launch { if (onSubmit(form, remove)) onDismiss() } }
-    AlertDialog(
-        onDismissRequest = { if (!form.pending) onDismiss() },
-        title = { Text(target.title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (form.withPin) PinField(form.current, target.currentLabel, Modifier.fillMaxWidth()) { form.current = it }
-                if (form.withPassword) {
-                    OutlinedTextField(
-                        form.password, { form.password = it }, label = { Text("Account password") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(NO_PASSWORD_HINT, style = MaterialTheme.typography.bodySmall)
-                }
-                PinField(form.new, "New PIN, 4 digits", Modifier.fillMaxWidth()) { form.new = it }
-                form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (target.asksForPin) TextButton(onClick = { form.forgot = !form.forgot; form.error = null }) { Text(if (form.forgot) "Use PIN" else "Forgot PIN?") }
+    ConduitDialog(
+        target.title,
+        onDismiss = { if (!form.pending) onDismiss() },
+        confirm = DialogAction("Save PIN", enabled = form.canSave) { submit(remove = false) },
+        cancel = DialogAction("Cancel", enabled = !form.pending, onClick = onDismiss),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (form.withPin) PinField(form.current, target.currentLabel, Modifier.fillMaxWidth()) { form.current = it }
+            if (form.withPassword) {
+                ConduitField(
+                    form.password, { form.password = it }, "Account password", Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+                Text(NO_PASSWORD_HINT, style = MaterialTheme.typography.bodySmall)
             }
-        },
-        confirmButton = { TextButton(onClick = { submit(remove = false) }, enabled = form.canSave) { Text("Save PIN") } },
-        dismissButton = {
-            Row {
-                if (target.exists) TextButton(onClick = { submit(remove = true) }, enabled = form.canRemove) { Text("Remove PIN", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss, enabled = !form.pending) { Text("Cancel") }
-            }
-        },
-    )
+            PinField(form.new, "New PIN, 4 digits", Modifier.fillMaxWidth()) { form.new = it }
+            form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (target.asksForPin) TextButton(onClick = { form.forgot = !form.forgot; form.error = null }) { Text(if (form.forgot) "Use PIN" else "Forgot PIN?") }
+            if (target.exists) ConduitButton(DialogAction("Remove PIN", enabled = form.canRemove, destructive = true) { submit(remove = true) }, Modifier.fillMaxWidth())
+        }
+    }
 }
 
 /** The profile's PIN and the parental PIN, in the profile editor. Nothing on servers without PINs. */
@@ -319,7 +308,7 @@ internal fun PinSettingsCard(account: AccountStatus.SignedIn, profile: ProfileSu
     val targets = pinTargets(account.bootstrap, profile).ifEmpty { return }
     val locks = LocalProfileLocks.current
     var editing by remember { mutableStateOf<PinTarget?>(null) }
-    Card(modifier.fillMaxWidth()) {
+    Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             targets.forEach { target ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -327,7 +316,7 @@ internal fun PinSettingsCard(account: AccountStatus.SignedIn, profile: ProfileSu
                         Text(target.title, fontWeight = FontWeight.Medium)
                         Text(target.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    OutlinedButton(onClick = { editing = target }) { Text(if (target.exists) "Change" else "Set PIN") }
+                    ConduitButton(DialogAction(if (target.exists) "Change" else "Set PIN") { editing = target })
                 }
             }
         }

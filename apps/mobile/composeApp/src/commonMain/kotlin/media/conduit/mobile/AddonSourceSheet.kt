@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,17 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,7 +46,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -157,15 +153,13 @@ private fun AddonSourceSheet(
         ) {
             Text("Add-ons for ${target?.name ?: "the new profile"}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("Use add-ons from", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 sources.forEach { profile ->
-                    FilterChip(
-                        selected = profile.id == sourceId,
-                        onClick = { sourceId = profile.id },
+                    ConduitChip(
+                        profile.name, profile.id == sourceId,
                         enabled = !pending && addonActions(target, profile, profiles).isNotEmpty(),
-                        label = { Text(profile.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { SourceAvatar(profile) },
-                    )
+                        leading = { SourceAvatar(profile) },
+                    ) { sourceId = profile.id }
                 }
             }
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,7 +175,6 @@ private fun AddonSourceSheet(
                             .padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        RadioButton(selected, null)
                         Column(Modifier.weight(1f)) {
                             Text(text?.title(option).orEmpty(), fontWeight = FontWeight.Medium)
                             Text(
@@ -190,44 +183,32 @@ private fun AddonSourceSheet(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
+                        if (selected) Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.CenterVertically), tint = accent)
                     }
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(
-                onClick = {
-                    if (source == null || action == null) return@Button
+            val label = when {
+                pending -> "Saving…"
+                action == AddonAction.Replace -> "Replace…"
+                action == AddonAction.Merge -> "Copy from ${source?.name}"
+                else -> "Link to ${source?.name.orEmpty()}"
+            }
+            ConduitButton(
+                DialogAction(label, enabled = !pending && action != null && AddonChoice(action, sourceId.orEmpty()) != current) {
+                    if (source == null || action == null) return@DialogAction
                     if (action == AddonAction.Replace) confirming = true else apply(AddonChoice(action, source.id))
                 },
-                enabled = !pending && action != null && AddonChoice(action, sourceId.orEmpty()) != current,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                Text(
-                    when {
-                        pending -> "Saving…"
-                        action == AddonAction.Replace -> "Replace…"
-                        action == AddonAction.Merge -> "Copy from ${source?.name}"
-                        else -> "Link to ${source?.name.orEmpty()}"
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (current != null) TextButton(onClick = { apply(null) }, enabled = !pending, modifier = Modifier.fillMaxWidth()) {
-                Text(if (target == null) "Use the defaults" else "Stop linking")
-            }
+                Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+            )
+            if (current != null) ConduitButton(DialogAction(if (target == null) "Use the defaults" else "Stop linking", enabled = !pending) { apply(null) }, Modifier.fillMaxWidth())
         }
     }
-    if (confirming && source != null && text != null) AlertDialog(
-        onDismissRequest = { confirming = false },
-        title = { Text(text.confirmTitle) },
-        text = { Text(text.confirmMessage) },
-        confirmButton = {
-            TextButton(onClick = { confirming = false; apply(AddonChoice(AddonAction.Replace, source.id)) }) {
-                Text("Replace", color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+    if (confirming && source != null && text != null) ConduitDialog(
+        text.confirmTitle,
+        onDismiss = { confirming = false },
+        message = text.confirmMessage,
+        confirm = DialogAction("Replace", destructive = true) { confirming = false; apply(AddonChoice(AddonAction.Replace, source.id)) },
     )
 }
 

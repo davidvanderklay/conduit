@@ -166,9 +166,12 @@ internal fun continueWatchingBadgeLabel(
     }
 }
 
-internal fun remainingTimeLabel(progress: ProgressSummary): String? {
-    if (progress.watched || progress.durationMs <= 0 || progress.durationMs <= progress.positionMs) return null
-    val minutes = ceil((progress.durationMs - progress.positionMs) / 60_000.0).toInt().coerceAtLeast(1)
+internal fun remainingTimeLabel(progress: ProgressSummary): String? =
+    if (progress.watched) null else remainingTimeLabel(progress.positionMs, progress.durationMs)
+
+internal fun remainingTimeLabel(positionMs: Long, durationMs: Long): String? {
+    if (durationMs <= 0 || durationMs <= positionMs) return null
+    val minutes = ceil((durationMs - positionMs) / 60_000.0).toInt().coerceAtLeast(1)
     if (minutes < 60) return "$minutes min left"
     val hours = minutes / 60
     val remainder = minutes % 60

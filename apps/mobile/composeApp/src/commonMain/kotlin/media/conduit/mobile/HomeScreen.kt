@@ -172,10 +172,10 @@ internal fun HomeScreen(
         }
         catalogError?.let { message ->
             item(key = "error") {
-                ElevatedCard(modifier = Modifier.padding(horizontal = PageGutter), colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-                        TextButton(onClick = { reloads++ }) { Text("Try again") }
+                Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = PageGutter).fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(message, color = MaterialTheme.colorScheme.onSurface)
+                        ConduitButton(DialogAction("Try again") { reloads++ })
                     }
                 }
             }

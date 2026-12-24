@@ -179,7 +179,7 @@ internal fun MobileCalendarScreen(
                 if (loading) {
                     item {
                         Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            LoadingIndicator()
                         }
                     }
                 } else if (selectedReleases.isEmpty()) {
@@ -233,7 +233,7 @@ private fun CalendarAgenda(
         CalendarAgendaHeader(month = month, selectedDay = selectedDay, releaseCount = selectedReleases.size)
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                LoadingIndicator()
             }
             selectedReleases.isEmpty() -> Box(
                 Modifier.fillMaxSize(),
@@ -298,8 +298,8 @@ private fun CalendarMonthCard(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
-        color = Color(0xFF1C1C20),
+        shape = RoundedCornerShape(12.dp),
+        color = SettingsGroupColor,
         border = BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 18.dp)) {
@@ -317,9 +317,7 @@ private fun CalendarMonthCard(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                FilledTonalButton(onClick = onToday, shape = RoundedCornerShape(50), modifier = Modifier.focusRing(RoundedCornerShape(50))) {
-                    Text("Today", fontWeight = FontWeight.Bold)
-                }
+                ConduitButton(DialogAction("Today", onClick = onToday))
                 IconButton(onClick = onNext, modifier = Modifier.focusRing(CircleShape)) { Icon(Icons.Rounded.ChevronRight, "Next month") }
             }
 
@@ -376,8 +374,8 @@ private fun CalendarDay(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.aspectRatio(1f).padding(2.dp).focusRing(RoundedCornerShape(14.dp)),
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.aspectRatio(1f).padding(2.dp).focusRing(RoundedCornerShape(12.dp)),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) Color.White else Color.Transparent,
         contentColor = if (selected) Color(0xFF111113) else if (hasRelease) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
         border = if (today && !selected) BorderStroke(2.dp, Color.White) else null,
@@ -402,9 +400,9 @@ private fun CalendarReleaseRow(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.focusRing(RoundedCornerShape(18.dp)),
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF202023),
+        modifier = Modifier.focusRing(RoundedCornerShape(12.dp)),
+        shape = RoundedCornerShape(12.dp),
+        color = SettingsGroupColor,
         border = BorderStroke(1.dp, Color.White.copy(alpha = .12f)),
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {

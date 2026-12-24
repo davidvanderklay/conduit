@@ -7,6 +7,7 @@ import conduit_mobile.composeapp.generated.resources.*
 import media.conduit.mobile.foundation.LocalReducedMotion
 import org.jetbrains.compose.resources.stringResource
 
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
@@ -2144,24 +2145,18 @@ internal fun MediaDetailsScreen(
         }
     }
     torrentFiles?.let { (source, files) ->
-        AlertDialog(
-            onDismissRequest = { torrentFiles = null },
-            title = { Text("Select a torrent file") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(files) { file ->
-                        TextButton(onClick = {
-                            torrentFiles = null
-                            playing = source.copy(fileIdx = JsonPrimitive(file.index))
-                            openingPlayback = true
-                            playbackReloadKey += 1L
-                        }) { Text(file.name, color = Color.White) }
+        ConduitDialog("Select a torrent file", onDismiss = { torrentFiles = null }) {
+            LazyColumn {
+                items(files) { file ->
+                    DialogChoice(file.name, selected = false) {
+                        torrentFiles = null
+                        playing = source.copy(fileIdx = JsonPrimitive(file.index))
+                        openingPlayback = true
+                        playbackReloadKey += 1L
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { torrentFiles = null }) { Text("Cancel") } },
-            containerColor = Color.Black,
-        )
+            }
+        }
     }
     val ownsPlayback = requestIdentity != null && playbackSession.state.request?.identity == requestIdentity
     val interactiveBackAvailable = !waitingForSavedPlayback &&
@@ -2249,6 +2244,12 @@ internal fun MediaDetailsScreen(
             onResume = { answer.complete(position) },
             onRestart = { answer.complete(0L) },
             onDismiss = { answer.complete(null) },
+            title = ResumeTitle(
+                name = meta?.name ?: item.name,
+                video = selectedVideo,
+                durationMs = progressForVideoId(playingVideoId)?.durationMs ?: 0L,
+                artwork = listOfNotNull(selectedVideo?.thumbnail, meta?.background ?: item.background, meta?.poster ?: item.poster),
+            ),
         )
     }
     val pageArtwork = if (settled) meta?.background ?: item.background ?: meta?.poster ?: item.poster else null
@@ -2782,14 +2783,13 @@ internal fun MediaDetailsScreen(
                     }
                     if (showProgress) {
                         Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
+                        ConduitProgress(
                             {
                                 if (watchState == EpisodeWatchState.Watched) 1f
                                 else percent
                             },
-                            Modifier.fillMaxWidth().height(3.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = Color.White.copy(.14f),
+                            height = 3.dp,
+                            trackAlpha = .14f,
                         )
                     }
                 }
@@ -3285,14 +3285,12 @@ internal fun PlayerEpisodeDrawer(
                                         }
                                     }
                                 }
-                                LinearProgressIndicator(
+                                ConduitProgress(
                                     {
                                         if (watchState == EpisodeWatchState.Watched) 1f
                                         else episodeProgressFraction(progress)
                                     },
-                                    Modifier.fillMaxWidth().height(4.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = Color.White.copy(.16f),
+                                    trackAlpha = .16f,
                                 )
                             }
                         }
@@ -3764,7 +3762,7 @@ internal fun PlayerStreamDrawer(
                                         color = error?.let { MaterialTheme.colorScheme.error }
                                             ?: MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    if (error != null) Button(onClick = onRetry) { Text("Try again") }
+                                    if (error != null) ConduitButton(DialogAction("Try again", onClick = onRetry), main = true)
                                 }
                             }
                         }
@@ -3925,7 +3923,7 @@ private fun StreamSelectionScreen(
                         color = error?.let { MaterialTheme.colorScheme.error } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    if (error != null) Button(onClick = onRetry) { Text("Try again") }
+                    if (error != null) ConduitButton(DialogAction("Try again", onClick = onRetry), main = true)
                 }
             }
             else -> {
@@ -4213,7 +4211,7 @@ internal fun ProfileSettingsScreen(
         }
         item {
             Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth().height(48.dp), border = BorderStroke(1.dp, Color.White.copy(alpha = .14f))) { Text("Sign out") }
+                ConduitButton(DialogAction("Sign out", destructive = true, onClick = onSignOut), Modifier.fillMaxWidth(), quiet = true)
                 Text("${platform.name} ${platform.version} · ${profileSync.snapshot?.addons?.size ?: 0} add-ons", modifier = Modifier.padding(start = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -4366,10 +4364,27 @@ private fun AccountSettingsScreen(state: AppState, account: AccountStatus.Signed
             SettingsAction("Generate new recovery codes", "Old unused codes will stop working") { scope.launch { runCatching { api.generateRecoveryCodes(state.endpoint!!.baseUrl, account.session.token) }.onSuccess { recoveryCodes = it }.onFailure { message = it.message } } }
         }
         message?.let { Text(it, color = if (it.contains("disabled")) Color(0xFF34D399) else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 6.dp)) }
-        OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Icon(Icons.Rounded.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sign out") }
+        ConduitButton(DialogAction("Sign out", icon = Icons.Rounded.Logout, destructive = true, onClick = onSignOut), Modifier.fillMaxWidth(), quiet = true)
     }
-    if (changingPassword) AlertDialog(onDismissRequest = { changingPassword = false }, modifier = Modifier.dismissKeyboardOnOutsideTouch(), title = { Text(if (methods?.passwordEnabled == true) "Change password" else "Enable password") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { if (methods?.passwordEnabled == true) OutlinedTextField(currentPassword, { currentPassword = it }, label = { Text("Current password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true); OutlinedTextField(password, { password = it }, label = { Text("New password") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true) } }, dismissButton = { TextButton({ changingPassword = false }) { Text("Cancel") } }, confirmButton = { Button(enabled = password.length >= 8, onClick = { scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, true, password, currentPassword.takeIf { methods?.passwordEnabled == true && it.isNotEmpty() }) }.onSuccess { methods = methods?.copy(passwordEnabled = it); changingPassword = false; password = ""; currentPassword = ""; message = "Password updated" }.onFailure { message = it.message } } }) { Text("Save") } })
-    if (recoveryCodes.isNotEmpty()) AlertDialog(onDismissRequest = {}, title = { Text("Save your recovery codes") }, text = { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("Each code can be used once. Store them somewhere safe.", color = MaterialTheme.colorScheme.onSurfaceVariant); recoveryCodes.forEach { code -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(code, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); IconButton({ clipboard.setText(AnnotatedString(code)) }) { Icon(Icons.Rounded.ContentCopy, "Copy code") } } }; OutlinedButton({ clipboard.setText(AnnotatedString(recoveryCodes.joinToString("\n"))) }, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("Copy all") } } }, confirmButton = { Button({ recoveryCodes = emptyList() }) { Text("I saved them") } })
+    if (changingPassword) ConduitDialog(
+        if (methods?.passwordEnabled == true) "Change password" else "Enable password",
+        onDismiss = { changingPassword = false },
+        confirm = DialogAction("Save", enabled = password.length >= 8) { scope.launch { runCatching { api.setPasswordMode(state.endpoint!!.baseUrl, account.session.token, true, password, currentPassword.takeIf { methods?.passwordEnabled == true && it.isNotEmpty() }) }.onSuccess { methods = methods?.copy(passwordEnabled = it); changingPassword = false; password = ""; currentPassword = ""; message = "Password updated" }.onFailure { message = it.message } } },
+    ) {
+        if (methods?.passwordEnabled == true) ConduitField(currentPassword, { currentPassword = it }, "Current password", Modifier.fillMaxWidth().padding(bottom = 12.dp), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        ConduitField(password, { password = it }, "New password", Modifier.fillMaxWidth(), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+    }
+    if (recoveryCodes.isNotEmpty()) ConduitDialog(
+        "Save your recovery codes",
+        onDismiss = {},
+        message = "Each code can be used once. Store them somewhere safe.",
+        confirm = DialogAction("I saved them") { recoveryCodes = emptyList() },
+        cancel = DialogAction("Copy all") { clipboard.setText(AnnotatedString(recoveryCodes.joinToString("\n"))) },
+    ) {
+        LazyColumn {
+            items(recoveryCodes) { code -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text(code, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); IconButton({ clipboard.setText(AnnotatedString(code)) }) { Icon(Icons.Rounded.ContentCopy, "Copy code") } } }
+        }
+    }
 }
 
 @Composable
@@ -4416,22 +4431,17 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
             SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }
     }
-    if (showNavigation) AlertDialog(onDismissRequest = { showNavigation = false }, title = { Text("Navigation style") }, text = { Column { navigationStyles.forEach { style -> Row(Modifier.fillMaxWidth().clickable { update(preferences.copy(navigationStyle = style)); showNavigation = false }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(style == displayedNavigationStyle, null); Spacer(Modifier.width(8.dp)); Column { Text(style.label); Text(style.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } } } }, confirmButton = {})
-    if (showPlacement) AlertDialog(onDismissRequest = { showPlacement = false }, title = { Text("Navigation placement") }, text = {
-        Column {
-            listOf(
-                false to "Bottom bar",
-                true to "Left rail",
-            ).forEach { (rail, label) ->
-                Row(Modifier.fillMaxWidth().clickable { update(preferences.copy(railOnTablets = rail)); showPlacement = false }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(rail == preferences.railOnTablets, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(label)
-                }
-            }
-            Text("Applies on tablets and other large screens. Small windows always use the bottom bar.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    if (showNavigation) ConduitDialog("Navigation style", onDismiss = { showNavigation = false }, cancel = null) {
+        navigationStyles.forEach { style -> DialogChoice(style.label, style == displayedNavigationStyle, style.description) { update(preferences.copy(navigationStyle = style)); showNavigation = false } }
+    }
+    if (showPlacement) ConduitDialog("Navigation placement", onDismiss = { showPlacement = false }, message = "Applies on tablets and other large screens. Small windows always use the bottom bar.", cancel = null) {
+        listOf(
+            false to "Bottom bar",
+            true to "Left rail",
+        ).forEach { (rail, label) ->
+            DialogChoice(label, rail == preferences.railOnTablets) { update(preferences.copy(railOnTablets = rail)); showPlacement = false }
         }
-    }, confirmButton = {})
+    }
 }
 
 @Composable
@@ -4471,11 +4481,14 @@ private fun HomeRowsSettingsScreen(
 
     SettingsPage("Home rows", onBack, modifier) {
         SettingsGroup("Home rows", divided = false) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("$shown of ${rows.size} shown", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { rows = rows.map { it.copy(enabled = true) } }, enabled = shown < rows.size) { Text("Show all") }
-                TextButton(onClick = { rows = rows.map { it.copy(enabled = false) } }, enabled = shown > 0) { Text("Hide all") }
-                TextButton(onClick = { rows = arrangeHomeRows(addons) }) { Text("Reset") }
+            // The buttons go below the count when the text is large.
+            FlowRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text("$shown of ${rows.size} shown", Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ConduitButton(DialogAction("Show all", enabled = shown < rows.size) { rows = rows.map { it.copy(enabled = true) } }, small = true)
+                    ConduitButton(DialogAction("Hide all", enabled = shown > 0) { rows = rows.map { it.copy(enabled = false) } }, small = true)
+                    ConduitButton(DialogAction("Reset") { rows = arrangeHomeRows(addons) }, small = true)
+                }
             }
             if (rows.isEmpty()) Text("No enabled add-on offers home catalogs.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
             LookaheadScope { Column { rows.forEachIndexed { index, row -> key(row.key) {
@@ -4487,15 +4500,15 @@ private fun HomeRowsSettingsScreen(
                         Text(row.title, fontWeight = FontWeight.Medium, color = if (row.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(if (row.title == row.defaultTitle) row.addonName else "${row.addonName} · ${row.defaultTitle}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Switch(checked = row.enabled, onCheckedChange = { enabled -> rows = rows.map { if (it.key == row.key) it.copy(enabled = enabled) else it } })
+                    ConduitSwitch(checked = row.enabled, onCheckedChange = { enabled -> rows = rows.map { if (it.key == row.key) it.copy(enabled = enabled) else it } })
                 }
             } } } }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = {
-                val endpoint = state.endpoint ?: return@Button
-                val profileId = profile?.id ?: return@Button
+        ConduitButton(
+            DialogAction("Save", enabled = dirty, busy = saving) {
+                val endpoint = state.endpoint ?: return@DialogAction
+                val profileId = profile?.id ?: return@DialogAction
                 scope.launch {
                     saving = true
                     error = null
@@ -4505,27 +4518,21 @@ private fun HomeRowsSettingsScreen(
                     saving = false
                 }
             },
-            enabled = dirty && !saving,
-            modifier = Modifier.fillMaxWidth().height(PrimaryButtonHeight),
-        ) { if (saving) LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Save") }
+            Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+        )
     }
     renaming?.let { target ->
         var title by remember(target.key) { mutableStateOf(target.title) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            modifier = Modifier.dismissKeyboardOnOutsideTouch(),
-            title = { Text("Rename row") },
-            text = {
-                OutlinedTextField(title, { title = it.take(120) }, singleLine = true, placeholder = { Text(target.defaultTitle) }, supportingText = { Text("Leave empty to use ${target.defaultTitle}") })
+        ConduitDialog(
+            "Rename row",
+            onDismiss = { renaming = null },
+            confirm = DialogAction("Done") {
+                rows = rows.map { if (it.key == target.key) it.copy(title = title.trim().ifEmpty { target.defaultTitle }) else it }
+                renaming = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    rows = rows.map { if (it.key == target.key) it.copy(title = title.trim().ifEmpty { target.defaultTitle }) else it }
-                    renaming = null
-                }) { Text("Done") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
-        )
+        ) {
+            ConduitField(title, { title = it.take(120) }, "Name", Modifier.fillMaxWidth(), placeholder = target.defaultTitle, note = "Leave empty to use ${target.defaultTitle}", showLabel = false)
+        }
     }
 }
 
@@ -4590,33 +4597,14 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
         onSelect = { update(preferences.copy(resumeBehavior = it)); resumePicker = false },
         onDismiss = { resumePicker = false },
     )
-    if (showSkipButtonPosition) AlertDialog(
-        onDismissRequest = { showSkipButtonPosition = false },
-        title = { Text("Skip button position") },
-        text = {
-            Column {
-                SkipButtonPosition.entries.forEach { position ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable {
-                                update(preferences.copy(skipButtonPosition = position))
-                                showSkipButtonPosition = false
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(position == preferences.skipButtonPosition, null)
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(position.label)
-                            Text(position.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+    if (showSkipButtonPosition) ConduitDialog("Skip button position", onDismiss = { showSkipButtonPosition = false }, cancel = null) {
+        SkipButtonPosition.entries.forEach { position ->
+            DialogChoice(position.label, position == preferences.skipButtonPosition, position.description) {
+                update(preferences.copy(skipButtonPosition = position))
+                showSkipButtonPosition = false
             }
-        },
-        confirmButton = {},
-    )
+        }
+    }
     picker?.let { activePicker ->
         val title = when (activePicker) {
             "audio" -> "Preferred audio language"
@@ -4628,61 +4616,32 @@ internal fun PlaybackSettingsScreen(platform: PlatformInfo, preferences: DeviceP
             "subtitle" -> preferences.preferredSubtitleLanguage
             else -> preferences.secondarySubtitleLanguage ?: "None"
         }
-        AlertDialog(
-            onDismissRequest = { picker = null },
-            title = { Text(title) },
-            text = {
-                val options = if (activePicker == "secondary-subtitle") listOf("None" to "None") + languagePreferenceOptions else languagePreferenceOptions
-                val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-                LazyColumn(Modifier.heightIn(max = 320.dp), state = rememberLazyListState(selectedIndex)) {
-                    items(options.size) { index ->
-                        val (language, label) = options[index]
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                update(when (activePicker) {
-                                    "audio" -> preferences.copy(preferredAudioLanguage = language)
-                                    "subtitle" -> preferences.copy(preferredSubtitleLanguage = language)
-                                    else -> preferences.copy(secondarySubtitleLanguage = language.takeUnless { it == "None" })
-                                })
-                                picker = null
-                            }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected == language, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(label)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-        )
-    }
-    if (enginePicker) AlertDialog(
-        onDismissRequest = { enginePicker = false },
-        title = { Text("Player engine") },
-        text = {
-            Column {
-                AndroidPlaybackEngine.entries.forEach { engine ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            update(preferences.copy(androidPlaybackEngine = engine))
-                            enginePicker = false
-                        }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(engine == preferences.androidPlaybackEngine, null)
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(engine.label)
-                            Text(engine.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
+        ConduitDialog(title, onDismiss = { picker = null }, cancel = null) {
+            val options = if (activePicker == "secondary-subtitle") listOf("None" to "None") + languagePreferenceOptions else languagePreferenceOptions
+            val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+            LazyColumn(Modifier.heightIn(max = 360.dp), state = rememberLazyListState(selectedIndex)) {
+                items(options.size) { index ->
+                    val (language, label) = options[index]
+                    DialogChoice(label, selected == language) {
+                        update(when (activePicker) {
+                            "audio" -> preferences.copy(preferredAudioLanguage = language)
+                            "subtitle" -> preferences.copy(preferredSubtitleLanguage = language)
+                            else -> preferences.copy(secondarySubtitleLanguage = language.takeUnless { it == "None" })
+                        })
+                        picker = null
                     }
                 }
             }
-        },
-        confirmButton = {},
-    )
+        }
+    }
+    if (enginePicker) ConduitDialog("Player engine", onDismiss = { enginePicker = false }, cancel = null) {
+        AndroidPlaybackEngine.entries.forEach { engine ->
+            DialogChoice(engine.label, engine == preferences.androidPlaybackEngine, engine.description) {
+                update(preferences.copy(androidPlaybackEngine = engine))
+                enginePicker = false
+            }
+        }
+    }
 }
 
 @Composable
@@ -5021,13 +4980,13 @@ private fun ProfileOverviewScreen(profile: ProfileSummary?, snapshot: ProfileSna
         ProfileHeader("Profile", onBack)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onSwitch, modifier = Modifier.weight(1f).height(58.dp)) { Icon(Icons.Rounded.People, null); Spacer(Modifier.width(8.dp)); Text("Switch profile") }
-            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f).height(58.dp)) { Icon(Icons.Rounded.Edit, null); Spacer(Modifier.width(8.dp)); Text("Edit profile") }
+            ConduitButton(DialogAction("Switch profile", icon = Icons.Rounded.People, onClick = onSwitch), Modifier.weight(1f), main = true, minHeight = PrimaryButtonHeight)
+            ConduitButton(DialogAction("Edit profile", icon = Icons.Rounded.Edit, onClick = onEdit), Modifier.weight(1f), minHeight = PrimaryButtonHeight)
         } }
-        item { Card(Modifier.padding(horizontal = 10.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF151914))) {
+        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) { ProfileAvatar(profile, 76); Spacer(Modifier.width(16.dp)); Column { Text("${profile?.name ?: "Your"}'s profile", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Your viewing activity and saved content", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(Triple(continued, "Continue", Icons.Rounded.PlayArrow), Triple(library, "Library", Icons.Rounded.VideoLibrary), Triple(0, "Upcoming", Icons.Rounded.Event)).forEach { (value, label, _) -> Surface(color = Color.White.copy(.07f), shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Column(Modifier.padding(12.dp)) { Text("$value", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(label, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant) } } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(Triple(continued, "Continue", Icons.Rounded.PlayArrow), Triple(library, "Library", Icons.Rounded.VideoLibrary), Triple(0, "Upcoming", Icons.Rounded.Event)).forEach { (value, label, _) -> Surface(color = Color.White.copy(.07f), shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Column(Modifier.padding(12.dp)) { Text("$value", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text(label, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } } }
             }
         } }
         item { Text("Overview", modifier = Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -5054,7 +5013,7 @@ private fun ProfileSwitcherScreen(profiles: List<ProfileSummary>, active: Profil
             items(profiles, key = { it.id }) { profile -> Column(Modifier.clickable { if (managing) onEdit(profile) else onSelect(profile) }, horizontalAlignment = Alignment.CenterHorizontally) { ProfileAvatar(profile, 116, edit = managing); Spacer(Modifier.height(10.dp)); Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Text(profile.name, fontWeight = if (profile.id == active?.id) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false)); if (profile.lock != null) ProfileLockIcon(size = 14.dp) } } }
             item { Column(Modifier.clickable(onClick = onCreate), horizontalAlignment = Alignment.CenterHorizontally) { Surface(shape = CircleShape, color = Color.White.copy(.06f), border = BorderStroke(2.dp, Color.White.copy(.18f)), modifier = Modifier.size(116.dp)) { Icon(Icons.Rounded.Add, "Add profile", Modifier.padding(35.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }; Spacer(Modifier.height(10.dp)); Text("Add profile", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium) } }
         }
-        OutlinedButton(onClick = { managing = !managing }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 34.dp).widthIn(min = 210.dp)) { Text(if (managing) "Done" else "Manage profiles") }
+        ConduitButton(DialogAction(if (managing) "Done" else "Manage profiles") { managing = !managing }, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 112.dp).widthIn(min = 210.dp))
     }
 }
 
@@ -5075,9 +5034,9 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
         ProfileHeader(if (profile == null) "Add Profile" else "Edit Profile", onBack)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Column(Modifier.padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) { ProfileAvatar(preview, 104); Spacer(Modifier.height(10.dp)); Text(name.ifBlank { "New profile" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) } }
-        item { Card(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            OutlinedTextField(name, { name = it }, label = { Text("Profile name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Kids profile", fontWeight = FontWeight.Medium); Text(KIDS_DESCRIPTION, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Switch(kids, { kids = it; ageLimit = limitForKids(it) }) }
+        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ConduitField(name, { name = it }, "Profile name", Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Kids profile", fontWeight = FontWeight.Medium); Text(KIDS_DESCRIPTION, color = MaterialTheme.colorScheme.onSurfaceVariant) }; ConduitSwitch(kids, { kids = it; ageLimit = limitForKids(it) }) }
             AgeLimitField(ageLimit, kids, account.bootstrap.canLimitRatings()) { ageLimit = it }
             if (asksForPin) PinField(parentalPin, "Parental PIN", Modifier.fillMaxWidth()) { parentalPin = it }
             AddonSourceRow(target, profiles, newAddons, api, requireNotNull(state.endpoint).baseUrl, account.session.token) { choice ->
@@ -5085,10 +5044,10 @@ private fun ProfileEditorScreen(profile: ProfileSummary?, active: ProfileSummary
                 else { onSaved(null); onProfileDataChanged() }
             }
         } } }
-        item { Card(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { Text("Avatar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(selected = avatarMode == "color", onClick = { avatarMode = "color" }, label = { Text("Profile color") }); FilterChip(selected = avatarMode == "image", onClick = { avatarMode = "image" }, label = { Text("Custom image") }) }; if (avatarMode == "color") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { colors.forEach { option -> Surface(shape = CircleShape, color = profileColor(option), border = if (color.equals(option, ignoreCase = true)) BorderStroke(3.dp, Color.White) else null, modifier = Modifier.size(32.dp).clickable { color = option }) {} } }; CustomProfileColorPicker(color = color, onColorChange = { color = it }) } else { Text("Enter an HTTP or HTTPS image link.", color = MaterialTheme.colorScheme.onSurfaceVariant); OutlinedTextField(url, { url = it }, placeholder = { Text("https://example.com/avatar.png") }, singleLine = true, modifier = Modifier.fillMaxWidth()) } } } }
+        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { Text("Avatar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ConduitChip("Profile color", avatarMode == "color") { avatarMode = "color" }; ConduitChip("Custom image", avatarMode == "image") { avatarMode = "image" } }; if (avatarMode == "color") { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { colors.forEach { option -> Surface(shape = CircleShape, color = profileColor(option), border = if (color.equals(option, ignoreCase = true)) BorderStroke(3.dp, Color.White) else null, modifier = Modifier.size(32.dp).clickable { color = option }) {} } }; CustomProfileColorPicker(color = color, onColorChange = { color = it }) } else { ConduitField(url, { url = it }, "Enter an HTTP or HTTPS image link.", Modifier.fillMaxWidth(), placeholder = "https://example.com/avatar.png") } } } }
         item { PinSettingsCard(account, target, active?.id, api, { onSaved(null) }, Modifier.padding(horizontal = 10.dp)) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 18.dp)) } }
-        item { Button(onClick = { scope.launch { saving = true; error = null; runCatching { val endpoint = requireNotNull(state.endpoint); val pin = parentalPin.takeIf { asksForPin }; require(pin == null || pin.length == PIN_LENGTH) { "Enter the parental PIN" }; val cleanUrl = url.trim().ifBlank { null }.takeIf { avatarMode == "image" }; val cleanColor = color.takeIf { avatarMode == "color" }; require(cleanUrl == null || cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Avatar URL must begin with http:// or https://" }; require(avatarMode != "image" || cleanUrl != null) { "Enter a custom image URL" }; require(name.isNotBlank()) { "Enter a profile name" }; if (profile == null) { val household = account.bootstrap.households.first(); api.createProfile(endpoint.baseUrl, account.session.token, household.id, name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin, limitFields) } else api.updateProfile(endpoint.baseUrl, account.session.token, profile.id, name, kids, cleanColor, cleanUrl, pin, limitFields) }.onSuccess { if (asksForPin) locks?.markOpen(it); onSaved(it.id); onBack() }.onFailure { error = it.message ?: "Unable to save profile" }; saving = false } }, enabled = !saving, modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(PrimaryButtonHeight)) { if (saving) LoadingIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (profile == null) "Create profile" else "Save changes") } }
+        item { ConduitButton(DialogAction(if (profile == null) "Create profile" else "Save changes", busy = saving) { scope.launch { saving = true; error = null; runCatching { val endpoint = requireNotNull(state.endpoint); val pin = parentalPin.takeIf { asksForPin }; require(pin == null || pin.length == PIN_LENGTH) { "Enter the parental PIN" }; val cleanUrl = url.trim().ifBlank { null }.takeIf { avatarMode == "image" }; val cleanColor = color.takeIf { avatarMode == "color" }; require(cleanUrl == null || cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Avatar URL must begin with http:// or https://" }; require(avatarMode != "image" || cleanUrl != null) { "Enter a custom image URL" }; require(name.isNotBlank()) { "Enter a profile name" }; if (profile == null) { val household = account.bootstrap.households.first(); api.createProfile(endpoint.baseUrl, account.session.token, household.id, name, kids, newProfileAddonFields(newAddons, profiles), cleanColor, cleanUrl, pin, limitFields) } else api.updateProfile(endpoint.baseUrl, account.session.token, profile.id, name, kids, cleanColor, cleanUrl, pin, limitFields) }.onSuccess { if (asksForPin) locks?.markOpen(it); onSaved(it.id); onBack() }.onFailure { error = it.message ?: "Unable to save profile" }; saving = false } }, Modifier.padding(horizontal = 10.dp).fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight) }
         }
     }
 }
@@ -5233,12 +5192,11 @@ private fun AddonManagerScreen(
         }
     }
     removeTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { removeTarget = null },
-            title = { Text("Remove add-on?") },
-            text = { Text("${target.manifest["name"]?.jsonPrimitive?.contentOrNull ?: target.manifestId} will stop providing catalogs and streams for this profile.") },
-            confirmButton = { TextButton(onClick = { removeTarget = null; runMutation { base, token, id -> api.removeAddon(base, token, id, target.id) } }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { removeTarget = null }) { Text("Cancel") } },
+        ConduitDialog(
+            "Remove add-on?",
+            onDismiss = { removeTarget = null },
+            message = "${target.manifest["name"]?.jsonPrimitive?.contentOrNull ?: target.manifestId} will stop providing catalogs and streams for this profile.",
+            confirm = DialogAction("Remove", destructive = true) { removeTarget = null; runMutation { base, token, id -> api.removeAddon(base, token, id, target.id) } },
         )
     }
     val activeCount = addons.count { it.enabled }
@@ -5249,7 +5207,7 @@ private fun AddonManagerScreen(
         val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 112.dp + systemBottom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { AddonSectionLabel("Overview") }
-        item { Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(addons.size to "Add-ons", activeCount to "Active", catalogCount to "Catalogs").forEachIndexed { index, stat ->
                     if (index > 0) VerticalDivider(Modifier.height(54.dp), color = Color.White.copy(.1f))
@@ -5258,7 +5216,7 @@ private fun AddonManagerScreen(
             }
         } }
         if (profile != null) item {
-            Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 AddonSourceRow(profile, profiles, null, api, requireNotNull(state.endpoint).baseUrl, account.session.token, Modifier.padding(16.dp)) {
                     onProfilesChanged(); onChanged()
                 }
@@ -5266,18 +5224,17 @@ private fun AddonManagerScreen(
         }
         if (!linked) {
             item { AddonSectionLabel("Add add-on") }
-            item { Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(manifestUrl, { manifestUrl = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("https://…/manifest.json") }, singleLine = true)
-                Button(
-                    onClick = {
+            item { Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ConduitField(manifestUrl, { manifestUrl = it }, "Manifest URL", Modifier.fillMaxWidth(), placeholder = "https://…/manifest.json", showLabel = false)
+                ConduitButton(
+                    DialogAction(if (busy) "Verifying…" else "Install add-on", enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank()) {
                         val url = normalizeManifestUrl(manifestUrl)
                         runMutation(onSuccess = { manifestUrl = "" }) { base, token, id ->
                             api.installAddon(base, token, id, url)
                         }
                     },
-                    enabled = !busy && normalizeManifestUrl(manifestUrl).isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) { Text(if (busy) "Verifying…" else "Install add-on") }
+                    Modifier.fillMaxWidth(), main = true, minHeight = PrimaryButtonHeight,
+                )
             } } }
         }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) } }
@@ -5295,7 +5252,7 @@ private fun AddonManagerScreen(
             val types = addon.manifest["types"]?.let { value -> runCatching { value.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull } }.getOrDefault(emptyList()) } ?: emptyList()
             val hints = addon.manifest["behaviorHints"]?.let { runCatching { it.jsonObject }.getOrNull() }
             val configurable = hints?.get("configurable")?.jsonPrimitive?.booleanOrNull == true || hints?.get("configurationRequired")?.jsonPrimitive?.booleanOrNull == true
-            Surface(color = Color.White.copy(.075f), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(shape = RoundedCornerShape(14.dp), color = Color.White.copy(.045f), modifier = Modifier.size(62.dp)) {
@@ -5303,7 +5260,7 @@ private fun AddonManagerScreen(
                             else Icon(Icons.Rounded.Extension, null, Modifier.padding(16.dp), tint = MaterialTheme.colorScheme.primary)
                         }
                         Spacer(Modifier.width(14.dp)); Column(Modifier.weight(1f)) { Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis); version?.let { Text("Version $it", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                        Switch(addon.enabled, { enabled -> runMutation { base, token, id -> api.setAddonEnabled(base, token, id, addon.id, enabled) } }, enabled = !linked && !busy)
+                        ConduitSwitch(addon.enabled, { enabled -> runMutation { base, token, id -> api.setAddonEnabled(base, token, id, addon.id, enabled) } }, enabled = !linked && !busy)
                     }
                     if (!linked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         IconButton(onClick = { runMutation { base, token, id -> api.moveAddon(base, token, id, addon.id, index - 1) } }, enabled = index > 0 && !busy) { Icon(Icons.Rounded.ArrowUpward, "Move $name up") }
