@@ -53,7 +53,7 @@ Offline snapshots do not contain media files. Catalog, metadata, stream, and sub
 from the device to the installed add-on or media source. The Conduit server
 synchronizes account and profile data but does not proxy video.
 
-On Android phones and tablets, **Download** on a source saves the movie or
+On phones and tablets, **Download** on a source saves the movie or
 episode for offline viewing, with its subtitles. Downloads are listed under
 Library and Settings. Only links to a single file can be saved: torrents and segmented
 streams (HLS, DASH) are marked as such, and so are unencrypted `http://` links,
@@ -64,9 +64,13 @@ to one profile of one account; signing out deletes them. Progress watched
 offline syncs on the next connection and never replaces newer progress from
 another device.
 
+Android downloads one file at a time in a foreground service. On iOS the system
+does the transfers itself, also while the app is suspended. Closing the app from
+the app switcher stops them, and they continue once it is open again.
+
 The following are deliberately outside the current mobile release scope:
 
-- downloads on iOS and Android TV, and downloading torrents or segmented streams;
+- downloads on Android TV, and downloading torrents or segmented streams;
 - casting and remote-control integrations;
 - PiP validation across the physical-device matrix;
 - connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,

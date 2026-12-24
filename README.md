@@ -172,7 +172,7 @@ The next targets are release hardening for Android and iOS, and testing the
 [Android TV interface](docs/installation.md#android-tv-and-google-tv) on real
 devices. tvOS is planned, and first-class Jellyfin/Plex integration is
 longer-term work. Movies and episodes can be downloaded for offline viewing on
-Android phones and tablets. See the [Roadmap](docs/roadmap.md).
+phones and tablets. See the [Roadmap](docs/roadmap.md).
 
 Conduit is intentionally not becoming a general reader or media inbox. YouTube,
 RSS, audiobooks, and podcast aggregation are outside the current product scope;

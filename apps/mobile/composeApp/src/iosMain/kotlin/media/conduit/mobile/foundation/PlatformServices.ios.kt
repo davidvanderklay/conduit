@@ -35,16 +35,18 @@ private class AppleKeychainStore(private val bridge: IosSecureStoreBridge) : Sec
     }
 }
 
+internal fun appleSecureStore(): SecureStore = AppleKeychainStore(
+    checkNotNull(IosPlatformBridgeFactory.secureStore()) {
+        "The iOS Keychain bridge was not registered by the application host"
+    },
+)
+
 @Composable
 actual fun rememberPlatformServices(): PlatformServices = remember {
     val device = UIDevice.currentDevice
     PlatformServices(
         settings = AppleSettingsStore(NSUserDefaults.standardUserDefaults),
-        secure = AppleKeychainStore(
-            checkNotNull(IosPlatformBridgeFactory.secureStore()) {
-                "The iOS Keychain bridge was not registered by the application host"
-            },
-        ),
+        secure = appleSecureStore(),
         info = PlatformInfo(
             name = device.systemName,
             version = device.systemVersion,

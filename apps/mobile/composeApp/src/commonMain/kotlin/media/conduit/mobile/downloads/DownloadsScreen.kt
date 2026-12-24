@@ -75,7 +75,7 @@ internal fun DownloadsScreen(
     val downloads = profile.downloads
     val all by downloads.items.collectAsState()
     val savedBytes by downloads.savedBytes.collectAsState()
-    val activeId by downloads.activeId.collectAsState()
+    val transfers by downloads.active.collectAsState()
     var removing by remember { mutableStateOf<Download?>(null) }
     val own = all.filter(profile::belongsHere)
     val allowed = rememberAllowed(own, Download::rated)
@@ -110,8 +110,8 @@ internal fun DownloadsScreen(
                         download = download,
                         poster = downloads.posterUrl(download),
                         savedBytes = savedBytes[download.id] ?: 0L,
-                        transferring = download.id == activeId,
-                        idle = activeId == null,
+                        transferring = download.id in transfers,
+                        idle = transfers.isEmpty(),
                         onOpen = { if (download.state == DownloadState.Done) profile.play(download) else onOpenTitle(download) },
                         onPause = { downloads.pause(download.id) },
                         onResume = { downloads.resume(download.id) },
@@ -255,11 +255,11 @@ internal fun LibraryDownloadsRow(items: List<Download>, modifier: Modifier = Mod
 internal fun SavedDownloadRow(download: Download, modifier: Modifier = Modifier) {
     val profile = LocalDownloads.current ?: return
     val savedBytes by profile.downloads.savedBytes.collectAsState()
-    val activeId by profile.downloads.activeId.collectAsState()
+    val transfers by profile.downloads.active.collectAsState()
     val done = download.state == DownloadState.Done
     DownloadLinkRow(
         if (done) "Play download" else "In downloads",
-        downloadStatus(download, savedBytes[download.id] ?: 0L, download.id == activeId, activeId == null),
+        downloadStatus(download, savedBytes[download.id] ?: 0L, download.id in transfers, transfers.isEmpty()),
         if (done) Icons.Rounded.PlayArrow else Icons.Rounded.ChevronRight,
         modifier,
     ) { if (done) profile.play(download) else profile.openScreen() }
