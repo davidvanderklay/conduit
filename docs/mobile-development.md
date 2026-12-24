@@ -513,5 +513,6 @@ CONDUIT_FIXTURE_HOST=10.0.2.2 cargo run -p conduit-p2p --example local-swarm -- 
 The example prints an emulator-accessible source URL. Supply it as the
 `p2pFixture` instrumentation argument to `media.conduit.mobile.P2pPlaybackTest`.
 That test exercises both Android players, seeks, pause/resume, policy shutdown,
-and cache cleanup. Android and iOS CI compile both build modes. iOS playback
-still needs verification on macOS and physical devices.
+and cache cleanup. Android and iOS CI compile both build modes, but iOS pull
+requests only build with P2P on; the other mode runs after merging to `main`.
+iOS playback still needs verification on macOS and physical devices.
