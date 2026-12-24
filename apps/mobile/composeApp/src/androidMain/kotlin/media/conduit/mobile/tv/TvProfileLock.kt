@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -180,6 +181,7 @@ private fun TvPinDialog(target: PinTarget, onSubmit: suspend (form: PinForm, rem
     val scope = rememberCoroutineScope()
     val form = remember(target.path) { PinForm(target) }
     val first = remember { FocusRequester() }
+    val save = remember { FocusRequester() }
     fun submit(remove: Boolean) { scope.launch { if (onSubmit(form, remove)) onDismiss() } }
     Dialog(onDismissRequest = { if (!form.pending) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         LaunchedEffect(form.withPassword) { first.requestFocusWhenReady() }
@@ -195,12 +197,17 @@ private fun TvPinDialog(target: PinTarget, onSubmit: suspend (form: PinForm, rem
                 TvTextField(form.password, { form.password = it }, "Account password", firstField, password = true, keyboardType = KeyboardType.Password)
                 Text(NO_PASSWORD_HINT, color = TvColors.Muted, style = MaterialTheme.typography.bodySmall)
             }
-            TvPinField(form.new, "New PIN, 4 digits", if (form.withPin || form.withPassword) Modifier.fillMaxWidth() else firstField) { form.new = it }
+            TvPinField(
+                form.new, "New PIN, 4 digits",
+                // Down from this wide field would otherwise land on a button nearer its center.
+                (if (form.withPin || form.withPassword) Modifier.fillMaxWidth() else firstField)
+                    .focusProperties { down = if (form.canSave) save else FocusRequester.Default },
+            ) { form.new = it }
             form.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TvButton("Save PIN", onClick = { submit(remove = false) }, primary = true, enabled = form.canSave)
-                if (target.exists) TvButton("Remove PIN", onClick = { submit(remove = true) }, enabled = form.canRemove)
+                TvButton("Save PIN", onClick = { submit(remove = false) }, primary = true, enabled = form.canSave, modifier = Modifier.focusRequester(save))
                 TvButton("Cancel", onClick = onDismiss, enabled = !form.pending)
+                if (target.exists) TvButton("Remove PIN", onClick = { submit(remove = true) }, enabled = form.canRemove)
             }
             if (target.asksForPin) TvButton(if (form.forgot) "Use PIN" else "Forgot PIN?", onClick = { form.forgot = !form.forgot; form.error = null })
         }
