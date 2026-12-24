@@ -452,6 +452,7 @@ internal sealed interface MobileBrowseTarget {
 @Composable
 internal fun SearchDiscoverScreen(
     addons: List<InstalledAddonSummary>,
+    collections: List<MediaCollection>?,
     api: ConduitApi,
     snapshot: ProfileSnapshot?,
     query: String,
@@ -464,21 +465,22 @@ internal fun SearchDiscoverScreen(
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
     modifier: Modifier = Modifier,
 ) {
-    val catalogs = remember(addons) { discoverCatalogs(addons) }
+    val catalogs = remember(addons, collections) { discoverCatalogs(addons.withCollections(collections)) }
     val resolved = remember(catalogs, selection) { resolveDiscoverSelection(catalogs, selection) }
     val types = resolved.types
     val type = resolved.type
     val typeCatalogs = resolved.typeCatalogs
     val selected = resolved.catalog
     val genre = resolved.genre
+    val pages = remember(addons, selected, genre) { selected?.let { CatalogPages(api, addons, it, genre) } }
     val normalizedSelection = resolved.selection
     var results by remember(addons) { mutableStateOf<List<HomeCatalog>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
-    var discoverItems by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    var discoverLoading by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var discoverError by remember { mutableStateOf<String?>(null) }
-    var hasMore by remember { mutableStateOf(true) }
+    // These belong to one catalog, so the grid cannot ask a new one for more before its first page.
+    var discoverItems by remember(pages) { mutableStateOf<List<CatalogItem>>(emptyList()) }
+    var discoverLoading by remember(pages) { mutableStateOf(pages != null) }
+    var discoverError by remember(pages) { mutableStateOf<String?>(null) }
+    var hasMore by remember(pages) { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
     val shownItems = if (query.isBlank()) discoverItems else remember(results) { results.flatMap { it.items } }
@@ -494,16 +496,16 @@ internal fun SearchDiscoverScreen(
         results = runCatching { api.searchCatalogs(addons, query.trim()) }.getOrDefault(emptyList())
         searchLoading = false
     }
-    LaunchedEffect(selected, genre) {
-        discoverItems = emptyList()
-        discoverError = null
-        hasMore = true
-        loadingMore = false
-        if (selected == null) return@LaunchedEffect
-        discoverLoading = true
-        runCatching { api.loadCatalog(selected, genre) }
-            .onSuccess { page -> discoverItems = page.distinctBy { "${it.type}:${it.id}" }; hasMore = page.isNotEmpty() }
-            .onFailure { discoverError = it.message ?: "Unable to load this catalog"; hasMore = false }
+    LaunchedEffect(pages) {
+        if (pages == null) return@LaunchedEffect
+        try {
+            discoverItems = pages.load()
+            hasMore = pages.hasMore
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            discoverError = cause.message ?: "Unable to load this catalog"
+            hasMore = false
+        }
         discoverLoading = false
         gridState.scrollToItem(0)
     }
@@ -575,19 +577,16 @@ internal fun SearchDiscoverScreen(
                     }
                     if (hasMore) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            LaunchedEffect(discoverItems.size, selected, genre) {
-                                if (loadingMore) return@LaunchedEffect
-                                val catalog = selected
-                                loadingMore = true
-                                runCatching { api.loadCatalog(catalog, genre, discoverItems.size) }
-                                    .onSuccess { page ->
-                                        val known = discoverItems.mapTo(mutableSetOf()) { "${it.type}:${it.id}" }
-                                        val next = page.filter { known.add("${it.type}:${it.id}") }
-                                        discoverItems = discoverItems + next
-                                        hasMore = page.isNotEmpty() && next.isNotEmpty()
-                                    }
-                                    .onFailure { hasMore = false }
-                                loadingMore = false
+                            LaunchedEffect(discoverItems.size, pages) {
+                                if (pages == null) return@LaunchedEffect
+                                try {
+                                    discoverItems = discoverItems + pages.load()
+                                    hasMore = pages.hasMore
+                                } catch (cause: Exception) {
+                                    // A search or another catalog took over. This page loads again when the grid is back.
+                                    if (cause is CancellationException) throw cause
+                                    hasMore = false
+                                }
                             }
                             Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(22.dp)) }
                         }
@@ -778,7 +777,11 @@ internal fun compactRuntime(runtime: String): String {
 }
 
 /** Plural media type for pickers and group titles, e.g. "Movies". */
-internal fun typePluralLabel(type: String): String = if (type.equals("movie", ignoreCase = true)) "Movies" else typeLabel(type)
+internal fun typePluralLabel(type: String): String = when (type.lowercase()) {
+    "movie" -> "Movies"
+    CollectionType -> "Collections"
+    else -> typeLabel(type)
+}
 
 internal fun typeLabel(type: String): String = when (type.lowercase()) {
     "movie" -> "Movie"
@@ -3946,7 +3949,9 @@ internal fun ProfileSettingsScreen(
             ProfileRoute.Create -> route = ProfileRoute.Switcher
             is ProfileRoute.Edit -> route = ProfileRoute.Overview
             ProfileRoute.Diagnostics -> route = ProfileRoute.Advanced
-            ProfileRoute.HomeRows -> route = ProfileRoute.Content
+            ProfileRoute.HomeRows,
+            ProfileRoute.Collections -> route = ProfileRoute.Content
+            is ProfileRoute.EditCollection -> route = ProfileRoute.Collections
             ProfileRoute.Data,
             ProfileRoute.Addons,
             ProfileRoute.Account,
@@ -3992,8 +3997,21 @@ internal fun ProfileSettingsScreen(
         ProfileRoute.History -> return WatchHistoryScreen(profileSync.snapshot, api, closeHistory, onSelectMedia, onProfileMutation, modifier, profileSync, onProfileDataChanged)
         ProfileRoute.Account -> return AccountSettingsScreen(state, account, api, onSignOut, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Appearance -> return AppearanceSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Content -> return ContentSettingsScreen({ route = ProfileRoute.Settings }, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, modifier)
-        ProfileRoute.HomeRows -> return HomeRowsSettingsScreen(activeProfile, profileSync.snapshot?.addons.orEmpty(), api, state, account, { route = ProfileRoute.Content }, onProfilesChanged, modifier)
+        ProfileRoute.Content -> return ContentSettingsScreen({ route = ProfileRoute.Settings }, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, { route = ProfileRoute.Collections }.takeIf { activeProfile?.collections != null }, modifier)
+        ProfileRoute.Collections -> return CollectionsSettingsScreen(activeProfile?.collections.orEmpty(), { route = ProfileRoute.EditCollection(it) }, { route = ProfileRoute.Content }, modifier)
+        is ProfileRoute.EditCollection -> return activeProfile?.let { profile ->
+            val baseUrl = requireNotNull(state.endpoint).baseUrl
+            CollectionEditorScreen(
+                collection = current.collection,
+                isNew = profile.collections.orEmpty().none { it.id == current.collection.id },
+                addons = profileSync.snapshot?.addons.orEmpty(),
+                onSave = { api.saveCollection(baseUrl, account.session.token, profile.id, it); onProfilesChanged(null) },
+                onDelete = { api.deleteCollection(baseUrl, account.session.token, profile.id, current.collection.id); onProfilesChanged(null) },
+                onBack = { route = ProfileRoute.Collections },
+                modifier = modifier,
+            )
+        } ?: Unit
+        ProfileRoute.HomeRows -> return HomeRowsSettingsScreen(activeProfile, remember(profileSync.snapshot?.addons, activeProfile?.collections) { profileSync.snapshot?.addons.orEmpty().withCollections(activeProfile?.collections) }, api, state, account, { route = ProfileRoute.Content }, onProfilesChanged, modifier)
         ProfileRoute.Playback -> return PlaybackSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Advanced -> return AdvancedSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, { route = ProfileRoute.Diagnostics }, modifier)
         ProfileRoute.Integrations -> return InformationalSettingsScreen("Integrations", "Connected services", listOf("Connect Trakt, Simkl, or MDBList from Settings > Integrations in the conduit web or desktop app. Playback on this device then scrobbles and syncs automatically.", "conduit uses your installed Stremio add-ons directly."), { route = ProfileRoute.Settings }, modifier)
@@ -4126,7 +4144,7 @@ internal fun ProfileSettingsScreen(
 }
 
 @Composable
-private fun SettingsPage(title: String, onBack: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsPage(title: String, onBack: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxSize()) {
         ProfileHeader(title, onBack)
         Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = PageGutter).navigationBarsPadding().padding(bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(24.dp), content = content)
@@ -4140,7 +4158,7 @@ internal val SettingsGroupColor: Color
 
 /** A labeled settings surface. With [divided], a hairline separates every row so dividers stay consistent. */
 @Composable
-private fun SettingsGroup(title: String, divided: Boolean = true, content: @Composable () -> Unit) {
+internal fun SettingsGroup(title: String, divided: Boolean = true, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = SectionLabelStyle)
         Surface(color = SettingsGroupColor, shape = RoundedCornerShape(12.dp)) {
@@ -4237,7 +4255,7 @@ private fun SettingsValueAction(title: String, value: String, onClick: () -> Uni
 
 /** An action row with a description line under its title. */
 @Composable
-private fun SettingsAction(title: String, description: String, destructive: Boolean = false, onClick: () -> Unit) {
+internal fun SettingsAction(title: String, description: String, destructive: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(title, style = SettingsTitleStyle, color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface); Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp)) }
         // The glyph has about 8dp of empty space on its right; shift it so its stroke ends on the same edge as switches and values.
@@ -4338,9 +4356,12 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
 }
 
 @Composable
-private fun ContentSettingsScreen(onBack: () -> Unit, onAddons: () -> Unit, onHomeRows: () -> Unit, modifier: Modifier) = SettingsPage("Content & discovery", onBack, modifier) {
+private fun ContentSettingsScreen(onBack: () -> Unit, onAddons: () -> Unit, onHomeRows: () -> Unit, onCollections: (() -> Unit)?, modifier: Modifier) = SettingsPage("Content & discovery", onBack, modifier) {
     SettingsGroup("Sources") { SettingsAction("Add-ons", "Install, order, and manage Stremio add-ons", onClick = onAddons) }
-    SettingsGroup("Discovery") { SettingsAction("Home rows", "Order, rename, and hide catalogs on Home", onClick = onHomeRows) }
+    SettingsGroup("Discovery") {
+        onCollections?.let { SettingsAction("Collections", "Put catalogs and titles together in one row", onClick = it) }
+        SettingsAction("Home rows", "Order, rename, and hide catalogs on Home", onClick = onHomeRows)
+    }
 }
 
 /** Edits the profile's home catalog rows locally; Save sends them to the server. */
@@ -4783,6 +4804,8 @@ private sealed interface ProfileRoute {
     data object Data : ProfileRoute
     data object Diagnostics : ProfileRoute
     data object HomeRows : ProfileRoute
+    data object Collections : ProfileRoute
+    data class EditCollection(val collection: MediaCollection) : ProfileRoute
     data class Edit(val profile: ProfileSummary) : ProfileRoute
 }
 

@@ -149,6 +149,7 @@ class ContinueWatchingRowTest {
                 sync = ProfileSyncState(snapshot(titles)),
                 api = api,
                 homeRows = emptyList(),
+                collections = null,
                 onSelect = { _, _ -> },
                 onSelectContinueWatching = { _, _ -> },
                 onSelectContinueWatchingDetails = {},

@@ -16,6 +16,7 @@ import {
   watchProgress,
 } from "./db/schema.js"
 import type { RouteContext } from "./route-modules/context.js"
+import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import { registerProfileRoutes } from "./route-modules/profile-routes.js"
 
 vi.mock("./route-modules/helpers.js", async (importOriginal) => ({
@@ -41,11 +42,13 @@ describe("profile routes", () => {
     await database.db.insert(profiles).values({ id: profileId, householdId, name: "Main" })
     app = Fastify()
     await app.register(import("@fastify/sensible"))
-    registerProfileRoutes(app, {
+    const context = {
       auth: {} as Auth,
       config: { addonEncryptionKey } as Config,
       db: database.db,
-    } as RouteContext)
+    } as RouteContext
+    registerProfileRoutes(app, context)
+    registerCollectionRoutes(app, context)
   }, 120_000)
 
   afterAll(async () => {
@@ -142,6 +145,53 @@ describe("profile routes", () => {
     expect(response.json().profile.homeRows).toEqual(homeRows)
     const [profile] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
     expect(profile?.homeRows).toEqual(homeRows)
+  })
+
+  it("saves collections one at a time and moves them with an export", async () => {
+    const call = async (method: "PUT" | "DELETE" | "GET" | "POST", path: string, payload?: object) =>
+      app.inject({ method, url: `/v1/profiles/${profileId}${path}`, payload })
+    const heist = {
+      name: "Heists",
+      sources: [
+        { kind: "catalog", addon: "cinemeta", type: "movie", id: "top", genre: "Crime" },
+        { kind: "title", type: "movie", id: "tt0113277", name: "Heat" },
+        { kind: "from-a-newer-version", id: 10 },
+      ],
+    }
+    await Promise.all([
+      call("PUT", "/collections/a", { ...heist, extra: true }),
+      call("PUT", "/collections/b", { name: "Empty", sources: [] }),
+    ])
+    const renamed = await call("PUT", "/collections/a", { ...heist, name: "Capers" })
+    const saved = renamed.json().profile.collections as Array<{ id: string }>
+    expect(saved).toHaveLength(2)
+    expect(saved.find(({ id }) => id === "a")).toEqual({ ...heist, id: "a", name: "Capers" })
+
+    const bad = { name: "Bad", sources: [{ kind: "catalog", type: "movie", id: "1" }] }
+    expect((await call("PUT", "/collections/c", bad)).statusCode).toBe(400)
+    expect((await call("PUT", "/collections/a%2Fb", heist)).statusCode).toBe(400)
+
+    const archive = (await call("GET", "/export")).json()
+    const deleted = await call("DELETE", "/collections/a")
+    expect(deleted.json().profile.collections.map(({ id }: { id: string }) => id)).toEqual(["b"])
+
+    await call("PUT", "/collections/b", { name: "Mine now", sources: [] })
+    await call("POST", "/import", { mode: "additive", data: archive })
+    const { collections: _, ...older } = archive
+    await call("POST", "/import", { mode: "replace", data: older })
+    const [profile] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
+    expect(profile?.collections.map(({ name }) => name)).toEqual(["Mine now", "Capers"])
+    expect(profile?.collections[1]?.sources).toEqual(heist.sources)
+
+    const full = Array.from({ length: 50 }, (_, index) => ({ id: `n${index}`, name: "N", sources: [] }))
+    const tooMany = await call("POST", "/import", {
+      mode: "merge",
+      data: { ...archive, profile: { name: "Changed", isKids: false }, collections: full },
+    })
+    expect(tooMany.statusCode).toBe(400)
+    expect(tooMany.json().message).toBe("A profile can have at most 50 collections")
+    const [kept] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
+    expect(kept).toEqual(profile)
   })
 })
 

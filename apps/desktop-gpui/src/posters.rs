@@ -71,7 +71,11 @@ pub struct Posters {
     ahead: Option<(Key, Task<()>)>,
 }
 
+/// A title to put into collections.
+pub struct Collect(pub CatalogItem);
+
 impl EventEmitter<OpenTitle> for Posters {}
+impl EventEmitter<Collect> for Posters {}
 
 impl Posters {
     pub fn new(queue: Entity<Queue>, library: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -172,15 +176,24 @@ impl Posters {
                 };
                 let details = open_item(&posters, "Details", "info", details);
                 let (mark, save) = library_items(&this.library, &for_menu.item, place, cx);
+                let collect = this.library.read(cx).has_collections().then(|| {
+                    let (posters, item) = (posters.downgrade(), for_menu.item.clone());
+                    menu::Item::new("Add to collection…", "layers", move |_, cx| {
+                        let collect = Collect(item.clone());
+                        let _ = posters.update(cx, |_, cx| cx.emit(collect));
+                    })
+                });
                 let mut items = Vec::new();
                 if place == Place::Library {
                     items.push(open_item(&posters, "Play", "play", for_menu.clone()));
                     items.extend([details, mark]);
+                    items.extend(collect);
                     items.extend(queue);
                     items.extend(save);
                 } else {
                     items.push(mark);
                     items.extend(save);
+                    items.extend(collect);
                     items.extend(queue);
                     items.push(details);
                 }

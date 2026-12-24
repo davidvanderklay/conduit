@@ -1,3 +1,4 @@
+use crate::collection::{merge_collection, CollectionTitle};
 use crate::home::{arrange_home_rows, HomeCatalog, HomeRowSetting};
 use crate::language::{playback_languages, track_language_code};
 use crate::media::{
@@ -100,6 +101,9 @@ enum DomainAction {
         catalogs: Vec<HomeCatalog>,
         #[serde(default)]
         settings: Vec<HomeRowSetting>,
+    },
+    MergeCollection {
+        sources: Vec<Vec<CollectionTitle>>,
     },
     OrderLibrary {
         items: Vec<LibraryItem>,
@@ -260,6 +264,11 @@ pub fn evaluate_json(json: &str) -> String {
         } => value_response(eligible_watch_videos(&videos, season, now_ms)),
         DomainAction::ArrangeHomeRows { catalogs, settings } => {
             value_response(arrange_home_rows(catalogs, &settings))
+        }
+        DomainAction::MergeCollection { sources } => {
+            value_response(merge_collection(sources, |title| {
+                (title.media_type.clone(), title.id.clone())
+            }))
         }
         DomainAction::OrderLibrary {
             items,

@@ -291,9 +291,14 @@ impl DataSettings {
                 importable_addons,
                 warnings,
             } = &import.preview;
+            let collections = counts.collections;
+            let collections = collections.map(|count| format!(" · {count} collections"));
             let summary = format!(
-                "{} library · {} history · {importable_addons}/{} add-ons importable",
-                counts.library, counts.progress, counts.addons
+                "{} library · {} history · {importable_addons}/{} add-ons importable{}",
+                counts.library,
+                counts.progress,
+                counts.addons,
+                collections.unwrap_or_default()
             );
             let this = cx.entity();
             let modes = vec!["Merge with existing".into(), "Replace existing".into()];

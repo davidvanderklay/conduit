@@ -12,6 +12,9 @@ Version 1 contains:
 - `library`: cached movie and series metadata, including original timestamps.
 - `progress`: watch progress, watched state, and history timestamps.
 - `addons`: manifest snapshots, enabled state, and order.
+- `collections`: optional. Each has an `id`, a `name`, and `sources`, which are
+  add-on catalogs (`kind: "catalog"`) and single titles (`kind: "title"`).
+  Sources of other kinds, from a newer server, are kept as they are.
 
 By default, `addons[].manifestUrl` is omitted because configured URLs can carry
 API keys or other credentials. A user can explicitly include those URLs while
@@ -25,11 +28,14 @@ Imports are limited to 10 MiB and 10,000 entries per section. Conduit validates
 the complete document, identifiers, timestamps, URLs, duplicates, and field
 sizes before opening the write transaction. The preview endpoint performs no
 writes. `merge` upserts archive entries and retains unrelated local entries;
-`replace` deletes the target profile's library, progress, and add-ons inside the
-same transaction before inserting the archive. `additive` never overwrites:
+`replace` deletes the target profile's library, progress, add-ons, and
+collections inside the same transaction before inserting the archive. It keeps
+the collections when the archive has no `collections`, as older exports do. An
+import that would leave more than 50 collections fails. `additive` never overwrites:
 it inserts missing library titles, updates progress only where the archive
 entry is newer, skips add-ons whose manifest ID is already installed, appends
-new add-ons after existing ones, and keeps the profile name and kids setting.
+new add-ons after existing ones, adds collections whose ID is new, and keeps the
+profile name and kids setting.
 A failed transaction leaves the target unchanged. The target profile ID and
 household membership are always retained.
 

@@ -6,6 +6,7 @@ import { registerTvAuthRoutes } from "./route-modules/tv-auth-routes.js"
 import { registerBootstrapRoutes } from "./route-modules/bootstrap-routes.js"
 import type { RouteContext } from "./route-modules/context.js"
 import { rehashAddonInstallationUrls } from "./route-modules/helpers.js"
+import { registerCollectionRoutes } from "./route-modules/collection-routes.js"
 import { registerIntegrationRoutes } from "./route-modules/integration-routes.js"
 import { registerLibraryRoutes } from "./route-modules/library-routes.js"
 import { registerMigrationRoutes } from "./route-modules/migration-routes.js"
@@ -40,6 +41,7 @@ export async function registerRoutes(app: FastifyInstance, context: RouteContext
   registerTvAuthRoutes(app, context)
   registerBootstrapRoutes(app, context)
   registerProfileRoutes(app, context)
+  registerCollectionRoutes(app, context)
   registerMigrationRoutes(app, context)
   registerAddonRoutes(app, context)
   registerLibraryRoutes(app, context)

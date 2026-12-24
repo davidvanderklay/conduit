@@ -34,9 +34,13 @@ pub fn last_catalog(addon: &Addon, media_type: &str, id: &str) -> Option<Vec<Cat
 /// The start of a catalog.
 pub async fn catalog(addon: &Addon, media_type: &str, id: &str) -> Result<Vec<CatalogItem>> {
     let items = addon.catalog(media_type, id, Vec::new()).await?;
-    let key = catalog_key(addon, media_type, id);
-    ANSWERS.lock().catalogs.insert(key, items.clone());
+    remember_catalog(addon, media_type, id, &items);
     Ok(items)
+}
+
+pub fn remember_catalog(addon: &Addon, media_type: &str, id: &str, items: &[CatalogItem]) {
+    let key = catalog_key(addon, media_type, id);
+    ANSWERS.lock().catalogs.insert(key, items.to_vec());
 }
 
 /// What Continue Watching needed to know about a title last time.

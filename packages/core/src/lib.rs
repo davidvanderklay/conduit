@@ -1,4 +1,5 @@
 mod addon;
+pub mod collection;
 mod domain;
 mod error;
 pub mod home;

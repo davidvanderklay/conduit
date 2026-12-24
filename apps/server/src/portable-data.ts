@@ -1,5 +1,7 @@
 import { parseTrustedHttpUrl } from "./url-security.js"
 import type { PlaybackSource } from "./playback-source.js"
+import { parseCollections } from "./collections.js"
+import type { MediaCollection } from "./db/schema.js"
 
 export const PORTABLE_DATA_FORMAT = "conduit-profile"
 export const PORTABLE_DATA_VERSION = 1
@@ -48,13 +50,15 @@ export interface PortableProfileData {
     position: number
     enabled: boolean
   }>
+  /** Missing in archives from before collections. */
+  collections?: MediaCollection[]
 }
 
 export interface ImportPreview {
   valid: true
   version: number
   profile: { name: string; isKids: boolean }
-  counts: { library: number; progress: number; addons: number }
+  counts: { library: number; progress: number; addons: number; collections?: number }
   importableAddons: number
   warnings: string[]
 }
@@ -141,7 +145,10 @@ export function validatePortableData(value: unknown): PortableProfileData {
     if (typeof raw.enabled !== "boolean") throw new Error(`${path}.enabled must be a boolean`)
     assertUnique(addonKeys, raw.manifestUrl ?? `redacted:${raw.manifestId}:${raw.position}`, path)
   }
-  return value as unknown as PortableProfileData
+  const data = value as unknown as PortableProfileData
+  return value.collections === undefined
+    ? data
+    : { ...data, collections: parseCollections(value.collections) }
 }
 
 export function previewPortableData(data: PortableProfileData): ImportPreview {
@@ -154,7 +161,13 @@ export function previewPortableData(data: PortableProfileData): ImportPreview {
     valid: true,
     version: data.version,
     profile: data.profile,
-    counts: { library: data.library.length, progress: data.progress.length, addons: data.addons.length },
+    counts: {
+      library: data.library.length,
+      progress: data.progress.length,
+      addons: data.addons.length,
+      // Left out for an archive without collections, which keeps the ones that are there.
+      collections: data.collections?.length,
+    },
     importableAddons,
     warnings,
   }

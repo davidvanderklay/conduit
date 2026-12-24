@@ -150,6 +150,7 @@ export function toProfileSummary(profile: typeof profiles.$inferSelect) {
     avatarColor: profile.avatarColor,
     avatarUrl: profile.avatarUrl,
     homeRows: profile.homeRows,
+    collections: profile.collections,
   }
 }
 

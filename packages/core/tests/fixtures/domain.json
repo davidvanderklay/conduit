@@ -434,5 +434,26 @@
         "addonId": "a1"
       }
     ]
+  },
+  {
+    "name": "collection sources take turns and keep host fields",
+    "action": {
+      "type": "mergeCollection",
+      "sources": [
+        [
+          { "id": "tt1", "type": "movie", "name": "One", "releaseInfo": "1999" },
+          { "id": "tt2", "type": "movie", "name": "Two" }
+        ],
+        [
+          { "id": "tt3", "type": "series", "name": "Three" },
+          { "id": "tt1", "type": "movie", "name": "One again" }
+        ]
+      ]
+    },
+    "expected": [
+      { "id": "tt1", "type": "movie", "name": "One", "releaseInfo": "1999" },
+      { "id": "tt3", "type": "series", "name": "Three" },
+      { "id": "tt2", "type": "movie", "name": "Two" }
+    ]
   }
 ]

@@ -19,7 +19,13 @@ data class ProfileImportPreview(
 data class ImportedProfile(val name: String, val isKids: Boolean)
 
 @Serializable
-data class ImportCounts(val library: Int, val progress: Int, val addons: Int)
+data class ImportCounts(
+    val library: Int,
+    val progress: Int,
+    val addons: Int,
+    /** Missing when the archive has none to say, or the server is from before collections. */
+    val collections: Int? = null,
+)
 
 enum class ProfileImportMode(val value: String) { Merge("merge"), Replace("replace") }
 

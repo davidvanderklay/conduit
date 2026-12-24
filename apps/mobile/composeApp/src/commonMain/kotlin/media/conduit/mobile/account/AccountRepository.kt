@@ -180,6 +180,20 @@ class AccountRepository(
         }
     }
 
+    /** The account as the server has it now, or null when it did not change or cannot be loaded. */
+    suspend fun refresh(current: AccountStatus.SignedIn): AccountStatus.SignedIn? = try {
+        val bootstrap = api.bootstrap(current.session.serverBaseUrl, current.session.token)
+        if (bootstrap == current.bootstrap) {
+            null
+        } else {
+            vault.saveBootstrap(current.session, bootstrap)
+            current.copy(bootstrap = bootstrap, cached = false)
+        }
+    } catch (cause: Exception) {
+        if (cause is CancellationException) throw cause
+        null
+    }
+
     suspend fun signIn(
         endpoint: ServerEndpoint,
         authentication: AuthenticationConfiguration,

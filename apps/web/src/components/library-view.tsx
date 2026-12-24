@@ -15,6 +15,7 @@ import { useLibrary, useLibraryToggle } from "../lib/library"
 import { completionEpisodeIds, seriesWatchVideos } from "../lib/watch-status"
 import { mediaForWatchActions, setEpisodeWatched, setVideosWatched } from "../lib/watch-actions"
 import { PosterWatchStatus } from "./poster-watch-status"
+import { useAddToCollectionAction } from "./add-to-collection"
 import { PosterActionMenu } from "./poster-action-menu"
 import { queueMenuActions } from "./queue"
 import { queueItemFor } from "../lib/queue"
@@ -312,6 +313,7 @@ function LibraryPosterMenu({
 }) {
   const library = useLibraryToggle(profileId, item)
   const queue = useQueueControls(profileId)
+  const addToCollection = useAddToCollectionAction(item)
   const queryClient = useQueryClient()
   const videos = "videos" in item ? item.videos ?? [] : []
   const seriesVideos = item.type === "series" ? seriesWatchVideos(videos) : []
@@ -351,6 +353,7 @@ function LibraryPosterMenu({
           onSelect: () => watched.mutate(),
           disabled: watched.isPending || (item.type === "series" && seriesVideos.length === 0),
         },
+        ...addToCollection,
         ...queueMenuActions(queue, queueItemFor(item)),
         {
           label: "Remove from library",

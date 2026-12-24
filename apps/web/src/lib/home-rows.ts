@@ -1,5 +1,6 @@
 import type { HomeRowSetting, InstalledAddon } from "./api"
 import { formatCatalogTitle } from "./catalog-title"
+import { COLLECTION_TYPE } from "./collections"
 import { coreValue } from "./core"
 
 /** A catalog an enabled add-on can show on Home. */
@@ -12,6 +13,7 @@ export interface HomeCatalogSource {
   manifestUrl: string
   type: string
   catalogId: string
+  pinned?: boolean
 }
 
 export type HomeRow = HomeCatalogSource & { defaultTitle: string; enabled: boolean }
@@ -26,15 +28,20 @@ export function homeCatalogSources(addons: InstalledAddon[]): HomeCatalogSource[
         .filter((catalog) => !(catalog.extra ?? []).some((extra) => extra.isRequired))
         .map((catalog) => ({
           key: `${addon.manifestId}:${catalog.type}:${catalog.id}`,
-          title: formatCatalogTitle(
-            catalog.name ?? `${addon.manifest.name} · ${catalog.id}`,
-            catalog.type,
-          ),
+          title:
+            catalog.type === COLLECTION_TYPE && catalog.name
+              ? catalog.name
+              : formatCatalogTitle(
+                  catalog.name ?? `${addon.manifest.name} · ${catalog.id}`,
+                  catalog.type,
+                ),
           addonId: addon.id,
           addonName: addon.manifest.name,
           manifestUrl: addon.manifestUrl,
           type: catalog.type,
           catalogId: catalog.id,
+          // New collections start at the top of Home.
+          pinned: catalog.type === COLLECTION_TYPE,
         })),
     )
     .filter((catalog) => {

@@ -3,6 +3,7 @@ export function mediaTypeLabel(type: string): string {
   const normalized = type.trim().toLowerCase()
   if (normalized === "movie") return "Movies"
   if (normalized === "series") return "Series"
+  if (normalized === "collection") return "Collections"
   return normalized ? normalized.replace(/^[a-z]/, (letter) => letter.toUpperCase()) : "Catalog"
 }
 

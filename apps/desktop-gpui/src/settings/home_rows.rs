@@ -3,6 +3,7 @@
 use super::{SettingsPage, divider, problem};
 use crate::{
     api::{Addon, Api, Profile},
+    collections::{Catalogs, Collection},
     home::home_sources,
     input::{Kind, Submitted, TextField},
     page::{card, section},
@@ -69,8 +70,20 @@ impl HomeRows {
         rows
     }
 
+    pub fn set_collections(
+        &mut self,
+        collections: Vec<Collection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        Arc::make_mut(&mut self.profile).collections = Some(collections);
+        self.arrange(window, cx);
+        cx.notify();
+    }
+
     fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sources = home_sources(&self.addons, &self.profile.home_rows);
+        let addons = Catalogs::new(&self.addons, &self.profile).addons;
+        let sources = home_sources(&addons, &self.profile.home_rows);
         let rows = sources.into_iter().map(|source| {
             let title = cx.new(|cx| {
                 let placeholder = source.row.default_title.clone();
@@ -88,7 +101,7 @@ impl HomeRows {
             ];
             Row {
                 key: source.row.key,
-                addon: self.addons[source.addon].manifest.name.clone(),
+                addon: addons[source.addon].manifest.name.clone(),
                 default_title: source.row.default_title,
                 title,
                 enabled: source.row.enabled,

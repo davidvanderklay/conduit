@@ -32,6 +32,9 @@ private data class HomeCatalogSource(
     val manifestUrl: String,
     val type: String,
     val catalogId: String,
+    /** Starts at the top of Home instead of the end, as collections do. */
+    val pinned: Boolean,
+    val sources: List<JsonObject>?,
 )
 
 /** A home catalog with the profile's saved order, title, and visibility applied. */
@@ -46,6 +49,8 @@ data class HomeRow(
     val manifestUrl: String,
     val type: String,
     val catalogId: String,
+    /** What a collection is made of, or null for an add-on's own catalog. */
+    val sources: List<JsonObject>? = null,
 )
 
 /** Home catalogs in add-on order. A second install of the same add-on repeats the first one's rows, so it is skipped. */
@@ -63,14 +68,18 @@ private fun homeCatalogSources(addons: List<InstalledAddonSummary>): List<HomeCa
             .mapNotNull { catalog ->
                 val id = catalog["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val type = catalog["type"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val name = catalog["name"]?.jsonPrimitive?.contentOrNull ?: "$addonName · $id"
+                val sources = addon.collectionSources(catalog)
                 HomeCatalogSource(
                     key = "${addon.manifestId}:$type:$id",
-                    title = formatCatalogTitle(catalog["name"]?.jsonPrimitive?.contentOrNull ?: "$addonName · $id", type),
+                    title = if (sources == null) formatCatalogTitle(name, type) else name,
                     addonId = addon.id,
                     addonName = addonName,
                     manifestUrl = addon.manifestUrl,
                     type = type,
                     catalogId = id,
+                    pinned = sources != null,
+                    sources = sources,
                 )
             }
     }

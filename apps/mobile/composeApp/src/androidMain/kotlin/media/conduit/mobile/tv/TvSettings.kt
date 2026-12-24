@@ -83,6 +83,7 @@ import media.conduit.mobile.account.addonProfiles
 import media.conduit.mobile.account.addonSource
 import media.conduit.mobile.account.arrangeHomeRows
 import media.conduit.mobile.account.homeRowSettings
+import media.conduit.mobile.account.withCollections
 import media.conduit.mobile.account.newProfileAddonFields
 import media.conduit.mobile.account.ProfileSummary
 import media.conduit.mobile.foundation.DevicePreferences
@@ -594,7 +595,8 @@ private fun TvAddonPhoneHandoff(model: TvShellModel) {
 private fun TvHomeRows(model: TvShellModel) {
     val scope = rememberCoroutineScope()
     val profile = model.activeProfile
-    val addons = model.sync.snapshot?.addons.orEmpty()
+    val installed = model.sync.snapshot?.addons
+    val addons = remember(installed, profile?.collections) { installed.orEmpty().withCollections(profile?.collections) }
     val saved = profile?.homeRows.orEmpty()
     val savedRows = remember(addons, saved) { arrangeHomeRows(addons, saved) }
     var rows by remember(profile?.id, addons) { mutableStateOf(savedRows) }

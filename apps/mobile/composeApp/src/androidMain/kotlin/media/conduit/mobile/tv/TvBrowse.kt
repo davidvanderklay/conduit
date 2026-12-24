@@ -2,6 +2,7 @@
 
 package media.conduit.mobile.tv
 
+import kotlinx.coroutines.CancellationException
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,9 +66,11 @@ import media.conduit.mobile.RichPosterCard
 import media.conduit.mobile.RichProgressCard
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.CatalogItem
+import media.conduit.mobile.account.CatalogPages
 import media.conduit.mobile.account.HomeCatalog
 import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
+import media.conduit.mobile.account.withCollections
 import media.conduit.mobile.asCatalogItem
 import media.conduit.mobile.completionEpisodeIds
 import media.conduit.mobile.foundation.AppAction
@@ -204,15 +207,17 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     val snapshot = model.sync.snapshot
     val addons = snapshot?.addons.orEmpty()
     val api = model.api
-    val catalogs = remember(addons) { discoverCatalogs(addons) }
+    val collections = model.activeProfile?.collections
+    val catalogs = remember(addons, collections) { discoverCatalogs(addons.withCollections(collections)) }
     val resolved = remember(catalogs, model.discoverSelection) { resolveDiscoverSelection(catalogs, model.discoverSelection) }
     val selected = resolved.catalog
     val genre = resolved.genre
-    var items by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var hasMore by remember { mutableStateOf(true) }
+    val pages = remember(addons, selected, genre) { selected?.let { CatalogPages(api, addons, it, genre) } }
+    // These belong to one catalog, so the grid cannot ask a new one for more before its first page.
+    var items by remember(pages) { mutableStateOf<List<CatalogItem>>(emptyList()) }
+    var loading by remember(pages) { mutableStateOf(pages != null) }
+    var error by remember(pages) { mutableStateOf<String?>(null) }
+    var hasMore by remember(pages) { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val metadataCache = rememberWatchMetadataCache(api, addons)
     val posterWatches = rememberPosterWatches(items, snapshot, metadataCache)
@@ -222,16 +227,16 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     LaunchedEffect(resolved.selection) {
         if (model.discoverSelection != resolved.selection) model.onDiscoverSelectionChange(resolved.selection)
     }
-    LaunchedEffect(selected, genre) {
-        items = emptyList()
-        error = null
-        hasMore = true
-        loadingMore = false
-        if (selected == null) return@LaunchedEffect
-        loading = true
-        runCatching { api.loadCatalog(selected, genre) }
-            .onSuccess { page -> items = page.distinctBy { "${it.type}:${it.id}" }; hasMore = page.isNotEmpty() }
-            .onFailure { error = it.message ?: "Unable to load this catalog"; hasMore = false }
+    LaunchedEffect(pages) {
+        if (pages == null) return@LaunchedEffect
+        try {
+            items = pages.load()
+            hasMore = pages.hasMore
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            error = cause.message ?: "Unable to load this catalog"
+            hasMore = false
+        }
         loading = false
         gridState.scrollToItem(0)
     }
@@ -300,18 +305,16 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                 }
                 if (hasMore) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        LaunchedEffect(items.size, selected, genre) {
-                            if (loadingMore) return@LaunchedEffect
-                            loadingMore = true
-                            runCatching { api.loadCatalog(selected, genre, items.size) }
-                                .onSuccess { page ->
-                                    val known = items.mapTo(mutableSetOf()) { "${it.type}:${it.id}" }
-                                    val next = page.filter { known.add("${it.type}:${it.id}") }
-                                    items = items + next
-                                    hasMore = page.isNotEmpty() && next.isNotEmpty()
-                                }
-                                .onFailure { hasMore = false }
-                            loadingMore = false
+                        LaunchedEffect(items.size, pages) {
+                            if (pages == null) return@LaunchedEffect
+                            try {
+                                items = items + pages.load()
+                                hasMore = pages.hasMore
+                            } catch (cause: Exception) {
+                                // A search or another catalog took over. This page loads again when the grid is back.
+                                if (cause is CancellationException) throw cause
+                                hasMore = false
+                            }
                         }
                         Text("Loading more…", color = TvColors.Dim, modifier = Modifier.padding(vertical = 12.dp))
                     }

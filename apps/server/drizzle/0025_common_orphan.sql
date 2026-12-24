@@ -1,0 +1,1 @@
+ALTER TABLE "profile" ADD COLUMN "collections" jsonb DEFAULT '[]'::jsonb NOT NULL;

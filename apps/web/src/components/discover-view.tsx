@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { Compass, Film, LoaderCircle } from "lucide-react"
-import type { InstalledAddon } from "../lib/api"
+import type { InstalledAddon, MediaCollection } from "../lib/api"
+import {
+  COLLECTION_TYPE,
+  collectionFor,
+  loadCollection,
+  withCollections,
+  type CollectionCursor,
+} from "../lib/collections"
 import { loadCatalog, type CatalogItem } from "../lib/core"
 import { genreFilterOptions } from "../lib/discover"
 import {
@@ -29,19 +36,21 @@ export interface DiscoverSelection {
 export function DiscoverView({
   profileId,
   addons,
+  collections,
   selection,
   onChange,
   onSelect,
 }: {
   profileId: string
   addons: InstalledAddon[]
+  collections?: MediaCollection[]
   selection: DiscoverSelection
   onChange: (selection: DiscoverSelection) => void
   onSelect: (item: CatalogItem) => void
 }) {
   const catalogs = useMemo(
     () =>
-      addons
+      withCollections(addons, collections)
         .filter((addon) => addon.enabled)
         .flatMap((addon) =>
           addon.manifest.catalogs
@@ -50,7 +59,7 @@ export function DiscoverView({
             )
             .map((catalog) => ({ addon, catalog })),
         ),
-    [addons],
+    [addons, collections],
   )
   const types = [...new Set(catalogs.map(({ catalog }) => catalog.type))]
   const type = types.includes(selection.type ?? "") ? selection.type! : (types[0] ?? "")
@@ -91,21 +100,49 @@ export function DiscoverView({
     }
   }, [genre, onChange, selected, selection, type])
 
+  const collection =
+    selected && collectionFor(selected.addon.id, selected.catalog.id, collections)
   const results = useInfiniteQuery({
-    queryKey: ["discover", selected?.addon.id, selected?.catalog.type, selected?.catalog.id, genre],
+    queryKey: [
+      "discover",
+      selected?.addon.id,
+      selected?.catalog.type,
+      selected?.catalog.id,
+      genre,
+      // A collection can have titles of every add-on, and profiles can share its id.
+      collection && [
+        collection.sources,
+        addons.filter((addon) => addon.enabled).map((addon) => addon.manifestUrl),
+      ],
+    ],
     enabled: Boolean(selected),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      loadCatalog(selected!.addon.manifestUrl, selected!.catalog.type, selected!.catalog.id, [
-        ...(genre ? [{ name: "genre", value: genre }] : []),
-        ...(pageParam > 0 ? [{ name: "skip", value: String(pageParam) }] : []),
-      ]),
-    getNextPageParam: (lastPage, pages) => {
+    initialPageParam: undefined as number | CollectionCursor | undefined,
+    queryFn: async ({
+      pageParam,
+    }): Promise<{ items: CatalogItem[]; next?: number | CollectionCursor }> => {
+      if (collection) {
+        return loadCollection(collection, addons, pageParam as CollectionCursor | undefined)
+      }
+      const skip = (pageParam as number | undefined) ?? 0
+      const items = await loadCatalog(
+        selected!.addon.manifestUrl,
+        selected!.catalog.type,
+        selected!.catalog.id,
+        [
+          ...(genre ? [{ name: "genre", value: genre }] : []),
+          ...(skip > 0 ? [{ name: "skip", value: String(skip) }] : []),
+        ],
+      )
+      return { items, next: skip + items.length }
+    },
+    getNextPageParam: ({ items: lastPage, next }, pages) => {
+      // A collection knows which of its sources go on, even after a page of titles it already had.
+      if (collection) return next
       if (lastPage.length === 0) return undefined
       const previousIds = new Set(
         pages
           .slice(0, -1)
-          .flat()
+          .flatMap((page) => page.items)
           .map((item) => `${item.type}:${item.id}`),
       )
       if (
@@ -114,10 +151,13 @@ export function DiscoverView({
       ) {
         return undefined
       }
-      return pages.reduce((count, page) => count + page.length, 0)
+      return next
     },
   })
-  const items = useMemo(() => deduplicate(results.data?.pages.flat() ?? []), [results.data?.pages])
+  const items = useMemo(
+    () => deduplicate(results.data?.pages.flatMap((page) => page.items) ?? []),
+    [results.data?.pages],
+  )
   const loadMoreRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -157,7 +197,9 @@ export function DiscoverView({
           }}
           options={typeCatalogs.map(({ addon, catalog }) => [
             `${addon.id}:${catalog.id}`,
-            `${catalog.name ?? formatLabel(catalog.id)} · ${addon.manifest.name}`,
+            catalog.type === COLLECTION_TYPE && catalog.name
+              ? catalog.name
+              : `${catalog.name ?? formatLabel(catalog.id)} · ${addon.manifest.name}`,
           ])}
         />
         <Select

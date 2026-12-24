@@ -409,6 +409,12 @@ private fun AccountGate(
                             }
                         }
                     },
+                    onRefreshAccount = {
+                        // One job at a time, so an older answer never replaces a newer account.
+                        if (restoreJob?.isActive != true) {
+                            restoreJob = accountScope.launch { repository.refresh(current)?.let { account = it } }
+                        }
+                    },
                     onProfilesChanged = { selectedId ->
                         // Tracked so that signing out cancels it before it can show the account again.
                         restoreJob?.cancel()
@@ -925,6 +931,7 @@ private fun AppShell(
     dispatch: (AppAction) -> Unit,
     onSignOutRequested: () -> Unit,
     onProfilesChanged: (String?) -> Unit,
+    onRefreshAccount: () -> Unit,
     onAuthenticationRequired: () -> Unit,
 ) {
     val profiles = account.bootstrap.households.flatMap { it.profiles }
@@ -1015,6 +1022,7 @@ private fun AppShell(
     val refreshRequests = remember(activeProfile?.id, account.session.token) { RefreshRequests() }
     var refreshFailures by remember(activeProfile?.id) { mutableIntStateOf(0) }
     val requestRefresh: (Boolean) -> Unit = { full -> refreshRequests.request(full) }
+    val refreshAccount by rememberUpdatedState(onRefreshAccount)
     LaunchedEffect(refreshRequests) {
         val profile = activeProfile ?: return@LaunchedEffect
         refreshRequests.request()
@@ -1028,6 +1036,8 @@ private fun AppShell(
             }
             profileSync = result
             refreshFailures = if (result.issue == null) 0 else (refreshFailures + 1).coerceAtMost(5)
+            // Collections and Home rows come with the account, and may have changed on another device.
+            if (result.issue == null) refreshAccount()
         }
     }
     DisposableEffect(refreshRequests) { onDispose { refreshRequests.close() } }
@@ -1417,26 +1427,35 @@ private fun AppShell(
                     CompositionLocalProvider(
                         LocalPlatformBackEnabled provides (playbackSession.state.presentation != PlaybackPresentation.FullScreen),
                     ) {
-                        DestinationContent(
-                            state, platform, account, activeProfile, profileSync, api, selectedMedia,
-                            selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
-                            openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem, restorePlayer,
-                            closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
-                            // Called for every settings page that opens, so each one starts with the bar showing.
-                            { profileFlowActive = it; adaptiveNavigation.reset() },
-                            refreshProfileData,
-                            progressOutbox,
-                            onPlaybackProgressChanged,
-                            ::mutateProfile,
-                            browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
-                            { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
-                            preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
-                            homeCache,
-                            profileLaunchRequest,
-                            playbackSession,
-                            adaptiveNavigation,
-                            Modifier.fillMaxSize(),
-                        )
+                        AddToCollectionHost(
+                            activeProfile?.collections,
+                            onSave = { collection ->
+                                val saved = api.saveCollection(endpoint.baseUrl, account.session.token, activeProfile!!.id, collection)
+                                onProfilesChanged(null)
+                                saved.collections.orEmpty()
+                            },
+                        ) {
+                            DestinationContent(
+                                state, platform, account, activeProfile, profileSync, api, selectedMedia,
+                                selectedVideoId, selectedMediaReturnsToOrigin, selectedMediaOpenMode,
+                                openMedia, openLibraryEntry, openContinueWatching, openContinueWatchingDetails, openQueuedItem, restorePlayer,
+                                closeSelectedMedia, closeSelectedMediaInteractively, cancelSelectedMediaInteractiveClose, dispatch, onSignOut, onProfilesChanged,
+                                // Called for every settings page that opens, so each one starts with the bar showing.
+                                { profileFlowActive = it; adaptiveNavigation.reset() },
+                                refreshProfileData,
+                                progressOutbox,
+                                onPlaybackProgressChanged,
+                                ::mutateProfile,
+                                browseQuery, { browseQuery = it }, discoverSelection, { discoverSelection = it }, openBrowse,
+                                { openProfile(ProfileLaunchTarget.History, returnToLibrary = true) },
+                                preferences, onPreferencesChanged, shareText, homeListState, searchListState, discoverGridState, libraryGridState, continueWatchingGridState, settingsListState,
+                                homeCache,
+                                profileLaunchRequest,
+                                playbackSession,
+                                adaptiveNavigation,
+                                Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                     FadingChrome(topChromeVisible, Modifier.align(Alignment.TopCenter)) { StatusBarDim() }
                 }
@@ -1728,14 +1747,14 @@ private fun DestinationContent(
             }
             when (destination) {
                 AppDestination.Home -> HomeScreen(
-                    profileSync, api, activeProfile?.homeRows.orEmpty(), onSelectMedia, onSelectContinueWatching, onSelectContinueWatchingDetails, onProfileMutation,
+                    profileSync, api, activeProfile?.homeRows.orEmpty(), activeProfile?.collections, onSelectMedia, onSelectContinueWatching, onSelectContinueWatchingDetails, onProfileMutation,
                     onOpenContinueWatching = { dispatch(AppAction.Navigate(AppDestination.ContinueWatching)) },
                     onOpenDiscover = { onBrowse(MobileBrowseTarget.Discover(it)) },
                     onRetrySync = onProfileDataChanged,
                     listState = homeListState, cache = homeCache, modifier = tabModifier, active = active,
                 )
                 AppDestination.Search -> SearchDiscoverScreen(
-                    addons = profileSync.snapshot?.addons.orEmpty(), api = api,
+                    addons = profileSync.snapshot?.addons.orEmpty(), collections = activeProfile?.collections, api = api,
                     snapshot = profileSync.snapshot, query = browseQuery, onQueryChange = onBrowseQueryChange,
                     selection = discoverSelection, onSelectionChange = onDiscoverSelectionChange,
                     onMutation = onProfileMutation,

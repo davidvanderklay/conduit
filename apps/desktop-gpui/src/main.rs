@@ -5,6 +5,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod add_to_collection;
 mod addon_source;
 mod addons_page;
 mod answers;
@@ -15,6 +16,7 @@ mod app_update;
 mod browser_sign_in;
 mod calendar;
 mod chrome;
+mod collections;
 mod continuing;
 mod details;
 mod discover;
@@ -66,11 +68,13 @@ mod zoom;
 
 use crate::focus::Press as _;
 use crate::zoom::px;
+use add_to_collection::{AddEvent, AddToCollection};
 use addons_page::{AddonsEvent, AddonsPage};
 use anyhow::Result;
 use api::{Accounts, Addon, Api, Checkpoint, Profile, ProfileValues, Session, Watching};
 use app_update::AppUpdate;
 use calendar::Calendar;
+use collections::Collection;
 use conduit_core::{CatalogItem, media::is_playback_complete, playback::is_playable_stream_url};
 use continuing::ContinuePage;
 use details::{Details, DetailsEvent, Playback};
@@ -88,7 +92,7 @@ use library_page::{LibraryEvent, LibraryPage};
 use party::{Media, Party, PartyEvent};
 use party_dialog::PartyDialog;
 use player::{Extras, PlayerEvent, PlayerView, Progress};
-use posters::{OpenTitle, Posters, Start};
+use posters::{Collect, OpenTitle, Posters, Start};
 use profiles::{CreateEvent, CreateProfile, MenuEvent, ProfileMenu};
 use queue::{Queue, QueueItem};
 use queue_panel::{QueueEvent, QueuePanel};
@@ -126,6 +130,8 @@ struct Conduit {
     profile_menu: Option<Entity<ProfileMenu>>,
     /// The dialog that adds a profile.
     create_profile: Option<Entity<CreateProfile>>,
+    /// The dialog that puts a title into collections.
+    add_to_collection: Option<Entity<AddToCollection>>,
     /// The dialog for watching together, and what had the keyboard before it.
     party_dialog: Option<(Entity<PartyDialog>, Option<FocusHandle>)>,
     /// Opens a profile. Replacing it cancels the previous one.
@@ -231,6 +237,7 @@ impl Conduit {
             queue_panel: None,
             profile_menu: None,
             create_profile: None,
+            add_to_collection: None,
             party_dialog: None,
             connecting: Task::ready(()),
             outdated: false,
@@ -246,6 +253,7 @@ impl Conduit {
                 account
                     .library
                     .update(cx, |library, cx| library.refresh(cx).detach());
+                this.reload_collections(cx);
             }
         })
         .detach();
@@ -421,6 +429,75 @@ impl Conduit {
         cx.notify();
     }
 
+    fn open_add_to_collection(
+        &mut self,
+        item: CatalogItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let (api, profile) = (account.api.clone(), account.profile.id.clone());
+        let collections = account.profile.collections.clone().unwrap_or_default();
+        let dialog = cx.new(|cx| AddToCollection::new(api, profile, collections, item, cx));
+        cx.subscribe(&dialog, |this, _, event, cx| match event {
+            AddEvent::Changed(collections) => this.set_collections(collections.clone(), cx),
+            AddEvent::Close => {
+                this.add_to_collection = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.add_to_collection = Some(dialog);
+        cx.notify();
+    }
+
+    fn set_collections(&mut self, collections: Vec<Collection>, cx: &mut Context<Self>) {
+        let Page::Home(home, account) = &mut self.page else {
+            return;
+        };
+        Arc::make_mut(&mut account.profile).collections = Some(collections);
+        let (profile, library) = (&account.profile, &account.library);
+        home.update(cx, |home, cx| home.set_collections(profile, cx));
+        account.discover.update(cx, |discover, cx| {
+            discover.set_collections(profile, library, cx);
+        });
+    }
+
+    /// Another device may have changed them.
+    fn reload_collections(&self, cx: &mut Context<Self>) {
+        let Page::Home(_, account) = &self.page else {
+            return;
+        };
+        let (api, before) = (account.api.clone(), account.profile.clone());
+        cx.spawn(async move |this, cx| {
+            let Ok(accounts) = api.accounts().await else {
+                return;
+            };
+            let mut profiles = accounts.profiles.into_iter();
+            let Some(profile) = profiles.find(|profile| profile.id == before.id) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                // A change made here in the meantime is newer.
+                let Page::Home(_, account) = &this.page else {
+                    return;
+                };
+                let same = account.profile.id == before.id
+                    && account.profile.collections == before.collections;
+                if let Some(collections) = profile.collections
+                    && same
+                    && before.collections.as_ref() != Some(&collections)
+                {
+                    this.set_collections(collections, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Adds a profile and opens it.
     fn create_profile(
         &mut self,
@@ -477,12 +554,16 @@ impl Conduit {
             this.show_details(open.clone(), window, cx);
         })
         .detach();
+        cx.subscribe_in(&posters, window, |this, _, Collect(item), window, cx| {
+            this.open_add_to_collection(item.clone(), window, cx);
+        })
+        .detach();
         let search = cx.new(|cx| Search::new(addons, posters.clone(), cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let home = cx.new(|cx| Home::new(&profile, library.clone(), posters.clone(), cx));
         cx.subscribe(&home, |this, _, target, cx| this.browse(target, cx))
             .detach();
-        let discover = cx.new(|cx| Discover::new(&library, posters.clone(), cx));
+        let discover = cx.new(|cx| Discover::new(&profile, &library, posters.clone(), cx));
         let party = cx.new(|cx| Party::new(api.clone(), profile.id.clone(), cx));
         cx.observe(&party, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&party, window, |this, _, event, window, cx| {
@@ -512,6 +593,7 @@ impl Conduit {
         self.outdated = false;
         self.profile_menu = None;
         self.create_profile = None;
+        self.add_to_collection = None;
         self.party_dialog = None;
         // Its page belongs to the previous profile.
         self.navigate(self.section.index(), window, cx);
@@ -553,6 +635,8 @@ impl Conduit {
         let Some(profile) = profiles.find(|profile| profile.id == account.profile.id) else {
             return;
         };
+        // An import brings collections.
+        self.outdated |= account.profile.collections != profile.collections;
         account.profile = Arc::new(profile.clone());
         account.accounts = accounts;
         cx.notify();
@@ -599,6 +683,9 @@ impl Conduit {
                     self.outdated = true;
                 }
             }
+            SettingsEvent::Collections(collections) => {
+                self.set_collections(collections.clone(), cx);
+            }
             SettingsEvent::Open(id) => {
                 if let Page::Home(_, account) = &self.page {
                     self.connect(account.api.clone(), Some(id.clone()), window, cx);
@@ -633,7 +720,8 @@ impl Conduit {
         *home = cx.new(|cx| Home::new(&account.profile, library.clone(), posters.clone(), cx));
         cx.subscribe(home, |this, _, target, cx| this.browse(target, cx))
             .detach();
-        account.discover = cx.new(|cx| Discover::new(library, posters.clone(), cx));
+        let profile = &account.profile;
+        account.discover = cx.new(|cx| Discover::new(profile, library, posters.clone(), cx));
         cx.notify();
     }
 
@@ -1446,6 +1534,10 @@ impl Conduit {
             .create_profile
             .clone()
             .map(|dialog| div().absolute().inset_0().occlude().child(dialog));
+        let add_to_collection = self
+            .add_to_collection
+            .clone()
+            .map(|dialog| div().absolute().inset_0().occlude().child(dialog));
         div()
             .size_full()
             .relative()
@@ -1458,6 +1550,7 @@ impl Conduit {
             .children(drawer)
             .children(profile_menu)
             .children(dialog)
+            .children(add_to_collection)
     }
 
     /// What the queue last had to say: at the bottom, or below the player's title.
