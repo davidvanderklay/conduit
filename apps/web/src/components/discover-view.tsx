@@ -17,6 +17,7 @@ import {
   posterCoverClass,
   posterTitleClass,
 } from "../lib/poster-layout"
+import { trailerOf } from "../lib/trailers"
 import { Card } from "./ui/card"
 import { BrowsePosterMenu } from "./browse-poster-menu"
 import { PosterRating } from "./poster-rating"
@@ -248,7 +249,7 @@ export function DiscoverView({
                     aria-label={`View ${item.name}`}
                     onClick={() => onSelect(item)}
                   >
-                    <div className={posterCoverClass}>
+                    <div className={posterCoverClass} data-trailer={trailerOf(item)}>
                       {item.poster ? (
                         <img
                           className="h-full w-full object-cover"
