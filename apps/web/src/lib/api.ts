@@ -15,6 +15,10 @@ export interface Profile {
   homeRows?: HomeRowSetting[]
   /** Missing on servers from before collections. */
   collections?: MediaCollection[]
+  /** Missing on servers without PINs. */
+  hasPin?: boolean
+  /** Set when a PIN is needed to open the profile. Changes whenever that PIN does. */
+  lock?: string | null
 }
 
 /** A profile's saved choice for one home catalog row. Array order is display order. */
@@ -39,6 +43,8 @@ export interface Household {
   id: string
   name: string
   role: string
+  /** Missing on servers without PINs. */
+  hasParentalPin?: boolean
   profiles: Profile[]
 }
 

@@ -9,6 +9,7 @@ use crate::{
     library,
     meta::{Meta, normalize_meta},
     party::{Joined, Media, Summary, Ticket},
+    pin::Proof,
     queue::QueueItem,
     server,
     skip::{self, Segment},
@@ -144,6 +145,14 @@ pub struct Profile {
     pub home_rows: Vec<HomeRowSetting>,
     /// `None` on servers without collections.
     pub collections: Option<Vec<Collection>>,
+    #[serde(default)]
+    pub has_pin: bool,
+    /// Set when opening the profile takes a PIN.
+    pub lock: Option<String>,
+    /// Whether the household has a parental PIN. Filled in from there, and `None` on servers
+    /// without PINs.
+    #[serde(skip)]
+    pub parental_pin: Option<bool>,
 }
 
 /// Tells `null` from a missing value.
@@ -297,6 +306,8 @@ pub struct MigrationSnapshot {
 pub struct ProfileValues {
     pub name: String,
     pub is_kids: bool,
+    /// The parental PIN, which a profile that is not for kids needs once there is one.
+    pub current_pin: Option<String>,
     pub avatar_color: Option<String>,
     pub avatar_url: Option<String>,
     /// From `addon_source::new_profile_fields`.
@@ -568,8 +579,10 @@ impl Api {
             email: String,
         }
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct Household {
             id: String,
+            has_parental_pin: Option<bool>,
             profiles: Vec<Profile>,
         }
         #[derive(Deserialize)]
@@ -579,9 +592,10 @@ impl Api {
         }
         let bootstrap: Bootstrap = self.get("/v1/bootstrap".into()).await?;
         let profiles = bootstrap.households.into_iter().flat_map(|household| {
-            let id = household.id;
+            let (id, parental_pin) = (household.id, household.has_parental_pin);
             household.profiles.into_iter().map(move |profile| Profile {
                 household: id.clone(),
+                parental_pin,
                 ..profile
             })
         });
@@ -656,6 +670,22 @@ impl Api {
         }
         let changed: Changed = self.receive(request).await?;
         Ok(changed.profile.collections.unwrap_or_default())
+    }
+
+    pub async fn unlock_profile(&self, profile: &str, proof: &Proof) -> Result<()> {
+        let mut body = json!({});
+        proof.add_to(&mut body);
+        let path = format!("/v1/profiles/{profile}/unlock");
+        self.send(self.request(Method::POST, &path).json(&body))
+            .await
+    }
+
+    /// Sets the PIN at `path`, or with `None` removes it.
+    pub async fn save_pin(&self, path: String, pin: Option<String>, proof: &Proof) -> Result<()> {
+        let mut body = json!({ "pin": pin });
+        proof.add_to(&mut body);
+        self.send(self.request(Method::PUT, &path).json(&body))
+            .await
     }
 
     pub async fn sign_in_methods(&self) -> Result<SignInMethods> {

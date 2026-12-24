@@ -16,6 +16,8 @@ export function registerBootstrapRoutes(app: FastifyInstance, context: RouteCont
         householdId: households.id,
         householdName: households.name,
         role: householdMembers.role,
+        parentalPinHash: households.parentalPinHash,
+        parentalPinUpdatedAt: households.parentalPinUpdatedAt,
       })
       .from(householdMembers)
       .innerJoin(households, eq(households.id, householdMembers.householdId))
@@ -37,9 +39,10 @@ export function registerBootstrapRoutes(app: FastifyInstance, context: RouteCont
         id: membership.householdId,
         name: membership.householdName,
         role: membership.role,
+        hasParentalPin: membership.parentalPinHash !== null,
         profiles: profileRows
           .filter((profile) => profile.householdId === membership.householdId)
-          .map(toProfileSummary),
+          .map((profile) => toProfileSummary(profile, membership)),
       })),
     }
   })

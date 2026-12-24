@@ -168,6 +168,9 @@ export const rateLimitEntries = pgTable(
 export const households = pgTable("household", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
+  /** Opens every profile, and guards which ones are for kids. Never sent to clients. */
+  parentalPinHash: text("parental_pin_hash"),
+  parentalPinUpdatedAt: timestamp("parental_pin_updated_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 })
@@ -227,6 +230,9 @@ export const profiles = pgTable(
     avatarUrl: text("avatar_url"),
     homeRows: jsonb("home_rows").$type<HomeRowSetting[]>().notNull().default([]),
     collections: jsonb("collections").$type<MediaCollection[]>().notNull().default([]),
+    /** Never sent to clients. */
+    pinHash: text("pin_hash"),
+    pinUpdatedAt: timestamp("pin_updated_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

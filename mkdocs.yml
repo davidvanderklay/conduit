@@ -46,6 +46,7 @@ nav:
   - Use Conduit:
       - Installation: installation.md
       - Accounts and recovery: authentication.md
+      - Profile PINs: profile-pins.md
       - Updates: updates.md
       - Watch parties: watch-parties.md
       - Trakt, Simkl, and MDBList: integrations.md

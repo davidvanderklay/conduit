@@ -20,8 +20,8 @@ By default, `addons[].manifestUrl` is omitted because configured URLs can carry
 API keys or other credentials. A user can explicitly include those URLs while
 exporting to make the add-ons transferable. Such an export should be handled
 like a password backup. Server encryption keys, account records, password
-hashes, sessions, household memberships, and data from other profiles are never
-part of this format. Home row changes, links to another profile's add-ons, and
+hashes, PINs, sessions, household memberships, and data from other profiles are
+never part of this format. Home row changes, links to another profile's add-ons, and
 Trakt, Simkl, or MDBList connections are not exported either.
 
 Imports are limited to 10 MiB and 10,000 entries per section. Conduit validates
@@ -36,6 +36,8 @@ it inserts missing library titles, updates progress only where the archive
 entry is newer, skips add-ons whose manifest ID is already installed, appends
 new add-ons after existing ones, adds collections whose ID is new, and keeps the
 profile name and kids setting.
+While the household has a [parental PIN](profile-pins.md), no import changes
+the kids setting.
 A failed transaction leaves the target unchanged. The target profile ID and
 household membership are always retained.
 

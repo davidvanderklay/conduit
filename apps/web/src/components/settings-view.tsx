@@ -60,6 +60,9 @@ import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import type { AppSection } from "./app-sidebar"
 import { MigrateSettings } from "./migrate-settings"
+import { ParentalPinField } from "./pin-input"
+import { PinSettings } from "./pin-settings"
+import { KIDS_DESCRIPTION, markUnlocked } from "../lib/profile-lock"
 import { AddonSourceRow } from "./addon-source"
 import { CollectionsSettings } from "./collections-settings"
 import { addonSource, newProfileAddonFields, type AddonChoice } from "../lib/addon-sharing"
@@ -184,6 +187,7 @@ export function SettingsView({
   profiles,
   addons,
   householdId,
+  hasParentalPin,
   onSelectProfile,
   onNavigate,
   onSignedOut,
@@ -195,6 +199,8 @@ export function SettingsView({
   /** Undefined while the profile's add-ons load. */
   addons: InstalledAddon[] | undefined
   householdId: string
+  /** Undefined when the server has no PINs. */
+  hasParentalPin?: boolean
   onSelectProfile: (profileId: string) => void
   onNavigate: (section: AppSection) => void
   onSignedOut: () => void
@@ -303,6 +309,7 @@ export function SettingsView({
                 profile={profile}
                 profiles={profiles}
                 householdId={householdId}
+                hasParentalPin={hasParentalPin}
                 onSelectProfile={onSelectProfile}
               />
             )}
@@ -378,14 +385,17 @@ function ProfileSettings({
   profile,
   profiles,
   householdId,
+  hasParentalPin,
   onSelectProfile,
 }: {
   profile: Profile
   profiles: Profile[]
   householdId: string
+  hasParentalPin?: boolean
   onSelectProfile: (profileId: string) => void
 }) {
   const [editing, setEditing] = useState<Profile | null>(profile)
+  const current = editing && (profiles.find(({ id }) => id === editing.id) ?? editing)
   return (
     <div className="space-y-7">
       <Section bare title="Profiles" description="Create a new space or choose one to customize.">
@@ -426,29 +436,46 @@ function ProfileSettings({
       </Section>
       <ProfileEditorForm
         key={editing?.id ?? "new"}
-        editing={editing && (profiles.find(({ id }) => id === editing.id) ?? editing)}
+        editing={current}
+        activeProfileId={profile.id}
         profiles={profiles}
         householdId={householdId}
+        hasParentalPin={hasParentalPin}
         onSelectProfile={onSelectProfile}
       />
+      {hasParentalPin !== undefined && (
+        <PinSettings
+          profile={current}
+          activeProfileId={profile.id}
+          profiles={profiles}
+          householdId={householdId}
+          hasParentalPin={hasParentalPin}
+        />
+      )}
     </div>
   )
 }
 
 function ProfileEditorForm({
   editing,
+  activeProfileId,
   profiles,
   householdId,
+  hasParentalPin,
   onSelectProfile,
 }: {
   editing: Profile | null
+  activeProfileId: string
   profiles: Profile[]
   householdId: string
+  hasParentalPin?: boolean
   onSelectProfile: (profileId: string) => void
 }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(editing?.name ?? "")
   const [isKids, setIsKids] = useState(editing?.isKids ?? false)
+  const [parentalPin, setParentalPin] = useState("")
+  const needsPin = Boolean(hasParentalPin) && (editing ? isKids !== editing.isKids : !isKids)
   const [newAddons, setNewAddons] = useState<AddonChoice>(null)
   // Null keeps the profile's generated gradient, so an unedited profile previews as it appears elsewhere.
   const [avatarColor, setAvatarColor] = useState<string | null>(
@@ -481,6 +508,7 @@ function ProfileEditorForm({
       const body = {
         name: name.trim(),
         isKids,
+        ...(needsPin ? { currentPin: parentalPin } : {}),
         avatarColor: avatarMode === "color" ? avatarColor : null,
         avatarUrl: cleanUrl || null,
       }
@@ -499,10 +527,15 @@ function ProfileEditorForm({
               avatarUrl: cleanUrl || undefined,
             }),
           })
+      if (needsPin && editing?.id === activeProfileId) markUnlocked(result.profile)
       await queryClient.invalidateQueries({ queryKey: ["bootstrap"] })
-      if (!editing) onSelectProfile(result.profile.id)
+      if (!editing) {
+        onSelectProfile(result.profile.id)
+        markUnlocked(result.profile)
+      }
+      setParentalPin("")
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to save profile")
+      setError(apiErrorMessage(cause, "Unable to save profile"))
     } finally {
       setPending(false)
     }
@@ -535,10 +568,11 @@ function ProfileEditorForm({
           <div className="grid gap-3">
             <ProfileOptionCard
               title="Kids profile"
-              description="Use a child-friendly viewing profile."
+              description={KIDS_DESCRIPTION}
               checked={isKids}
               onChange={setIsKids}
             />
+            {needsPin && <ParentalPinField value={parentalPin} onChange={setParentalPin} />}
             {editing ? (
               <AddonSourceRow target={editing} profiles={profiles} />
             ) : (
@@ -590,7 +624,7 @@ function ProfileEditorForm({
             </label>
           )}
           {error && <p className="text-sm text-red-400">{error}</p>}
-          <Button disabled={pending || !name.trim()}>
+          <Button disabled={pending || !name.trim() || (needsPin && parentalPin.length < 4)}>
             {pending ? "Saving…" : editing ? "Save changes" : "Create profile"}
           </Button>
         </div>

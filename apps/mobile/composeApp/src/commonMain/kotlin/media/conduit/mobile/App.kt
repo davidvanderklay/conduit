@@ -100,6 +100,8 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import media.conduit.mobile.foundation.*
 import media.conduit.mobile.account.ConduitApi
+import media.conduit.mobile.account.LocalProfileLocks
+import media.conduit.mobile.account.ProfileLocks
 import media.conduit.mobile.account.SessionVault
 import media.conduit.mobile.account.*
 import media.conduit.mobile.progressdb.ProgressDatabase
@@ -178,6 +180,7 @@ private fun AccountGate(
     val api = remember(endpoint.baseUrl) { ConduitApi() }
     val sessionVault = remember(services.secure) { SessionVault(services.secure) }
     val repository = remember(api, sessionVault) { AccountRepository(api, sessionVault) }
+    val locks = remember(api, services.secure) { ProfileLocks(api, services.secure) }
     val authenticationCache = remember(services.settings) { AuthenticationConfigurationCache(services.settings) }
     val cachedAuthentication = remember(endpoint.baseUrl) { authenticationCache.load(endpoint.baseUrl) }
     val hasStoredSession = remember(endpoint.baseUrl) { repository.hasStoredSession(endpoint.baseUrl) }
@@ -367,63 +370,77 @@ private fun AccountGate(
                     },
                 )
             } else {
-                AppShell(
-                    state = state,
-                    platform = services.info,
-                    account = current,
-                    api = api,
-                    secureStore = services.secure,
-                    progressDatabase = progressDatabase,
-                    titlePlayback = remember(services.settings) { TitlePlaybackRepository(services.settings) },
-                    preferences = preferences,
-                    onPreferencesChanged = onPreferencesChanged,
-                    shareText = services.shareText,
-                    dispatch = dispatch,
-                    onAuthenticationRequired = {
-                        restoreJob?.cancel()
-                        sessionVault.clear()
-                        account = AccountStatus.SignedOut(cachedAuthentication ?: discoveryPlaceholder, "Your session expired. Sign in again.")
-                    },
-                    onSignOutRequested = {
-                        // Remove the shell immediately so obsolete UI jobs are cancelled before cleanup.
-                        restoreJob?.cancel()
-                        account = AccountStatus.Loading
-                        sessionVault.clear()
-                        accountScope.launch {
-                            val accountId = current.bootstrap.user?.email ?: current.session.token
-                            val profiles = current.bootstrap.households.flatMap { it.profiles }
-                            val sync = ProfileSyncRepository(api, services.secure, profileCacheScope(endpoint.baseUrl, accountId))
-                            val progress = IncrementalProgressRepository(api, progressDatabase)
-                            PlaybackProgressOutbox(api, services.secure).clear(endpoint.baseUrl, current.bootstrap.user?.email ?: current.session.token)
-                            profiles.forEach { profile ->
-                                sync.clear(profile.id)
-                                progress.clear(endpoint.baseUrl, accountId, profile.id)
-                            }
-                            account = AccountStatus.SignedOut(cachedAuthentication ?: discoveryPlaceholder)
-                            authenticationLoading = false
-                            authenticationReady = cachedAuthentication != null
-                            try {
-                                api.signOut(endpoint.baseUrl, current.session.token)
-                            } catch (cause: Exception) {
-                                if (cause is CancellationException) throw cause
-                            }
+                val requireAuthentication = {
+                    restoreJob?.cancel()
+                    sessionVault.clear()
+                    account = AccountStatus.SignedOut(cachedAuthentication ?: discoveryPlaceholder, "Your session expired. Sign in again.")
+                }
+                val signOut: () -> Unit = {
+                    // Remove the shell immediately so obsolete UI jobs are cancelled before cleanup.
+                    restoreJob?.cancel()
+                    account = AccountStatus.Loading
+                    sessionVault.clear()
+                    accountScope.launch {
+                        val accountId = current.bootstrap.user?.email ?: current.session.token
+                        val profiles = current.bootstrap.households.flatMap { it.profiles }
+                        locks.clear(profiles)
+                        val sync = ProfileSyncRepository(api, services.secure, profileCacheScope(endpoint.baseUrl, accountId))
+                        val progress = IncrementalProgressRepository(api, progressDatabase)
+                        PlaybackProgressOutbox(api, services.secure).clear(endpoint.baseUrl, current.bootstrap.user?.email ?: current.session.token)
+                        profiles.forEach { profile ->
+                            sync.clear(profile.id)
+                            progress.clear(endpoint.baseUrl, accountId, profile.id)
                         }
-                    },
-                    onRefreshAccount = {
-                        // One job at a time, so an older answer never replaces a newer account.
-                        if (restoreJob?.isActive != true) {
-                            restoreJob = accountScope.launch { repository.refresh(current)?.let { account = it } }
+                        account = AccountStatus.SignedOut(cachedAuthentication ?: discoveryPlaceholder)
+                        authenticationLoading = false
+                        authenticationReady = cachedAuthentication != null
+                        try {
+                            api.signOut(endpoint.baseUrl, current.session.token)
+                        } catch (cause: Exception) {
+                            if (cause is CancellationException) throw cause
                         }
-                    },
-                    onProfilesChanged = { selectedId ->
-                        // Tracked so that signing out cancels it before it can show the account again.
-                        restoreJob?.cancel()
-                        restoreJob = accountScope.launch {
-                            account = repository.restore(endpoint)
-                            selectedId?.let { dispatch(AppAction.SelectProfile(it)) }
-                        }
-                    },
-                )
+                    }
+                }
+                val refreshAccount = {
+                    // One job at a time, so an older answer never replaces a newer account.
+                    if (restoreJob?.isActive != true) {
+                        restoreJob = accountScope.launch { repository.refresh(current)?.let { account = it } }
+                    }
+                }
+                CompositionLocalProvider(LocalProfileLocks provides locks) {
+                    ProfileGate(
+                        locks, current, state.activeProfileId,
+                        onSelect = { dispatch(AppAction.SelectProfile(it)) },
+                        onSwitched = refreshAccount,
+                        onSignOut = signOut,
+                        onAuthenticationRequired = requireAuthentication,
+                    ) {
+                        AppShell(
+                            state = state,
+                            platform = services.info,
+                            account = current,
+                            api = api,
+                            secureStore = services.secure,
+                            progressDatabase = progressDatabase,
+                            titlePlayback = remember(services.settings) { TitlePlaybackRepository(services.settings) },
+                            preferences = preferences,
+                            onPreferencesChanged = onPreferencesChanged,
+                            shareText = services.shareText,
+                            dispatch = dispatch,
+                            onAuthenticationRequired = requireAuthentication,
+                            onSignOutRequested = signOut,
+                            onRefreshAccount = refreshAccount,
+                            onProfilesChanged = { selectedId ->
+                                // Tracked so that signing out cancels it before it can show the account again.
+                                restoreJob?.cancel()
+                                restoreJob = accountScope.launch {
+                                    account = repository.restore(endpoint)
+                                    selectedId?.let { dispatch(AppAction.SelectProfile(it)) }
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
         is AccountStatus.RecoveryCodes -> RecoveryCodesScreen(
@@ -3024,7 +3041,7 @@ private fun MainTopBar(
                                     } else Box(contentAlignment = Alignment.Center) { Text(profile.name.take(1).uppercase(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.Black) }
                                 }
                             },
-                            trailingIcon = if (profile.id == activeProfile?.id) {{ Icon(Icons.Rounded.Check, "Active profile", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.offset(x = 8.dp).size(20.dp)) }} else null,
+                            trailingIcon = if (profile.id == activeProfile?.id) {{ Icon(Icons.Rounded.Check, "Active profile", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.offset(x = 8.dp).size(20.dp)) }} else if (profile.lock != null) {{ ProfileLockIcon(size = 16.dp) }} else null,
                             onClick = { profileMenuOpen = false; onSelectProfile(profile.id) },
                         )
                     }

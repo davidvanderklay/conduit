@@ -8,7 +8,7 @@ use crate::{
     images::artwork,
     input::{Kind, Submitted, TextField},
     menu::Dismiss,
-    preferences,
+    pin, preferences,
     scrollbar::scrollbar,
     store,
     theme::{self, alpha, icon},
@@ -214,6 +214,9 @@ impl ProfileMenu {
         } else {
             kind.child("Personal profile")
         };
+        let kind = kind.when(profile.lock.is_some(), |kind| {
+            kind.child(icon("key-round", px(11.)).text_color(theme::zinc_400()))
+        });
         let mark = div()
             .size(px(24.))
             .flex_none()
@@ -699,6 +702,9 @@ pub struct CreateProfile {
     profiles: Vec<Profile>,
     name: Entity<TextField>,
     is_kids: bool,
+    /// Whether the household has a parental PIN.
+    guarded: bool,
+    parental_pin: Entity<TextField>,
     addons: Option<Choice>,
     avatar: Entity<AvatarPicker>,
     pending: bool,
@@ -723,6 +729,8 @@ impl CreateProfile {
             profiles,
             name,
             is_kids: false,
+            guarded: open.parental_pin == Some(true),
+            parental_pin: pin::field("Parental PIN", cx),
             addons: Some(Choice {
                 action: Action::Merge,
                 source: open.id.clone(),
@@ -747,9 +755,20 @@ impl CreateProfile {
         }
     }
 
+    /// Only a kids profile can be added without the parental PIN.
+    fn needs_pin(&self) -> bool {
+        self.guarded && !self.is_kids
+    }
+
+    fn is_ready(&self, cx: &App) -> bool {
+        let named = !self.name.read(cx).text().trim().is_empty();
+        let proven = !self.needs_pin() || pin::is_complete(&self.parental_pin, cx);
+        !self.pending && named && proven
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_owned();
-        if self.pending || name.is_empty() {
+        if !self.is_ready(cx) {
             return;
         }
         if let Err(error) = self.avatar.read(cx).check(cx) {
@@ -762,6 +781,9 @@ impl CreateProfile {
         cx.emit(CreateEvent::Create(ProfileValues {
             name,
             is_kids: self.is_kids,
+            current_pin: self
+                .needs_pin()
+                .then(|| self.parental_pin.read(cx).text().to_owned()),
             avatar_color,
             avatar_url,
             addons: new_profile_fields(self.addons.as_ref(), &self.profiles),
@@ -796,7 +818,7 @@ impl CreateProfile {
                     .text_size(px(12.))
                     .line_height(px(20.))
                     .text_color(theme::zinc_400())
-                    .child("Marks this as a child-friendly space."),
+                    .child(pin::KIDS_DESCRIPTION),
             );
         let this = cx.weak_entity();
         let addons = Subject {
@@ -830,6 +852,9 @@ impl CreateProfile {
                     .child(kids)
                     .child(theme::switch(self.is_kids)),
             )
+            .when(self.needs_pin(), |options| {
+                options.child(self.parental_pin.clone())
+            })
             .child(option("add-ons").child(addons))
     }
 
@@ -857,7 +882,7 @@ impl Focusable for CreateProfile {
 impl Render for CreateProfile {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         focus::modal(&self.focus, cx);
-        let ready = !self.pending && !self.name.read(cx).text().trim().is_empty();
+        let ready = self.is_ready(cx);
         let heading = div()
             .flex()
             .items_start()

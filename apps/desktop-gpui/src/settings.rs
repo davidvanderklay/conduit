@@ -7,6 +7,7 @@ mod data;
 mod home_rows;
 mod integrations;
 mod migrate;
+mod pins;
 mod profile;
 
 use crate::{
@@ -308,6 +309,12 @@ impl SettingsPage {
             self.profile = Arc::new(profile.clone());
         }
         self.accounts = accounts.clone();
+        if let Content::Profile(profile) = &self.content {
+            let profile = profile.clone();
+            let accounts = accounts.clone();
+            // The profile's settings may be what called this.
+            cx.defer(move |cx| profile.update(cx, |page, cx| page.set_profiles(&accounts, cx)));
+        }
         cx.emit(SettingsEvent::Profiles(accounts));
     }
 

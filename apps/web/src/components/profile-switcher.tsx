@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { Baby, Check, ChevronDown, LogOut, Palette, Plus, Puzzle, Settings, X } from "lucide-react"
+import {
+  Baby,
+  Check,
+  ChevronDown,
+  Lock,
+  LogOut,
+  Palette,
+  Plus,
+  Puzzle,
+  Settings,
+  X,
+} from "lucide-react"
 import type { AppSection } from "./app-sidebar"
 import type { AddonChoice } from "../lib/addon-sharing"
-import type { Profile } from "../lib/api"
+import { apiErrorMessage, type Profile } from "../lib/api"
+import { KIDS_DESCRIPTION } from "../lib/profile-lock"
 import { cn } from "../lib/utils"
 import { AddonSourceRow } from "./addon-source"
+import { ParentalPinField } from "./pin-input"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
 import { SwitchIndicator } from "./ui/switch"
@@ -13,6 +26,7 @@ export function ProfileSwitcher({
   profiles,
   householdProfiles = profiles,
   activeProfile,
+  hasParentalPin,
   onSelect,
   onCreate,
   userName = "",
@@ -23,6 +37,7 @@ export function ProfileSwitcher({
   /** The profiles a new one can share add-ons with. */
   householdProfiles?: Profile[]
   activeProfile: Profile
+  hasParentalPin?: boolean
   onSelect: (profileId: string) => void
   onCreate?: (values: CreateProfileValues) => Promise<void>
   userName?: string
@@ -130,6 +145,7 @@ export function ProfileSwitcher({
                       ) : (
                         "Personal profile"
                       )}
+                      {profile.lock && <Lock size={11} aria-label="Needs a PIN" />}
                     </span>
                   </span>
                   <span
@@ -183,6 +199,7 @@ export function ProfileSwitcher({
         <CreateProfileDialog
           profiles={householdProfiles}
           sourceProfile={activeProfile}
+          hasParentalPin={hasParentalPin}
           onClose={() => {
             setCreating(false)
             trigger.current?.focus()
@@ -197,16 +214,20 @@ export function ProfileSwitcher({
 function CreateProfileDialog({
   profiles,
   sourceProfile,
+  hasParentalPin,
   onClose,
   onCreate,
 }: {
   profiles: Profile[]
   sourceProfile: Profile
+  hasParentalPin?: boolean
   onClose: () => void
   onCreate: (values: CreateProfileValues) => Promise<void>
 }) {
   const [name, setName] = useState("")
   const [isKids, setIsKids] = useState(false)
+  const [parentalPin, setParentalPin] = useState("")
+  const needsPin = Boolean(hasParentalPin) && !isKids
   const [addons, setAddons] = useState<AddonChoice>({ action: "merge", sourceId: sourceProfile.id })
   const [avatarColor, setAvatarColor] = useState(PROFILE_COLORS[0]!)
   const [avatarUrl, setAvatarUrl] = useState("")
@@ -230,13 +251,14 @@ function CreateProfileDialog({
       await onCreate({
         name: name.trim(),
         isKids,
+        ...(needsPin ? { currentPin: parentalPin } : {}),
         addons,
         avatarColor: avatarMode === "color" ? avatarColor : null,
         avatarUrl: avatarMode === "image" ? avatarUrl.trim() || null : null,
       })
       onClose()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create profile")
+      setError(apiErrorMessage(cause, "Could not create profile"))
     } finally {
       setPending(false)
     }
@@ -301,10 +323,11 @@ function CreateProfileDialog({
           <div className="space-y-2">
             <ProfileOption
               title="Kids profile"
-              description="Marks this as a child-friendly space."
+              description={KIDS_DESCRIPTION}
               checked={isKids}
               onChange={setIsKids}
             />
+            {needsPin && <ParentalPinField value={parentalPin} onChange={setParentalPin} />}
             <AddonSourceRow
               className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
               target={null}
@@ -328,7 +351,9 @@ function CreateProfileDialog({
             <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>
               Cancel
             </Button>
-            <Button disabled={pending || name.trim().length === 0}>
+            <Button
+              disabled={pending || name.trim().length === 0 || (needsPin && parentalPin.length < 4)}
+            >
               <Plus size={16} />
               {pending ? "Creating…" : "Create profile"}
             </Button>
@@ -471,6 +496,8 @@ export function ProfileColorPicker({
 export interface CreateProfileValues {
   name: string
   isKids: boolean
+  /** The parental PIN, when the household has one and the new profile is not for kids. */
+  currentPin?: string
   addons: AddonChoice
   avatarColor: string | null
   avatarUrl: string | null

@@ -2,6 +2,7 @@ package media.conduit.mobile.tv
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import media.conduit.mobile.ProfileLockModel
 import media.conduit.mobile.TvDetailsModel
 import media.conduit.mobile.TvPlayerModel
 import media.conduit.mobile.TvPresentation
@@ -27,6 +28,9 @@ internal object ConduitTvPresentation : TvPresentation {
     @Composable
     override fun ConnectionError(message: String, onRetry: () -> Unit, onChangeServer: () -> Unit) =
         TvConnectionError(message, onRetry, onChangeServer)
+
+    @Composable
+    override fun ProfileLock(model: ProfileLockModel) = TvProfileLock(model)
 
     @Composable
     override fun Shell(model: TvShellModel) = TvShell(model)

@@ -39,6 +39,7 @@ internal interface TvPresentation {
     @Composable fun HouseholdSetup(onCreate: (household: String, profile: String) -> Unit)
     @Composable fun RecoveryCodes(codes: List<String>, onSaved: () -> Unit)
     @Composable fun ConnectionError(message: String, onRetry: () -> Unit, onChangeServer: () -> Unit)
+    @Composable fun ProfileLock(model: ProfileLockModel)
     @Composable fun Shell(model: TvShellModel)
     @Composable fun Details(model: TvDetailsModel)
     @Composable fun PlayerOverlays(scope: BoxScope, model: TvPlayerModel)

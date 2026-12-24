@@ -1,11 +1,12 @@
 //! Changes and adds profiles.
 
-use super::{SettingsEvent, SettingsPage, labeled, problem, sections};
+use super::{SettingsEvent, SettingsPage, labeled, pins::PinSettings, problem, sections};
 use crate::{
     addon_source::{self, Choice, Outcome, Subject, new_profile_fields},
     api::{Accounts, Api, Profile, ProfileValues},
     input::{Kind, Submitted, TextField},
     page::{card, section},
+    pin::{self, Proof},
     profiles::{AvatarPicker, add_button, avatar, is_web_address},
     theme::{self, alpha, icon},
     zoom::px,
@@ -27,6 +28,9 @@ pub struct ProfileSettings {
     editing: Option<Profile>,
     name: Entity<TextField>,
     is_kids: bool,
+    parental_pin: Entity<TextField>,
+    /// Those of the profile being changed.
+    pins: Option<Entity<PinSettings>>,
     /// Only of a profile being added.
     addons: Option<Choice>,
     avatar: Entity<AvatarPicker>,
@@ -54,18 +58,24 @@ impl ProfileSettings {
             editing: None,
             name,
             is_kids: false,
+            parental_pin: pin::field("Parental PIN", cx),
+            pins: None,
             addons: None,
             avatar: cx.new(|cx| AvatarPicker::new(None, cx)),
             pending: false,
             error: None,
         };
-        settings.set_profiles(&accounts);
+        settings.set_profiles(&accounts, cx);
         settings.edit(Some(profile.clone()), cx);
         settings
     }
 
-    fn set_profiles(&mut self, accounts: &Accounts) {
+    pub fn set_profiles(&mut self, accounts: &Accounts, cx: &mut Context<Self>) {
         self.profiles = accounts.household(&self.household);
+        if let Some(pins) = &self.pins {
+            let profiles = self.profiles.clone();
+            pins.update(cx, |pins, _| pins.set_profiles(profiles));
+        }
         if let Some(editing) = &mut self.editing {
             let mut profiles = self.profiles.iter();
             if let Some(profile) = profiles.find(|profile| profile.id == editing.id) {
@@ -85,14 +95,34 @@ impl ProfileSettings {
         self.addons = None;
         self.avatar = cx.new(|cx| AvatarPicker::new(profile.as_ref(), cx));
         cx.observe(&self.avatar, |_, _, cx| cx.notify()).detach();
+        self.parental_pin
+            .update(cx, |field, cx| field.set_text("", cx));
+        self.pins = profile.as_ref().and_then(|profile| {
+            let (api, page) = (self.api.clone(), self.page.clone());
+            let pins = PinSettings::new(api, page, self.profiles.clone(), profile.clone())?;
+            Some(cx.new(|_| pins))
+        });
         self.editing = profile;
         self.error = None;
         cx.notify();
     }
 
+    /// Only the parental PIN changes whether a profile is for kids, or adds one that is not.
+    fn needs_pin(&self) -> bool {
+        let guarded = self.profiles.first().and_then(|p| p.parental_pin) == Some(true);
+        let was_kids = self.editing.as_ref().is_none_or(|profile| profile.is_kids);
+        guarded && was_kids != self.is_kids
+    }
+
+    fn is_ready(&self, cx: &App) -> bool {
+        let named = !self.name.read(cx).text().trim().is_empty();
+        let proven = !self.needs_pin() || pin::is_complete(&self.parental_pin, cx);
+        !self.pending && named && proven
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_owned();
-        if self.pending || name.is_empty() {
+        if !self.is_ready(cx) {
             return;
         }
         self.error = None;
@@ -105,6 +135,9 @@ impl ProfileSettings {
         let values = ProfileValues {
             name,
             is_kids: self.is_kids,
+            current_pin: self
+                .needs_pin()
+                .then(|| self.parental_pin.read(cx).text().to_owned()),
             avatar_color,
             avatar_url,
             addons: new_profile_fields(self.addons.as_ref(), &self.profiles),
@@ -122,12 +155,15 @@ impl ProfileSettings {
                     return anyhow::Ok(SettingsEvent::Open(id));
                 };
                 // Unlike when adding one, a missing value means "no change" here.
-                let body = json!({
+                let mut body = json!({
                     "name": values.name,
                     "isKids": values.is_kids,
                     "avatarColor": values.avatar_color,
                     "avatarUrl": values.avatar_url,
                 });
+                if let Some(pin) = values.current_pin {
+                    Proof::Pin(pin).add_to(&mut body);
+                }
                 api.update_profile(&id, body).await?;
                 Ok(SettingsEvent::Profiles(Arc::new(api.accounts().await?)))
             };
@@ -135,7 +171,7 @@ impl ProfileSettings {
             this.update(cx, |this, cx| {
                 this.pending = false;
                 match &result {
-                    Ok(SettingsEvent::Profiles(accounts)) => this.set_profiles(accounts),
+                    Ok(SettingsEvent::Profiles(accounts)) => this.set_profiles(accounts, cx),
                     Err(error) => this.error = Some(format!("{error:#}").into()),
                     _ => {}
                 }
@@ -228,7 +264,7 @@ impl ProfileSettings {
             }
             Outcome::Changed(accounts) => {
                 let _ = this.update(cx, |this, cx| {
-                    this.set_profiles(&accounts);
+                    this.set_profiles(&accounts, cx);
                     cx.notify();
                 });
                 let _ = page.update(cx, |page, cx| page.profiles_changed(accounts, cx));
@@ -237,7 +273,7 @@ impl ProfileSettings {
     }
 
     fn form(&self, cx: &mut Context<Self>) -> Div {
-        let ready = !self.pending && !self.name.read(cx).text().trim().is_empty();
+        let ready = self.is_ready(cx);
         let kids = div()
             .id("kids")
             .py(px(4.))
@@ -250,17 +286,16 @@ impl ProfileSettings {
                 this.is_kids = !this.is_kids;
                 cx.notify();
             }))
-            .child(labeled(
-                "Kids profile",
-                "Use a child-friendly viewing profile.",
-                2.,
-            ))
+            .child(labeled("Kids profile", pin::KIDS_DESCRIPTION, 2.))
             .child(theme::switch(self.is_kids));
         let options = div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(kids)
+            .when(self.needs_pin(), |options| {
+                options.child(div().w(px(260.)).child(self.parental_pin.clone()))
+            })
             .child(self.addons(cx));
         let label = match (&self.editing, self.pending) {
             (_, true) => "Saving…",
@@ -320,7 +355,9 @@ impl Render for ProfileSettings {
         } else {
             "Add profile"
         };
-        sections([
+        let pins = self.pins.clone();
+        let pins = pins.map(|pins| section("PINs", "", div(), pins).max_w(px(704.)));
+        let parts = [
             section(
                 "Profiles",
                 "Create a new space or choose one to customize.",
@@ -334,6 +371,7 @@ impl Render for ProfileSettings {
                 card().child(self.form(cx)),
             )
             .max_w(px(704.)),
-        ])
+        ];
+        sections(parts.into_iter().chain(pins))
     }
 }

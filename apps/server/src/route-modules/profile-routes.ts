@@ -27,6 +27,8 @@ import {
   type PortableProfileData,
 } from "../portable-data.js"
 import type { RouteContext } from "./context.js"
+import { authorizeParent, loadHousehold, type PinProof } from "../profile-pins.js"
+import { PinProofFields } from "./pin-routes.js"
 import {
   addonLinkColumns,
   copyAddons,
@@ -117,6 +119,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           avatarColor: Type.Optional(Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" })),
           avatarUrl: Type.Optional(Type.String({ maxLength: 2048, pattern: "^https?://" })),
           copyAddonsFromProfileId: Type.Optional(Type.String({ format: "uuid" })),
+          ...PinProofFields,
         }),
       },
     },
@@ -124,13 +127,14 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       const user = await requireUser(request, reply, auth)
       if (!user) return
       const { householdId } = request.params as { householdId: string }
-      const body = request.body as AddonLinkRequest & {
-        name: string
-        isKids?: boolean
-        avatarColor?: string
-        avatarUrl?: string
-        copyAddonsFromProfileId?: string
-      }
+      const body = request.body as AddonLinkRequest &
+        PinProof & {
+          name: string
+          isKids?: boolean
+          avatarColor?: string
+          avatarUrl?: string
+          copyAddonsFromProfileId?: string
+        }
 
       const [membership] = await db
         .select({ householdId: householdMembers.householdId })
@@ -140,6 +144,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         )
         .limit(1)
       if (!membership) return reply.forbidden()
+      const household = await loadHousehold(db, householdId)
+      if (!body.isKids) await authorizeParent(db, user, household, body)
 
       const profile = await db.transaction(async (tx) => {
         const [created] = await tx
@@ -167,7 +173,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         return created!
       })
 
-      return reply.code(201).send({ profile: toProfileSummary(profile) })
+      return reply.code(201).send({ profile: toProfileSummary(profile, household) })
     },
   )
 
@@ -189,6 +195,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
               Type.Union([Type.String({ maxLength: 2048, pattern: "^https?://" }), Type.Null()]),
             ),
             homeRows: Type.Optional(HomeRowsBody),
+            ...PinProofFields,
           },
           { minProperties: 1 },
         ),
@@ -198,14 +205,28 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       const user = await requireUser(request, reply, auth)
       if (!user) return
       const { profileId } = request.params as { profileId: string }
-      const body = request.body as AddonLinkRequest & {
-        name?: string
-        isKids?: boolean
-        avatarColor?: string | null
-        avatarUrl?: string | null
-        homeRows?: HomeRowSetting[]
-      }
+      const body = request.body as AddonLinkRequest &
+        PinProof & {
+          name?: string
+          isKids?: boolean
+          avatarColor?: string | null
+          avatarUrl?: string | null
+          homeRows?: HomeRowSetting[]
+        }
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
+      const [existing] = await db.select().from(profiles).where(eq(profiles.id, profileId))
+      const household = await loadHousehold(db, existing!.householdId)
+      // Either way changes the lock: the parental PIN leaves kids profiles open.
+      // A PIN is checked even when nothing changes, because the app that sent it opens the profile.
+      if (body.currentPin !== undefined && !household.parentalPinHash) {
+        return reply.conflict(
+          "The parental PIN was removed. Switch profiles or restart the app, then try again.",
+        )
+      }
+      const changesKids = body.isKids !== undefined && body.isKids !== existing!.isKids
+      if (changesKids || body.currentPin !== undefined) {
+        await authorizeParent(db, user, household, body)
+      }
 
       const profile = await db.transaction(async (tx) => {
         const [current] = await tx.select().from(profiles).where(eq(profiles.id, profileId))
@@ -225,7 +246,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           .returning()
         return updated!
       })
-      return { profile: toProfileSummary(profile) }
+      return { profile: toProfileSummary(profile, household) }
     },
   )
 
@@ -345,6 +366,11 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
 
       const added = await db.transaction(async (tx) => {
         const added = { library: 0, progress: 0, addons: 0 }
+        const [household] = await tx
+          .select({ parentalPinHash: households.parentalPinHash })
+          .from(households)
+          .innerJoin(profiles, eq(profiles.householdId, households.id))
+          .where(eq(profiles.id, profileId))
         if (body.mode === "replace") {
           await tx.delete(addonInstallations).where(eq(addonInstallations.profileId, profileId))
           await tx.delete(watchProgress).where(eq(watchProgress.profileId, profileId))
@@ -358,7 +384,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             .update(profiles)
             .set({
               name: data.profile.name.trim(),
-              isKids: data.profile.isKids,
+              // An archive holds no proof, so it can't change what a parental PIN guards.
+              ...(household?.parentalPinHash ? {} : { isKids: data.profile.isKids }),
               updatedAt: new Date(),
             })
             .where(eq(profiles.id, profileId))
