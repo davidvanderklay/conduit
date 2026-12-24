@@ -106,6 +106,7 @@ import kotlinx.serialization.json.booleanOrNull
 import media.conduit.mobile.account.*
 import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.*
+import media.conduit.mobile.notifications.EpisodeNotificationSettings
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -4064,7 +4065,7 @@ internal fun ProfileSettingsScreen(
         ProfileRoute.History -> return WatchHistoryScreen(profileSync.snapshot, api, closeHistory, onSelectMedia, onProfileMutation, modifier, profileSync, onProfileDataChanged)
         ProfileRoute.Account -> return AccountSettingsScreen(state, account, api, onSignOut, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Appearance -> return AppearanceSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Content -> return ContentSettingsScreen({ route = ProfileRoute.Settings }, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, { route = ProfileRoute.Collections }.takeIf { activeProfile?.collections != null }, modifier)
+        ProfileRoute.Content -> return ContentSettingsScreen({ route = ProfileRoute.Settings }, { route = ProfileRoute.Addons }, { route = ProfileRoute.HomeRows }, { route = ProfileRoute.Collections }.takeIf { activeProfile?.collections != null }, preferences, onPreferencesChanged, modifier)
         ProfileRoute.Collections -> return CollectionsSettingsScreen(activeProfile?.collections.orEmpty(), { route = ProfileRoute.EditCollection(it) }, { route = ProfileRoute.Content }, modifier)
         is ProfileRoute.EditCollection -> return activeProfile?.let { profile ->
             val baseUrl = requireNotNull(state.endpoint).baseUrl
@@ -4109,7 +4110,7 @@ internal fun ProfileSettingsScreen(
                 SettingEntry("Watch history", "Recently watched", Icons.Outlined.History),
                 SettingEntry("Downloads", "Videos saved for offline viewing", Icons.Outlined.Download).takeIf { profileDownloads != null },
                 SettingEntry("Appearance & layout", "Theme and navigation", Icons.Outlined.Tune),
-                SettingEntry("Content & discovery", "Add-ons and home rows", Icons.Outlined.Explore),
+                SettingEntry("Content & discovery", "Add-ons, home rows, and notifications", Icons.Outlined.Explore),
                 SettingEntry("Playback", "Player and subtitles", Icons.Outlined.Movie),
                 SettingEntry("Profile data", "Import and export", Icons.Outlined.Inventory2),
                 SettingEntry("Integrations", "Connected media services", Icons.Outlined.Link),
@@ -4297,7 +4298,7 @@ private fun ConduitSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)
 }
 
 @Composable
-private fun SettingsToggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, onChanged: (Boolean) -> Unit) {
+internal fun SettingsToggle(title: String, description: String, checked: Boolean, enabled: Boolean = true, onChanged: (Boolean) -> Unit) {
     // The whole row toggles, so the switch can drop its own 48dp touch padding and every row keeps one height.
     Row(
         Modifier.fillMaxWidth()
@@ -4429,12 +4430,13 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
 }
 
 @Composable
-private fun ContentSettingsScreen(onBack: () -> Unit, onAddons: () -> Unit, onHomeRows: () -> Unit, onCollections: (() -> Unit)?, modifier: Modifier) = SettingsPage("Content & discovery", onBack, modifier) {
+private fun ContentSettingsScreen(onBack: () -> Unit, onAddons: () -> Unit, onHomeRows: () -> Unit, onCollections: (() -> Unit)?, preferences: DevicePreferences, update: (DevicePreferences) -> Unit, modifier: Modifier) = SettingsPage("Content & discovery", onBack, modifier) {
     SettingsGroup("Sources") { SettingsAction("Add-ons", "Install, order, and manage Stremio add-ons", onClick = onAddons) }
     SettingsGroup("Discovery") {
         onCollections?.let { SettingsAction("Collections", "Put catalogs and titles together in one row", onClick = it) }
         SettingsAction("Home rows", "Order, rename, and hide catalogs on Home", onClick = onHomeRows)
     }
+    EpisodeNotificationSettings(preferences, update)
 }
 
 /** Edits the profile's home catalog rows locally; Save sends them to the server. */

@@ -53,7 +53,6 @@ real devices.
 
 These are open for discussion and have no order or date:
 
-- [Notify about new episodes](https://github.com/davidvanderklay/conduit/issues/335)
 - [Cloudstream plugins](https://github.com/davidvanderklay/conduit/issues/330)
 - [Offline downloads on iOS](https://github.com/davidvanderklay/conduit/issues/328)
 - [More themes and layout options](https://github.com/davidvanderklay/conduit/issues/326)

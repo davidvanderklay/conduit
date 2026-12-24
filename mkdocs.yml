@@ -48,6 +48,7 @@ nav:
       - Accounts and recovery: authentication.md
       - Profile PINs: profile-pins.md
       - Age limits: age-limits.md
+      - New episode notifications: episode-notifications.md
       - Updates: updates.md
       - Watch parties: watch-parties.md
       - Trakt, Simkl, MDBList, and TMDB: integrations.md

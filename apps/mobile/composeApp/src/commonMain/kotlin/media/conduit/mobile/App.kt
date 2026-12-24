@@ -106,6 +106,9 @@ import media.conduit.mobile.account.LocalProfileLocks
 import media.conduit.mobile.account.ProfileLocks
 import media.conduit.mobile.account.SessionVault
 import media.conduit.mobile.account.*
+import media.conduit.mobile.notifications.EpisodeNotificationEffects
+import media.conduit.mobile.notifications.LocalEpisodeNotifications
+import media.conduit.mobile.notifications.rememberEpisodeNotifications
 import media.conduit.mobile.progressdb.ProgressDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -275,6 +278,8 @@ private fun AccountGate(
         }
     }
 
+    val episodeNotifications = rememberEpisodeNotifications(services, account, state.activeProfileId, preferences.episodeNotifications)
+
     when (val current = account) {
         AccountStatus.Loading -> ConduitLoadingScreen("CONNECTING TO SERVER")
         is AccountStatus.SignedOut -> SignInScreen(
@@ -388,6 +393,7 @@ private fun AccountGate(
                     // Before the session, so nothing keeps downloading for an account that is gone.
                     downloads?.removeAccount(profileCacheScope(endpoint.baseUrl, accountId))
                     sessionVault.clear()
+                    episodeNotifications?.keepOnlyFor(null)
                     accountScope.launch {
                         val profiles = current.bootstrap.households.flatMap { it.profiles }
                         locks.clear(profiles)
@@ -414,7 +420,7 @@ private fun AccountGate(
                         restoreJob = accountScope.launch { repository.refresh(current)?.let { account = it } }
                     }
                 }
-                CompositionLocalProvider(LocalProfileLocks provides locks) {
+                CompositionLocalProvider(LocalProfileLocks provides locks, LocalEpisodeNotifications provides episodeNotifications) {
                     ProfileGate(
                         locks, current, state.activeProfileId,
                         onSelect = { dispatch(AppAction.SelectProfile(it)) },
@@ -471,7 +477,10 @@ private fun AccountGate(
                     }
                 }
             },
-            onChangeServer = { dispatch(AppAction.ForgetEndpoint) },
+            onChangeServer = {
+                episodeNotifications?.keepOnlyFor(null)
+                dispatch(AppAction.ForgetEndpoint)
+            },
         )
     }
 }
@@ -1389,6 +1398,17 @@ private fun AppShell(
                     // Continue Watching comes first, so Home would jump if the other rows did not wait for it.
                     (homeCache.continueWatching.value == null || homeCache.result.value == null && homeCache.catalogError.value == null)
             })
+        EpisodeNotificationEffects(preferences.episodeNotifications, ready = !initialLoading, activeProfile, profileSync.snapshot, api) { snapshot, tap ->
+            if (playbackSession.state.presentation !in setOf(PlaybackPresentation.Closed, PlaybackPresentation.Mini)) {
+                playbackSession.leaveFullScreen(preferences.miniplayerOnBack)
+            }
+            if (tap.mediaId == null) {
+                closeSelectedMedia()
+                dispatch(AppAction.Navigate(AppDestination.Calendar))
+            } else {
+                snapshot.library.firstOrNull { it.type == tap.mediaType && it.id == tap.mediaId }?.let { selectMedia(it.asCatalogItem(), tap.videoId) }
+            }
+        }
         val playbackAllowsAppChrome = playbackSession.state.presentation in setOf(
             PlaybackPresentation.Closed,
             PlaybackPresentation.Mini,

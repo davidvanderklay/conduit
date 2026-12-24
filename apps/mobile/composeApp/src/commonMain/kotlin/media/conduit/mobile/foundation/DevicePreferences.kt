@@ -82,6 +82,8 @@ data class DevicePreferences(
     /** Android hands direct HTTP sources to another installed player instead of playing them in Conduit. */
     val externalPlayer: Boolean = false,
     val rememberLastProfile: Boolean = true,
+    /** The system can still block them. */
+    val episodeNotifications: Boolean = false,
     val debugLogging: Boolean = false,
 )
 
@@ -148,6 +150,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         hardwareDecoding = bool("hardware-decoding", true),
         mixAudioWithOtherApps = bool("mix-audio-with-other-apps", false),
         rememberLastProfile = bool("remember-profile", true),
+        episodeNotifications = bool("episode-notifications", false),
         debugLogging = bool("debug-logging", false),
     )
 
@@ -187,6 +190,7 @@ class DevicePreferencesRepository(private val store: SettingsStore, private val 
         store.put(prefix + "hardware-decoding", value.hardwareDecoding.toString())
         store.put(prefix + "mix-audio-with-other-apps", value.mixAudioWithOtherApps.toString())
         store.put(prefix + "remember-profile", value.rememberLastProfile.toString())
+        store.put(prefix + "episode-notifications", value.episodeNotifications.toString())
         store.put(prefix + "debug-logging", value.debugLogging.toString())
         return value
     }
