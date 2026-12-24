@@ -409,6 +409,10 @@ private fun AccountGate(
                             }
                         }
                     },
+                    onRefreshAccount = {
+                        // Not when something else changed the account in the meantime.
+                        repository.refresh(current)?.let { if (account === current) account = it }
+                    },
                     onProfilesChanged = { selectedId ->
                         // Tracked so that signing out cancels it before it can show the account again.
                         restoreJob?.cancel()
@@ -925,6 +929,7 @@ private fun AppShell(
     dispatch: (AppAction) -> Unit,
     onSignOutRequested: () -> Unit,
     onProfilesChanged: (String?) -> Unit,
+    onRefreshAccount: suspend () -> Unit,
     onAuthenticationRequired: () -> Unit,
 ) {
     val profiles = account.bootstrap.households.flatMap { it.profiles }
@@ -1015,6 +1020,7 @@ private fun AppShell(
     val refreshRequests = remember(activeProfile?.id, account.session.token) { RefreshRequests() }
     var refreshFailures by remember(activeProfile?.id) { mutableIntStateOf(0) }
     val requestRefresh: (Boolean) -> Unit = { full -> refreshRequests.request(full) }
+    val refreshAccount by rememberUpdatedState(onRefreshAccount)
     LaunchedEffect(refreshRequests) {
         val profile = activeProfile ?: return@LaunchedEffect
         refreshRequests.request()
@@ -1028,6 +1034,8 @@ private fun AppShell(
             }
             profileSync = result
             refreshFailures = if (result.issue == null) 0 else (refreshFailures + 1).coerceAtMost(5)
+            // Collections and Home rows come with the account, and may have changed on another device.
+            if (result.issue == null) refreshAccount()
         }
     }
     DisposableEffect(refreshRequests) { onDispose { refreshRequests.close() } }

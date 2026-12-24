@@ -155,6 +155,7 @@ describe("profile routes", () => {
       sources: [
         { kind: "catalog", addon: "cinemeta", type: "movie", id: "top", genre: "Crime" },
         { kind: "title", type: "movie", id: "tt0113277", name: "Heat" },
+        { kind: "from-a-newer-version", id: 10 },
       ],
     }
     await Promise.all([
@@ -166,8 +167,9 @@ describe("profile routes", () => {
     expect(saved).toHaveLength(2)
     expect(saved.find(({ id }) => id === "a")).toEqual({ ...heist, id: "a", name: "Capers" })
 
-    const bad = { name: "Bad", sources: [{ kind: "playlist", type: "movie", id: "1" }] }
+    const bad = { name: "Bad", sources: [{ kind: "catalog", type: "movie", id: "1" }] }
     expect((await call("PUT", "/collections/c", bad)).statusCode).toBe(400)
+    expect((await call("PUT", "/collections/a%2Fb", heist)).statusCode).toBe(400)
 
     const archive = (await call("GET", "/export")).json()
     const deleted = await call("DELETE", "/collections/a")
@@ -179,6 +181,17 @@ describe("profile routes", () => {
     await call("POST", "/import", { mode: "replace", data: older })
     const [profile] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
     expect(profile?.collections.map(({ name }) => name)).toEqual(["Mine now", "Capers"])
+    expect(profile?.collections[1]?.sources).toEqual(heist.sources)
+
+    const full = Array.from({ length: 50 }, (_, index) => ({ id: `n${index}`, name: "N", sources: [] }))
+    const tooMany = await call("POST", "/import", {
+      mode: "merge",
+      data: { ...archive, profile: { name: "Changed", isKids: false }, collections: full },
+    })
+    expect(tooMany.statusCode).toBe(400)
+    expect(tooMany.json().message).toBe("A profile can have at most 50 collections")
+    const [kept] = await database.db.select().from(profiles).where(eq(profiles.id, profileId))
+    expect(kept).toEqual(profile)
   })
 })
 

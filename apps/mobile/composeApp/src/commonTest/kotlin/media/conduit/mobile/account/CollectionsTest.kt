@@ -35,8 +35,13 @@ class CollectionsTest {
     private var status = HttpStatusCode.OK
     private val api = ConduitApi(HttpClient(MockEngine { request ->
         requested += request.url.encodedPath
-        val first = "skip=" !in request.url.encodedPath
-        val items = if (first) listOf("tt1", "tt9") else listOf("tt2")
+        // The second page has only a title that the collection already showed.
+        val items = when (request.url.encodedPath.substringAfter("skip=", "0").removeSuffix(".json")) {
+            "0" -> listOf("tt1")
+            "1" -> listOf("tt9")
+            "2" -> listOf("tt2")
+            else -> listOf("tt1", "tt9", "tt2")
+        }
         respond(
             """{"metas":[${items.joinToString { """{"id":"$it","type":"movie","name":"$it"}""" }}]}""",
             status, headersOf(HttpHeaders.ContentType, "application/json"),
@@ -57,8 +62,11 @@ class CollectionsTest {
         val catalog = discoverCatalogs(addons).single { it.type == CollectionType }
         val pages = CatalogPages(api, addons, catalog, genre = null)
         assertEquals(listOf("tt1", "tt9"), pages.load().map { it.id })
-        assertEquals(listOf("tt2"), pages.load(shown = 2).map { it.id })
+        assertEquals(listOf("tt2"), pages.load().map { it.id })
         assertEquals("/catalog/movie/top/genre=Crime&skip=2.json", requested.last())
+        assertEquals(true, pages.hasMore)
+        assertEquals(emptyList(), pages.load())
+        assertEquals(false, pages.hasMore)
     }
 
     @Test

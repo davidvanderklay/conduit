@@ -263,6 +263,9 @@ pub struct ImportCounts {
     pub library: u64,
     pub progress: u64,
     pub addons: u64,
+    /// Missing when the file or the server does not know collections.
+    #[serde(default)]
+    pub collections: Option<u64>,
 }
 
 /// A Stremio or Nuvio account that the server signed in to.

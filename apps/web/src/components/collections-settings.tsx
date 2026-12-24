@@ -283,15 +283,14 @@ function collectionCatalogs(addons: InstalledAddon[]) {
 }
 
 function sourceKey(source: CollectionSource): string {
-  return JSON.stringify(
-    source.kind === "catalog"
-      ? [source.kind, source.addon, source.type, source.id, source.genre]
-      : [source.kind, source.type, source.id],
-  )
+  if (source.kind === "title") return JSON.stringify([source.kind, source.type, source.id])
+  if (source.kind !== "catalog") return JSON.stringify(source)
+  return JSON.stringify([source.kind, source.addon, source.type, source.id, source.genre])
 }
 
 function sourceLabel(source: CollectionSource, addons: InstalledAddon[]): [string, string] {
   if (source.kind === "title") return [source.name, "Title"]
+  if (source.kind !== "catalog") return ["Unknown source", "Update conduit to see what this is"]
   const addon = addons.find((entry) => entry.manifestId === source.addon)
   const catalog = addon?.manifest.catalogs.find(
     (entry) => entry.id === source.id && entry.type === source.type,

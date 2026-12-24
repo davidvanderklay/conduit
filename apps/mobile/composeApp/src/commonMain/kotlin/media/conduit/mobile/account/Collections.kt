@@ -110,18 +110,20 @@ internal fun collectionSummary(collection: MediaCollection): String {
     ).joinToString(" · ").ifEmpty { "Empty" }
 }
 
-/** One page of a collection, and where each source goes on. That is null for a source that has ended. */
-internal class CollectionPage(val items: List<CatalogItem>, val next: List<Int?>)
+/** One page of a collection, and the titles each source has sent so far. That is null for a source that has ended. */
+internal class CollectionPage(val items: List<CatalogItem>, val next: List<List<String>?>)
+
+private val CatalogItem.key get() = "$type:$id"
 
 /** Sources whose add-on is missing are left out, and so is one that fails unless nothing else is there. */
 internal suspend fun ConduitApi.loadCollection(
     addons: List<InstalledAddonSummary>,
     sources: List<JsonObject>,
-    cursor: List<Int?> = sources.map { 0 },
+    cursor: List<List<String>?> = sources.map { emptyList() },
 ): CollectionPage {
     val answers = coroutineScope {
-        sources.zip(cursor).map { (source, skip) ->
-            async { runCatching { if (skip == null) emptyList() else loadCollectionSource(addons, source, skip) } }
+        sources.zip(cursor).map { (source, sent) ->
+            async { runCatching { if (sent == null) emptyList() else loadCollectionSource(addons, source, sent.size) } }
         }.awaitAll()
     }
     val pages = answers.map { it.getOrDefault(emptyList()) }
@@ -133,7 +135,11 @@ internal suspend fun ConduitApi.loadCollection(
     return CollectionPage(
         items = ProtocolJson.decodeFromJsonElement(merged),
         next = pages.indices.map { index ->
-            cursor[index]?.takeIf { pages[index].isNotEmpty() && !sources[index].isTitle() }?.plus(pages[index].size)
+            val sent = cursor[index]?.takeUnless { sources[index].isTitle() } ?: return@map null
+            // An add-on without pages sends the same titles again.
+            val known = sent.toSet()
+            val keys = pages[index].map { it.key }
+            if (keys.all { it in known }) null else sent + keys
         },
     )
 }
@@ -158,13 +164,25 @@ internal class CatalogPages(
     private val catalog: DiscoverCatalog,
     private val genre: String?,
 ) {
-    private var next: List<Int?> = emptyList()
+    private val known = mutableSetOf<String>()
+    private var next: List<List<String>?> = catalog.sources.orEmpty().map { emptyList() }
+    var hasMore = true
+        private set
 
-    /** The page after the [shown] titles. */
-    suspend fun load(shown: Int = 0): List<CatalogItem> {
-        val sources = catalog.sources ?: return api.loadCatalog(catalog, genre, shown)
-        val page = api.loadCollection(addons, sources, if (shown == 0) sources.map { 0 } else next)
-        next = page.next
-        return page.items
+    /** The next titles that were not on an earlier page. There are none only at the end. */
+    suspend fun load(): List<CatalogItem> {
+        while (true) {
+            val sources = catalog.sources
+            val page = if (sources == null) {
+                api.loadCatalog(catalog, genre, known.size).also { items -> hasMore = items.any { it.key !in known } }
+            } else {
+                val page = api.loadCollection(addons, sources, next)
+                next = page.next
+                hasMore = next.any { it != null }
+                page.items
+            }
+            val new = page.filter { known.add(it.key) }
+            if (new.isNotEmpty() || !hasMore) return new
+        }
     }
 }

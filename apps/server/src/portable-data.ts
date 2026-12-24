@@ -58,7 +58,7 @@ export interface ImportPreview {
   valid: true
   version: number
   profile: { name: string; isKids: boolean }
-  counts: { library: number; progress: number; addons: number; collections: number }
+  counts: { library: number; progress: number; addons: number; collections?: number }
   importableAddons: number
   warnings: string[]
 }
@@ -165,7 +165,8 @@ export function previewPortableData(data: PortableProfileData): ImportPreview {
       library: data.library.length,
       progress: data.progress.length,
       addons: data.addons.length,
-      collections: data.collections?.length ?? 0,
+      // Left out for an archive without collections, which keeps the ones that are there.
+      collections: data.collections?.length,
     },
     importableAddons,
     warnings,

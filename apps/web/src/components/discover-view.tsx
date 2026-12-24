@@ -109,7 +109,11 @@ export function DiscoverView({
       selected?.catalog.type,
       selected?.catalog.id,
       genre,
-      collection?.sources,
+      // A collection can have titles of every add-on, and profiles can share its id.
+      collection && [
+        collection.sources,
+        addons.filter((addon) => addon.enabled).map((addon) => addon.manifestUrl),
+      ],
     ],
     enabled: Boolean(selected),
     initialPageParam: undefined as number | CollectionCursor | undefined,
@@ -132,6 +136,8 @@ export function DiscoverView({
       return { items, next: skip + items.length }
     },
     getNextPageParam: ({ items: lastPage, next }, pages) => {
+      // A collection knows which of its sources go on, even after a page of titles it already had.
+      if (collection) return next
       if (lastPage.length === 0) return undefined
       const previousIds = new Set(
         pages

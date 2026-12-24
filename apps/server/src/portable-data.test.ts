@@ -36,7 +36,7 @@ describe("portable profile data", () => {
     const data = validatePortableData(validArchive)
     expect(previewPortableData(data)).toMatchObject({
       valid: true,
-      counts: { library: 1, progress: 1, addons: 1, collections: 0 },
+      counts: { library: 1, progress: 1, addons: 1 },
       importableAddons: 0,
       warnings: [expect.stringContaining("redacted")],
     })

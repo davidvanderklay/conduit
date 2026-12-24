@@ -478,7 +478,6 @@ internal fun SearchDiscoverScreen(
     var searchLoading by remember { mutableStateOf(false) }
     var discoverItems by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
     var discoverLoading by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
     var discoverError by remember { mutableStateOf<String?>(null) }
     var hasMore by remember { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
@@ -500,12 +499,16 @@ internal fun SearchDiscoverScreen(
         discoverItems = emptyList()
         discoverError = null
         hasMore = true
-        loadingMore = false
+        discoverLoading = pages != null
         if (pages == null) return@LaunchedEffect
-        discoverLoading = true
-        runCatching { pages.load() }
-            .onSuccess { page -> discoverItems = page.distinctBy { "${it.type}:${it.id}" }; hasMore = page.isNotEmpty() }
-            .onFailure { discoverError = it.message ?: "Unable to load this catalog"; hasMore = false }
+        try {
+            discoverItems = pages.load()
+            hasMore = pages.hasMore
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            discoverError = cause.message ?: "Unable to load this catalog"
+            hasMore = false
+        }
         discoverLoading = false
         gridState.scrollToItem(0)
     }
@@ -578,17 +581,15 @@ internal fun SearchDiscoverScreen(
                     if (hasMore) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                             LaunchedEffect(discoverItems.size, pages) {
-                                if (loadingMore || pages == null) return@LaunchedEffect
-                                loadingMore = true
-                                runCatching { pages.load(discoverItems.size) }
-                                    .onSuccess { page ->
-                                        val known = discoverItems.mapTo(mutableSetOf()) { "${it.type}:${it.id}" }
-                                        val next = page.filter { known.add("${it.type}:${it.id}") }
-                                        discoverItems = discoverItems + next
-                                        hasMore = page.isNotEmpty() && next.isNotEmpty()
-                                    }
-                                    .onFailure { hasMore = false }
-                                loadingMore = false
+                                if (pages == null) return@LaunchedEffect
+                                try {
+                                    discoverItems = discoverItems + pages.load()
+                                    hasMore = pages.hasMore
+                                } catch (cause: Exception) {
+                                    // A search or another catalog took over. This page loads again when the grid is back.
+                                    if (cause is CancellationException) throw cause
+                                    hasMore = false
+                                }
                             }
                             Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(22.dp)) }
                         }

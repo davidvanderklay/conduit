@@ -50,7 +50,7 @@ describe("collections", () => {
     loadCatalog.mockResolvedValueOnce([movie("ronin"), movie("heat"), movie("thief")])
     const first = await loadCollection(heists, [addon])
     expect(first.items.map(({ id }) => id)).toEqual(["heat", "ronin", "thief"])
-    expect(first.next).toEqual([null, 3, null])
+    expect(first.next).toEqual([null, ["movie:ronin", "movie:heat", "movie:thief"], null])
 
     loadCatalog.mockResolvedValueOnce([])
     expect(await loadCollection(heists, [addon], first.next)).toEqual({ items: [] })
@@ -58,6 +58,17 @@ describe("collections", () => {
       { name: "genre", value: "Crime" },
       { name: "skip", value: "3" },
     ])
+  })
+
+  it("end a catalog only when it repeats itself", async () => {
+    loadCatalog.mockResolvedValueOnce([movie("heat")])
+    const first = await loadCollection(heists, [addon])
+    // Nothing new for the collection, but new for the catalog.
+    loadCatalog.mockResolvedValueOnce([movie("ronin")])
+    const second = await loadCollection(heists, [addon], first.next)
+    expect(second.next).toEqual([null, ["movie:heat", "movie:ronin"], null])
+    loadCatalog.mockResolvedValueOnce([movie("heat"), movie("ronin")])
+    expect((await loadCollection(heists, [addon], second.next)).next).toBeUndefined()
   })
 
   it("show what loaded when one catalog fails", async () => {

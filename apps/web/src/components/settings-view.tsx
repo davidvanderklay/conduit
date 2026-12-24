@@ -1643,6 +1643,8 @@ function DataSettings({
               <p className="mt-1 text-zinc-400">
                 {preview.counts.library} library · {preview.counts.progress} history ·{" "}
                 {preview.importableAddons}/{preview.counts.addons} add-ons importable
+                {preview.counts.collections !== undefined &&
+                  ` · ${preview.counts.collections} collections`}
               </p>
               {preview.warnings.map((warning) => (
                 <p className="mt-2 text-warning-300" key={warning}>
@@ -1919,7 +1921,7 @@ function Pill({ enabled, children }: { enabled: boolean; children: ReactNode }) 
 
 interface ImportPreview {
   profile: { name: string; isKids: boolean }
-  counts: { library: number; progress: number; addons: number }
+  counts: { library: number; progress: number; addons: number; collections?: number }
   importableAddons: number
   warnings: string[]
 }

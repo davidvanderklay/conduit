@@ -374,7 +374,11 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           const collections = data.collections
             .filter(({ id }) => !kept.has(id))
             .reduce(putCollection, saved)
-            .slice(0, MAX_COLLECTIONS)
+          if (collections.length > MAX_COLLECTIONS) {
+            throw app.httpErrors.badRequest(
+              `A profile can have at most ${MAX_COLLECTIONS} collections`,
+            )
+          }
           await tx.update(profiles).set({ collections }).where(eq(profiles.id, profileId))
         }
         for (const item of data.library) {

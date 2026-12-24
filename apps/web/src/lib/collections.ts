@@ -6,8 +6,8 @@ import { coreValue, loadCatalog, type CatalogItem } from "./core"
 const COLLECTIONS_ADDON = "conduit.collections"
 export const COLLECTION_TYPE = "collection"
 
-/** Where each source of a collection goes on, or null for one that has ended. */
-export type CollectionCursor = Array<number | null>
+/** The titles each source of a collection has sent so far, or null for one that has ended. */
+export type CollectionCursor = Array<string[] | null>
 
 export function withCollections(
   addons: InstalledAddon[],
@@ -49,12 +49,12 @@ export function collectionFor(
 export async function loadCollection(
   collection: MediaCollection,
   addons: InstalledAddon[],
-  cursor: CollectionCursor = collection.sources.map(() => 0),
+  cursor: CollectionCursor = collection.sources.map(() => []),
 ): Promise<{ items: CatalogItem[]; next?: CollectionCursor }> {
   const pages = await Promise.allSettled(
     collection.sources.map(async (source, index): Promise<CatalogItem[]> => {
-      const skip = cursor[index]
-      if (skip == null) return []
+      const skip = cursor[index]?.length
+      if (skip === undefined) return []
       if (source.kind === "title") {
         const { type, id, name, poster } = source
         return [{ type, id, name, poster }]
@@ -71,14 +71,17 @@ export async function loadCollection(
   const failed = pages.find((page) => page.status === "rejected")
   const sources = pages.map((page) => (page.status === "fulfilled" ? page.value : []))
   if (failed && sources.every((items) => items.length === 0)) throw failed.reason
-  const next = sources.map((items, index) =>
-    items.length > 0 && collection.sources[index]!.kind === "catalog"
-      ? cursor[index]! + items.length
-      : null,
-  )
+  const next = sources.map((items, index) => {
+    const sent = cursor[index]
+    if (!sent || collection.sources[index]!.kind !== "catalog") return null
+    // An add-on without pages sends the same titles again.
+    const known = new Set(sent)
+    const keys = items.map((item) => `${item.type}:${item.id}`)
+    return keys.every((key) => known.has(key)) ? null : [...sent, ...keys]
+  })
   return {
     items: coreValue<CatalogItem[]>({ type: "mergeCollection", sources }),
-    next: next.some((skip) => skip !== null) ? next : undefined,
+    next: next.some((sent) => sent !== null) ? next : undefined,
   }
 }
 

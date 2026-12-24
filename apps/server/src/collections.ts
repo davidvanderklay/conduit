@@ -2,6 +2,7 @@ import type { MediaCollection } from "./db/schema.js"
 
 export const MAX_COLLECTIONS = 50
 const MAX_SOURCES = 200
+const MAX_UNKNOWN_SOURCE_LENGTH = 4096
 
 /** Checks a collection from a client or an import, and drops fields it does not know. */
 export function parseCollection(value: unknown, path = "collection"): MediaCollection {
@@ -10,8 +11,12 @@ export function parseCollection(value: unknown, path = "collection"): MediaColle
   if (collection.sources.length > MAX_SOURCES) {
     throw new Error(`${path}.sources exceeds ${MAX_SOURCES} items`)
   }
+  const id = text(collection.id, `${path}.id`, 64)
+  if (!/^[\w-]+$/.test(id)) {
+    throw new Error(`${path}.id can only have letters, digits, hyphens and underscores`)
+  }
   return {
-    id: text(collection.id, `${path}.id`, 64),
+    id,
     name: text(collection.name, `${path}.name`, 120).trim(),
     sources: collection.sources.map((source, index) =>
       parseSource(source, `${path}.sources[${index}]`),
@@ -43,9 +48,17 @@ export function putCollection(
 
 function parseSource(value: unknown, path: string): MediaCollection["sources"][number] {
   const source = record(value, path)
+  const kind = text(source.kind, `${path}.kind`, 50)
+  if (kind !== "catalog" && kind !== "title") {
+    // From a newer version. Clients skip it, and it has to survive an edit or an import here.
+    if (JSON.stringify(source).length > MAX_UNKNOWN_SOURCE_LENGTH) {
+      throw new Error(`${path} exceeds ${MAX_UNKNOWN_SOURCE_LENGTH} characters`)
+    }
+    return source as MediaCollection["sources"][number]
+  }
   const type = text(source.type, `${path}.type`, 50)
   const id = text(source.id, `${path}.id`, 512)
-  if (source.kind === "catalog") {
+  if (kind === "catalog") {
     return {
       kind: "catalog",
       addon: text(source.addon, `${path}.addon`, 500),
@@ -54,16 +67,13 @@ function parseSource(value: unknown, path: string): MediaCollection["sources"][n
       ...(source.genre == null ? {} : { genre: text(source.genre, `${path}.genre`, 200) }),
     }
   }
-  if (source.kind === "title") {
-    return {
-      kind: "title",
-      type,
-      id,
-      name: text(source.name, `${path}.name`, 500),
-      ...(source.poster == null ? {} : { poster: text(source.poster, `${path}.poster`, 4096) }),
-    }
+  return {
+    kind: "title",
+    type,
+    id,
+    name: text(source.name, `${path}.name`, 500),
+    ...(source.poster == null ? {} : { poster: text(source.poster, `${path}.poster`, 4096) }),
   }
-  throw new Error(`${path}.kind must be catalog or title`)
 }
 
 function record(value: unknown, path: string): Record<string, unknown> {

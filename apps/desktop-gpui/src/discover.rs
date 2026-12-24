@@ -201,10 +201,15 @@ impl Discover {
                         if this.received == 0 {
                             this.items.clear();
                         }
+                        if source.collection(addon, id).is_some() && this.received == 0 {
+                            source.remember(id, &items);
+                        }
                         this.received += items.len();
-                        // An add-on without pages sends the same titles again.
-                        this.more = append(&mut this.items, items)
-                            && (cursor.is_empty() || cursor.iter().any(Option::is_some));
+                        // An add-on without pages sends the same titles again. A
+                        // collection knows which of its sources go on.
+                        let new = append(&mut this.items, items);
+                        let more = cursor.iter().any(Option::is_some);
+                        this.more = more || cursor.is_empty() && new;
                         this.cursor = cursor;
                     }
                     Err(error) => {

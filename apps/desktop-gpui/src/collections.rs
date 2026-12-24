@@ -14,7 +14,7 @@ use conduit_core::{AddonManifest, CatalogDescriptor, CatalogItem, collection::me
 use futures::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 const ADDON: &str = "conduit.collections";
 pub const MEDIA_TYPE: &str = "collection";
@@ -58,9 +58,9 @@ pub enum KnownSource {
     },
 }
 
-/// Where each source of a collection goes on, or `None` for one that has
-/// ended. Empty at the start.
-pub type Cursor = Vec<Option<usize>>;
+/// The titles each source of a collection has sent so far, or `None` for one
+/// that has ended. Empty at the start.
+pub type Cursor = Vec<Option<Vec<library::Key>>>;
 
 impl Source {
     pub fn title(item: &CatalogItem) -> Self {
@@ -199,16 +199,16 @@ impl Catalogs {
     pub async fn page(
         &self,
         collection: &Collection,
-        cursor: &[Option<usize>],
+        cursor: &Cursor,
     ) -> Result<(Vec<CatalogItem>, Cursor)> {
         let sources = &collection.sources;
-        let start = vec![Some(0); sources.len()];
+        let start = vec![Some(Vec::new()); sources.len()];
         let cursor = if cursor.is_empty() { &start } else { cursor };
-        let pages = sources.iter().zip(cursor).map(async |(source, skip)| {
-            let Some(skip) = *skip else {
+        let pages = sources.iter().zip(cursor).map(async |(source, sent)| {
+            let Some(sent) = sent else {
                 return Ok(Vec::new());
             };
-            source.page(&self.addons, skip).await
+            source.page(&self.addons, sent.len()).await
         });
         let mut failed = None;
         let pages: Vec<_> = join_all(pages)
@@ -223,18 +223,24 @@ impl Catalogs {
             return Err(error);
         }
         let next = pages.iter().zip(sources).zip(cursor);
-        let next = next.map(|((page, source), skip)| {
-            let more = !page.is_empty() && !source.is_title();
-            skip.filter(|_| more).map(|skip| skip + page.len())
+        let next = next.map(|((page, source), sent)| {
+            let sent = sent.as_ref().filter(|_| !source.is_title())?;
+            // An add-on without pages sends the same titles again.
+            let known: HashSet<_> = sent.iter().collect();
+            let keys: Vec<_> = page.iter().map(library::key).collect();
+            let more = keys.iter().any(|key| !known.contains(key));
+            more.then(|| [sent.as_slice(), &keys].concat())
         });
         let next = next.collect();
-        let items = merge_collection(pages, library::key);
-        if *cursor == *start
-            && let Some(addon) = self.addons.last()
-        {
-            answers::remember_catalog(addon, MEDIA_TYPE, &collection.id, &items);
+        Ok((merge_collection(pages, library::key), next))
+    }
+
+    /// Keeps the first page of a collection for the next time it opens. Call
+    /// this only while the collection still has the sources that were loaded.
+    pub fn remember(&self, id: &str, items: &[CatalogItem]) {
+        if let Some(addon) = self.addons.last() {
+            answers::remember_catalog(addon, MEDIA_TYPE, id, items);
         }
-        Ok((items, next))
     }
 }
 
@@ -308,7 +314,7 @@ mod tests {
         };
         let catalogs = Catalogs::new(&[], &profile);
         let collection = catalogs.collection(0, "mine").unwrap();
-        let page = futures::executor::block_on(catalogs.page(collection, &[]));
+        let page = futures::executor::block_on(catalogs.page(collection, &Cursor::new()));
         let (items, next) = page.unwrap();
         assert_eq!(items, [item("a"), item("b")]);
         assert_eq!(next, [None, None, None]);

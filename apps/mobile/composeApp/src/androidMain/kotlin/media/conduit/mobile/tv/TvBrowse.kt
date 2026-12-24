@@ -2,6 +2,7 @@
 
 package media.conduit.mobile.tv
 
+import kotlinx.coroutines.CancellationException
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -214,7 +215,6 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     val pages = remember(addons, selected, genre) { selected?.let { CatalogPages(api, addons, it, genre) } }
     var items by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var hasMore by remember { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
@@ -230,12 +230,16 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
         items = emptyList()
         error = null
         hasMore = true
-        loadingMore = false
+        loading = pages != null
         if (pages == null) return@LaunchedEffect
-        loading = true
-        runCatching { pages.load() }
-            .onSuccess { page -> items = page.distinctBy { "${it.type}:${it.id}" }; hasMore = page.isNotEmpty() }
-            .onFailure { error = it.message ?: "Unable to load this catalog"; hasMore = false }
+        try {
+            items = pages.load()
+            hasMore = pages.hasMore
+        } catch (cause: Exception) {
+            if (cause is CancellationException) throw cause
+            error = cause.message ?: "Unable to load this catalog"
+            hasMore = false
+        }
         loading = false
         gridState.scrollToItem(0)
     }
@@ -305,17 +309,15 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                 if (hasMore) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         LaunchedEffect(items.size, pages) {
-                            if (loadingMore || pages == null) return@LaunchedEffect
-                            loadingMore = true
-                            runCatching { pages.load(items.size) }
-                                .onSuccess { page ->
-                                    val known = items.mapTo(mutableSetOf()) { "${it.type}:${it.id}" }
-                                    val next = page.filter { known.add("${it.type}:${it.id}") }
-                                    items = items + next
-                                    hasMore = page.isNotEmpty() && next.isNotEmpty()
-                                }
-                                .onFailure { hasMore = false }
-                            loadingMore = false
+                            if (pages == null) return@LaunchedEffect
+                            try {
+                                items = items + pages.load()
+                                hasMore = pages.hasMore
+                            } catch (cause: Exception) {
+                                // A search or another catalog took over. This page loads again when the grid is back.
+                                if (cause is CancellationException) throw cause
+                                hasMore = false
+                            }
                         }
                         Text("Loading more…", color = TvColors.Dim, modifier = Modifier.padding(vertical = 12.dp))
                     }

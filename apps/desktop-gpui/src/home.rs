@@ -3,7 +3,7 @@
 use crate::{
     answers,
     api::{Addon, Profile},
-    collections::{self, Catalogs},
+    collections::{self, Catalogs, Cursor},
     continuing::{self, CARD_WIDTH, ContinueCard},
     discover::BrowseTarget,
     focus::{self, Press as _},
@@ -107,7 +107,7 @@ impl Home {
         cx.spawn(async move |this, cx| {
             let result = match catalogs.collection(addon, &id) {
                 Some(collection) => {
-                    let page = catalogs.page(collection, &[]).await;
+                    let page = catalogs.page(collection, &Cursor::new()).await;
                     page.map(|(items, _)| items)
                 }
                 None => answers::catalog(&catalogs.addons[addon], &media_type, &id).await,
@@ -121,6 +121,9 @@ impl Home {
                 }) else {
                     return;
                 };
+                if let (Ok(items), Some(_)) = (&result, catalogs.collection(addon, &id)) {
+                    catalogs.remember(&id, items);
+                }
                 let last = this.rows[index].items.take();
                 let items = result.map(Rc::from).unwrap_or_else(|error| {
                     this.error = Some(format!("A row could not load: {error:#}").into());

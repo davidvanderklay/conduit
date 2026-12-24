@@ -164,6 +164,9 @@ internal fun ProfileTransferScreen(
                             TransferCount(archive.preview.counts.progress.toString(), "History entries", Modifier.weight(1f))
                             TransferCount("${archive.preview.importableAddons} / ${archive.preview.counts.addons}", "Add-ons", Modifier.weight(1f))
                         }
+                        archive.preview.counts.collections?.let {
+                            TransferDetail(if (it == 1) "1 collection" else "$it collections", Modifier.padding(bottom = 20.dp))
+                        }
                         TransferDivider()
                         archive.preview.warnings.forEach {
                             Text(it, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
@@ -188,7 +191,8 @@ internal fun ProfileTransferScreen(
                         }
                         TransferDetail(
                             if (mode == ProfileImportMode.Merge) "Keep existing entries and update matches."
-                            else "Replace this profile's library, history and add-ons. Confirmation required.",
+                            else if (archive.preview.counts.collections == null) "Replace this profile's library, history and add-ons. Confirmation required."
+                            else "Replace this profile's library, history, add-ons and collections. Confirmation required.",
                             Modifier.padding(top = 12.dp),
                         )
                         TransferDetail("Profile name and kids setting also update.", Modifier.padding(top = 12.dp))
@@ -233,7 +237,10 @@ internal fun ProfileTransferScreen(
     if (confirmReplace) AlertDialog(
         onDismissRequest = { confirmReplace = false },
         title = { Text("Replace ${profile.name}?") },
-        text = { Text("The existing library, watch history, and add-ons will be removed and replaced with this file.") },
+        text = {
+            val removed = if (archive?.preview?.counts?.collections == null) "library, watch history, and add-ons" else "library, watch history, add-ons, and collections"
+            Text("The existing $removed will be removed and replaced with this file.")
+        },
         confirmButton = { TextButton(onClick = { confirmReplace = false; applyImport() }) { Text("Replace and import", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
     )
