@@ -8,7 +8,7 @@ import { consumeRateLimit, isRecentSession, toProfileSummary } from "./route-mod
 export const MAX_PIN_FAILURES = 5
 export const PIN_LOCKOUT_MS = 15 * 60_000
 
-/** Proof that a request may change a PIN or whether a profile is for kids. */
+/** Proof that a request may change a PIN or what a profile may see. */
 export interface PinProof {
   /** The profile's own PIN where that is enough, or the household's parental PIN. */
   currentPin?: string
@@ -40,7 +40,7 @@ export async function authorizeProfilePin(
   await authorize(db, user, household.id, pinHashes(profile, household), proof)
 }
 
-/** Changing whether a profile is for kids, or adding one that is not, takes the parental PIN once there is one. */
+/** Changing what a profile may see, or adding one, takes the parental PIN once there is one. */
 export async function authorizeParent(
   db: Database,
   user: SessionUser,

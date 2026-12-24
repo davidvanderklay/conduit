@@ -268,13 +268,31 @@ describe("the parental PIN", () => {
     expect((await patch(adult, { isKids: true })).statusCode).toBe(403)
     expect((await patch(adult, { name: "Ann", isKids: false })).statusCode).toBe(200)
     expect((await create({ name: "New" })).statusCode).toBe(403)
-    expect((await create({ name: "New", isKids: true })).statusCode).toBe(201)
+    expect((await create({ name: "New", isKids: true })).statusCode).toBe(403)
 
     expect((await patch(kids, { isKids: false, currentPin: "2222" })).statusCode).toBe(200)
     // An app that has not heard of that change yet must not get in with any PIN.
     expect((await patch(kids, { isKids: false, currentPin: "0000" })).statusCode).toBe(403)
     expect((await create({ name: "New", currentPin: "2222" })).statusCode).toBe(201)
     expect((await setParentalPin({ pin: null, currentPin: "2222" })).statusCode).toBe(200)
+  })
+
+  it("guards rating limits, and leaves limited profiles open", async () => {
+    expect(await limits()).toEqual({ Adult: null, Kids: 10 })
+    expect((await patch(adult, { ratingLimit: 14 })).statusCode).toBe(200)
+    expect((await patch(kids, { ratingLimit: 6 })).statusCode).toBe(200)
+    expect((await patch(kids, { ratingLimit: 7 })).statusCode).toBe(400)
+    await setParentalPin({ pin: "2222" })
+    expect(await locks()).toEqual({ Adult: null, Kids: null })
+
+    expect((await patch(kids, { ratingLimit: 14 })).statusCode).toBe(403)
+    expect((await patch(kids, { ratingLimit: null })).statusCode).toBe(403)
+    expect((await patch(kids, { name: "Kids", ratingLimit: 6 })).statusCode).toBe(200)
+    expect((await patch(adult, { ratingLimit: null, currentPin: "2222" })).statusCode).toBe(200)
+    expect(await limits()).toEqual({ Adult: null, Kids: 6 })
+    expect(await locks()).toEqual({ Adult: expect.any(String), Kids: null })
+    // Marking it with a limit would open it.
+    expect((await patch(adult, { ratingLimit: 14 })).statusCode).toBe(403)
   })
 
   it("refuses a PIN it can't check, because the app that sent it opens the profile", async () => {
@@ -345,9 +363,19 @@ function create(payload: object) {
 }
 
 async function locks() {
+  return Object.fromEntries((await summaries()).map(({ name, lock }) => [name, lock]))
+}
+
+async function limits() {
+  return Object.fromEntries((await summaries()).map(({ name, ratingLimit }) => [name, ratingLimit]))
+}
+
+async function summaries() {
   const response = await app.inject({ method: "GET", url: "/v1/bootstrap" })
   const { households } = response.json() as {
-    households: Array<{ profiles: Array<{ name: string; lock: string | null }> }>
+    households: Array<{
+      profiles: Array<{ name: string; lock: string | null; ratingLimit: number | null }>
+    }>
   }
-  return Object.fromEntries(households[0]!.profiles.map(({ name, lock }) => [name, lock]))
+  return households[0]!.profiles
 }

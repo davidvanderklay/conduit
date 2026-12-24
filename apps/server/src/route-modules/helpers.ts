@@ -154,17 +154,26 @@ export function toProfileSummary(profile: typeof profiles.$inferSelect, househol
     avatarUrl: profile.avatarUrl,
     homeRows: profile.homeRows,
     collections: profile.collections,
+    ratingLimit: ratingLimit(profile),
     hasPin: profile.pinHash !== null,
     lock: profileLock(profile, household),
   }
 }
 
+/** PG and TV-PG. */
+const KIDS_RATING_LIMIT = 10
+
+/** Null when the profile may see everything. Apps apply it when the server can look ratings up. */
+function ratingLimit(profile: typeof profiles.$inferSelect) {
+  return profile.ratingLimit ?? (profile.isKids ? KIDS_RATING_LIMIT : null)
+}
+
 /**
- * Null when the profile opens without a PIN. A parental PIN also locks every profile that is not a
- * kids profile. The value changes with either PIN, so clients ask again after a change.
+ * Null when the profile opens without a PIN. A parental PIN also locks every profile without a
+ * rating limit. The value changes with either PIN, so clients ask again after a change.
  */
 function profileLock(profile: typeof profiles.$inferSelect, household: HouseholdPin) {
-  if (!profile.pinHash && (profile.isKids || !household.parentalPinHash)) return null
+  if (!profile.pinHash && (ratingLimit(profile) !== null || !household.parentalPinHash)) return null
   return [profile, household]
     .map((row) => ("pinUpdatedAt" in row ? row.pinUpdatedAt : row.parentalPinUpdatedAt))
     .map((changed) => changed?.getTime() ?? 0)

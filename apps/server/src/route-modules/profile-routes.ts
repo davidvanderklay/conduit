@@ -61,6 +61,11 @@ const AddonSourceBody = Type.Optional(
   Type.Union([Type.String({ format: "uuid" }), Type.Null()]),
 )
 
+/** All ages, PG and PG-13, as the oldest age a title may be rated for. */
+const RatingLimitBody = Type.Optional(
+  Type.Union([Type.Literal(6), Type.Literal(10), Type.Literal(14), Type.Null()]),
+)
+
 export function registerProfileRoutes(app: FastifyInstance, context: RouteContext) {
   const { auth, config, db } = context
 
@@ -114,6 +119,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         body: Type.Object({
           name: Type.String({ minLength: 1, maxLength: 80, pattern: "\\S" }),
           isKids: Type.Optional(Type.Boolean()),
+          ratingLimit: RatingLimitBody,
           addonSourceProfileId: AddonSourceBody,
           usesPrimaryAddons: Type.Optional(Type.Boolean()),
           avatarColor: Type.Optional(Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" })),
@@ -131,6 +137,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         PinProof & {
           name: string
           isKids?: boolean
+          ratingLimit?: number | null
           avatarColor?: string
           avatarUrl?: string
           copyAddonsFromProfileId?: string
@@ -145,7 +152,8 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         .limit(1)
       if (!membership) return reply.forbidden()
       const household = await loadHousehold(db, householdId)
-      if (!body.isKids) await authorizeParent(db, user, household, body)
+      // Also for a limited profile, because its limit could be looser than that of whoever adds it.
+      await authorizeParent(db, user, household, body)
 
       const profile = await db.transaction(async (tx) => {
         const [created] = await tx
@@ -154,6 +162,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
             householdId,
             name: body.name.trim(),
             isKids: body.isKids ?? false,
+            ratingLimit: body.ratingLimit,
             avatarColor: body.avatarColor,
             avatarUrl: body.avatarUrl,
           })
@@ -186,6 +195,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           {
             name: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
             isKids: Type.Optional(Type.Boolean()),
+            ratingLimit: RatingLimitBody,
             addonSourceProfileId: AddonSourceBody,
             usesPrimaryAddons: Type.Optional(Type.Boolean()),
             avatarColor: Type.Optional(
@@ -209,6 +219,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
         PinProof & {
           name?: string
           isKids?: boolean
+          ratingLimit?: number | null
           avatarColor?: string | null
           avatarUrl?: string | null
           homeRows?: HomeRowSetting[]
@@ -216,15 +227,17 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
       if (!(await canAccessProfile(db, user.id, profileId))) return reply.forbidden()
       const [existing] = await db.select().from(profiles).where(eq(profiles.id, profileId))
       const household = await loadHousehold(db, existing!.householdId)
-      // Either way changes the lock: the parental PIN leaves kids profiles open.
+      // A stricter limit also takes the PIN: the parental PIN leaves limited profiles open.
       // A PIN is checked even when nothing changes, because the app that sent it opens the profile.
       if (body.currentPin !== undefined && !household.parentalPinHash) {
         return reply.conflict(
           "The parental PIN was removed. Switch profiles or restart the app, then try again.",
         )
       }
-      const changesKids = body.isKids !== undefined && body.isKids !== existing!.isKids
-      if (changesKids || body.currentPin !== undefined) {
+      const changesLimit =
+        (body.isKids !== undefined && body.isKids !== existing!.isKids) ||
+        (body.ratingLimit !== undefined && body.ratingLimit !== existing!.ratingLimit)
+      if (changesLimit || body.currentPin !== undefined) {
         await authorizeParent(db, user, household, body)
       }
 
@@ -237,6 +250,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           .set({
             ...(body.name !== undefined ? { name: body.name.trim() } : {}),
             ...(body.isKids !== undefined ? { isKids: body.isKids } : {}),
+            ...(body.ratingLimit !== undefined ? { ratingLimit: body.ratingLimit } : {}),
             ...(body.avatarColor !== undefined ? { avatarColor: body.avatarColor } : {}),
             ...(body.avatarUrl !== undefined ? { avatarUrl: body.avatarUrl } : {}),
             ...(body.homeRows !== undefined ? { homeRows: body.homeRows } : {}),
