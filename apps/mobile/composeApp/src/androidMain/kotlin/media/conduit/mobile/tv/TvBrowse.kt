@@ -65,9 +65,11 @@ import media.conduit.mobile.RichPosterCard
 import media.conduit.mobile.RichProgressCard
 import media.conduit.mobile.TvShellModel
 import media.conduit.mobile.account.CatalogItem
+import media.conduit.mobile.account.CatalogPages
 import media.conduit.mobile.account.HomeCatalog
 import media.conduit.mobile.account.discoverCatalogs
 import media.conduit.mobile.account.titleKey
+import media.conduit.mobile.account.withCollections
 import media.conduit.mobile.asCatalogItem
 import media.conduit.mobile.completionEpisodeIds
 import media.conduit.mobile.foundation.AppAction
@@ -204,10 +206,12 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     val snapshot = model.sync.snapshot
     val addons = snapshot?.addons.orEmpty()
     val api = model.api
-    val catalogs = remember(addons) { discoverCatalogs(addons) }
+    val collections = model.activeProfile?.collections
+    val catalogs = remember(addons, collections) { discoverCatalogs(addons.withCollections(collections)) }
     val resolved = remember(catalogs, model.discoverSelection) { resolveDiscoverSelection(catalogs, model.discoverSelection) }
     val selected = resolved.catalog
     val genre = resolved.genre
+    val pages = remember(addons, selected, genre) { selected?.let { CatalogPages(api, addons, it, genre) } }
     var items by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
@@ -222,14 +226,14 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
     LaunchedEffect(resolved.selection) {
         if (model.discoverSelection != resolved.selection) model.onDiscoverSelectionChange(resolved.selection)
     }
-    LaunchedEffect(selected, genre) {
+    LaunchedEffect(pages) {
         items = emptyList()
         error = null
         hasMore = true
         loadingMore = false
-        if (selected == null) return@LaunchedEffect
+        if (pages == null) return@LaunchedEffect
         loading = true
-        runCatching { api.loadCatalog(selected, genre) }
+        runCatching { pages.load() }
             .onSuccess { page -> items = page.distinctBy { "${it.type}:${it.id}" }; hasMore = page.isNotEmpty() }
             .onFailure { error = it.message ?: "Unable to load this catalog"; hasMore = false }
         loading = false
@@ -300,10 +304,10 @@ internal fun TvDiscover(model: TvShellModel, memory: TvFocusMemory) {
                 }
                 if (hasMore) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        LaunchedEffect(items.size, selected, genre) {
-                            if (loadingMore) return@LaunchedEffect
+                        LaunchedEffect(items.size, pages) {
+                            if (loadingMore || pages == null) return@LaunchedEffect
                             loadingMore = true
-                            runCatching { api.loadCatalog(selected, genre, items.size) }
+                            runCatching { pages.load(items.size) }
                                 .onSuccess { page ->
                                     val known = items.mapTo(mutableSetOf()) { "${it.type}:${it.id}" }
                                     val next = page.filter { known.add("${it.type}:${it.id}") }

@@ -214,6 +214,7 @@ pub fn media_type_label(media_type: &str) -> String {
     match media_type.trim().to_lowercase().as_str() {
         "movie" => "Movies".to_owned(),
         "series" => "Series".to_owned(),
+        "collection" => "Collections".to_owned(),
         "" => "Catalog".to_owned(),
         other => {
             let mut letters = other.chars();

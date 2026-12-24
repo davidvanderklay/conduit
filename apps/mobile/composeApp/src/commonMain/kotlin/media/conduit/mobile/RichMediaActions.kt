@@ -803,6 +803,10 @@ internal fun MediaActionSheet(
                 onDismiss(); scope.launch { onMutation(ProfileMutation.SetLibrary(active.item, !saved)) }
             }
         }
+        val addToCollection = LocalAddToCollection.current
+        if (addToCollection != null && (active.context == MediaActionContext.Browse || active.context == MediaActionContext.Library)) {
+            ActionRow("Add to collection…", Icons.Rounded.LibraryAdd) { onDismiss(); addToCollection(active.item) }
+        }
         if (active.context == MediaActionContext.History && progress != null) {
             ActionRow("Remove from history", Icons.Rounded.DeleteOutline, destructive = true) { removingHistory = true }
         }

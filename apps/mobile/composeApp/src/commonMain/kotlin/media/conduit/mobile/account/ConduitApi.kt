@@ -79,6 +79,8 @@ data class ProfileSummary(
     val avatarColor: String? = null,
     val avatarUrl: String? = null,
     val homeRows: List<HomeRowSetting> = emptyList(),
+    /** Null on servers without collections. */
+    val collections: List<MediaCollection>? = null,
     /** The profile whose add-ons this one uses, null for its own, or [UNSUPPORTED_ADDON_SOURCE]. */
     val addonSourceProfileId: String? = UNSUPPORTED_ADDON_SOURCE,
 )
@@ -620,6 +622,8 @@ data class DiscoverCatalog(
     val supportsGenre: Boolean,
     val genres: List<String>,
     val genreRequired: Boolean,
+    /** What a collection is made of, or null for an add-on's own catalog. */
+    val sources: List<JsonObject>? = null,
 )
 
 fun discoverCatalogs(addons: List<InstalledAddonSummary>): List<DiscoverCatalog> = addons
@@ -646,6 +650,7 @@ fun discoverCatalogs(addons: List<InstalledAddonSummary>): List<DiscoverCatalog>
                 supportsGenre = genre != null,
                 genres = genre?.get("options")?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
                 genreRequired = genre?.get("isRequired")?.jsonPrimitive?.booleanOrNull == true,
+                sources = addon.collectionSources(catalog),
             )
         }
     }
@@ -959,6 +964,21 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         }
         if (!response.status.isSuccess()) throw ServerRequestException("Home rows update returned HTTP ${response.status.value}", response.status.value)
         return response.body<ProfileResponse>().profile
+    }
+
+    /** Adds a collection, or replaces the one with its id. */
+    suspend fun saveCollection(baseUrl: String, token: String, profileId: String, collection: MediaCollection): ProfileSummary {
+        val response = client.put("$baseUrl/v1/profiles/$profileId/collections/${collection.id.encodeURLPathPart()}") {
+            bearerAuth(token); contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("name", collection.name); put("sources", JsonArray(collection.sources)) })
+        }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Collection change")
+        return response.body<ProfileResponse>().profile
+    }
+
+    suspend fun deleteCollection(baseUrl: String, token: String, profileId: String, id: String) {
+        val response = client.delete("$baseUrl/v1/profiles/$profileId/collections/${id.encodeURLPathPart()}") { bearerAuth(token) }
+        if (!response.status.isSuccess()) throw serverMessage(response, "Collection change")
     }
 
     suspend fun profileTransferWebUrl(baseUrl: String): String? {
@@ -1368,7 +1388,7 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             }
         }
         emitRows()
-        rows.map { row -> flow { emit(row.key to runCatching { loadHomeCatalog(row) }) } }
+        rows.map { row -> flow { emit(row.key to runCatching { loadHomeCatalog(row, addons) }) } }
             .merge()
             .collect { (key, answer) ->
                 answers[key] = answer
@@ -1376,21 +1396,16 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             }
     }.flowOn(Dispatchers.Default)
 
-    private suspend fun loadHomeCatalog(row: HomeRow): HomeCatalog {
+    private suspend fun loadHomeCatalog(row: HomeRow, addons: List<InstalledAddonSummary>): HomeCatalog {
+        fun catalog(items: List<CatalogItem>) = HomeCatalog(row.key, row.title, items, row.addonId, row.type, row.catalogId)
+        row.sources?.let { return catalog(loadCollection(addons, it).items) }
         val manifestUrl = row.manifestUrl.substringBefore('?').substringBefore('#')
         val base = manifestUrl.substringBeforeLast('/', manifestUrl).trimEnd('/')
         val response = client.get("$base/catalog/${row.type.encodeURLPathPart()}/${row.catalogId.encodeURLPathPart()}.json")
         if (!response.status.isSuccess()) {
             throw ServerRequestException("${row.title} returned HTTP ${response.status.value}")
         }
-        return HomeCatalog(
-            key = row.key,
-            title = row.title,
-            items = response.decodeAddonBody<CatalogResponse>().metas,
-            addonId = row.addonId,
-            type = row.type,
-            catalogId = row.catalogId,
-        )
+        return catalog(response.decodeAddonBody<CatalogResponse>().metas)
     }
 
     suspend fun loadMeta(
@@ -1521,14 +1536,16 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         catalog: DiscoverCatalog,
         genre: String? = null,
         skip: Int = 0,
-    ): List<CatalogItem> {
+    ): List<CatalogItem> = loadCatalog(catalog.manifestUrl, catalog.type, catalog.id, catalog.name, genre, skip)
+
+    internal suspend fun loadCatalog(manifestUrl: String, type: String, id: String, name: String, genre: String?, skip: Int): List<CatalogItem> {
         val extras = buildList {
             genre?.let { add("genre" to it) }
             if (skip > 0) add("skip" to skip.toString())
         }
-        val response = client.get(resourceUrl(catalog.manifestUrl, "catalog", catalog.type, catalog.id, extras))
+        val response = client.get(resourceUrl(manifestUrl, "catalog", type, id, extras))
         if (!response.status.isSuccess()) {
-            throw ServerRequestException("${catalog.name} returned HTTP ${response.status.value}", response.status.value)
+            throw ServerRequestException("$name returned HTTP ${response.status.value}", response.status.value)
         }
         return response.decodeAddonBody<CatalogResponse>().metas
     }

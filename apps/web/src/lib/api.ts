@@ -13,6 +13,8 @@ export interface Profile {
   avatarColor?: string | null
   avatarUrl?: string | null
   homeRows?: HomeRowSetting[]
+  /** Missing on servers from before collections. */
+  collections?: MediaCollection[]
 }
 
 /** A profile's saved choice for one home catalog row. Array order is display order. */
@@ -21,6 +23,17 @@ export interface HomeRowSetting {
   enabled: boolean
   title?: string
 }
+
+/** A named list a profile puts together. Sources are add-on catalogs and single titles. */
+export interface MediaCollection {
+  id: string
+  name: string
+  sources: CollectionSource[]
+}
+
+export type CollectionSource =
+  | { kind: "catalog"; addon: string; type: string; id: string; genre?: string }
+  | { kind: "title"; type: string; id: string; name: string; poster?: string }
 
 export interface Household {
   id: string

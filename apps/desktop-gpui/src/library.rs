@@ -113,6 +113,11 @@ impl Library {
         cx.notify();
     }
 
+    /// Whether the server keeps collections.
+    pub fn has_collections(&self) -> bool {
+        self.profile.collections.is_some()
+    }
+
     pub fn items(&self) -> Option<&[LibraryItem]> {
         self.items.as_deref()
     }

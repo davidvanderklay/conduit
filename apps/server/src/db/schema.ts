@@ -197,6 +197,16 @@ export interface HomeRowSetting {
   title?: string
 }
 
+/** A named list a profile puts together. Sources are add-on catalogs and single titles. */
+export interface MediaCollection {
+  id: string
+  name: string
+  sources: Array<
+    | { kind: "catalog"; addon: string; type: string; id: string; genre?: string }
+    | { kind: "title"; type: string; id: string; name: string; poster?: string }
+  >
+}
+
 export const profiles = pgTable(
   "profile",
   {
@@ -216,6 +226,7 @@ export const profiles = pgTable(
     avatarColor: text("avatar_color"),
     avatarUrl: text("avatar_url"),
     homeRows: jsonb("home_rows").$type<HomeRowSetting[]>().notNull().default([]),
+    collections: jsonb("collections").$type<MediaCollection[]>().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

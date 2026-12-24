@@ -50,6 +50,7 @@ import {
   type IntegrationProviderId,
   type IntegrationStatus,
 } from "../lib/integrations"
+import { withCollections } from "../lib/collections"
 import { arrangeHomeRows, homeRowSettings, type HomeRow } from "../lib/home-rows"
 import { playbackLanguages } from "../lib/languages"
 import { isAccent, readPreferences, writePreferences, type DevicePreferences } from "../lib/preferences"
@@ -60,6 +61,7 @@ import { Input } from "./ui/input"
 import type { AppSection } from "./app-sidebar"
 import { MigrateSettings } from "./migrate-settings"
 import { AddonSourceRow } from "./addon-source"
+import { CollectionsSettings } from "./collections-settings"
 import { addonSource, newProfileAddonFields, type AddonChoice } from "../lib/addon-sharing"
 import { PROFILE_COLORS, ProfileAvatar, ProfileColorPicker, avatarGradient } from "./profile-switcher"
 import { PageHeader, pageClassName } from "./ui/page"
@@ -869,7 +871,17 @@ function ContentSettings({
           <ChevronRight className="text-zinc-500" size={17} />
         </button>
       </Section>
-      {addons && <HomeRowsSettings key={profile.id} profile={profile} addons={addons} />}
+      {addons && profile.collections && (
+        <CollectionsSettings key={`collections:${profile.id}`} profile={profile} addons={addons} />
+      )}
+      {addons && (
+        // A new or deleted collection is a row that appears or goes.
+        <HomeRowsSettings
+          key={`${profile.id}:${JSON.stringify(profile.collections?.map(({ id, name }) => [id, name]))}`}
+          profile={profile}
+          addons={withCollections(addons, profile.collections)}
+        />
+      )}
     </div>
   )
 }

@@ -82,6 +82,7 @@ internal fun HomeScreen(
     sync: ProfileSyncState,
     api: ConduitApi,
     homeRows: List<HomeRowSetting>,
+    collections: List<MediaCollection>?,
     onSelect: (CatalogItem, String?) -> Unit,
     onSelectContinueWatching: (CatalogItem, String?) -> Unit,
     onSelectContinueWatchingDetails: (CatalogItem) -> Unit,
@@ -102,8 +103,9 @@ internal fun HomeScreen(
 
     var reloads by remember { mutableIntStateOf(0) }
     // A key change cancels the previous load, so an older, slower load never replaces newer rows.
-    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, reloads) {
-        cache.load(api, sync.snapshot?.addons ?: return@LaunchedEffect, homeRows)
+    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, collections, reloads) {
+        val addons = sync.snapshot?.addons ?: return@LaunchedEffect
+        cache.load(api, addons.withCollections(collections), homeRows)
     }
 
     val continueWatching = rememberVisibleContinueWatching(sync.snapshot, metadataCache, active, sync.offline, cache)

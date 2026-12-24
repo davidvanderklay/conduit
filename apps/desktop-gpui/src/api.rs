@@ -5,6 +5,7 @@
 //! GPUI tasks.
 
 use crate::{
+    collections::Collection,
     library,
     meta::{Meta, normalize_meta},
     party::{Joined, Media, Summary, Ticket},
@@ -141,6 +142,8 @@ pub struct Profile {
     pub avatar_url: Option<String>,
     #[serde(default)]
     pub home_rows: Vec<HomeRowSetting>,
+    /// `None` on servers without collections.
+    pub collections: Option<Vec<Collection>>,
 }
 
 /// Tells `null` from a missing value.
@@ -625,6 +628,33 @@ impl Api {
             .await
     }
 
+    /// Adds a collection, or replaces the one with its id. Returns all of them.
+    pub async fn save_collection(
+        &self,
+        profile: &str,
+        collection: &Collection,
+    ) -> Result<Vec<Collection>> {
+        let request = self
+            .request(Method::PUT, &collection_path(profile, &collection.id))
+            .json(&json!({ "name": collection.name, "sources": collection.sources }));
+        self.change_collections(request).await
+    }
+
+    /// Returns the ones that are left.
+    pub async fn delete_collection(&self, profile: &str, id: &str) -> Result<Vec<Collection>> {
+        let request = self.request(Method::DELETE, &collection_path(profile, id));
+        self.change_collections(request).await
+    }
+
+    async fn change_collections(&self, request: RequestBuilder) -> Result<Vec<Collection>> {
+        #[derive(Deserialize)]
+        struct Changed {
+            profile: Profile,
+        }
+        let changed: Changed = self.receive(request).await?;
+        Ok(changed.profile.collections.unwrap_or_default())
+    }
+
     pub async fn sign_in_methods(&self) -> Result<SignInMethods> {
         self.get("/v1/auth/methods".into()).await
     }
@@ -1031,6 +1061,10 @@ impl Api {
 fn library_path(profile: &str, item: &CatalogItem) -> String {
     let (kind, id) = (path_segment(&item.media_type), path_segment(&item.id));
     format!("/v1/profiles/{profile}/library/{kind}/{id}")
+}
+
+fn collection_path(profile: &str, id: &str) -> String {
+    format!("/v1/profiles/{profile}/collections/{}", path_segment(id))
 }
 
 fn path_segment(text: &str) -> String {

@@ -3,6 +3,7 @@
 use crate::{
     answers,
     api::{Addon, Profile},
+    collections::{self, Catalogs},
     continuing::{self, CARD_WIDTH, ContinueCard},
     discover::BrowseTarget,
     focus::{self, Press as _},
@@ -24,12 +25,12 @@ use gpui::{
     ListAlignment, ListState, Render, ScrollHandle, SharedString, Stateful, Task, Window, div,
     list, prelude::*, relative,
 };
-use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 const SAVE_PAUSE: Duration = Duration::from_secs(2);
 
 pub struct Home {
-    addons: Arc<[Addon]>,
+    catalogs: Catalogs,
     library: Entity<Library>,
     posters: Entity<Posters>,
     rows: Vec<Row>,
@@ -55,6 +56,16 @@ struct Row {
     scroll: ScrollHandle,
 }
 
+impl Row {
+    fn is(&self, addon: usize, media_type: &str, id: &str) -> bool {
+        self.addon == addon && self.media_type == media_type && self.catalog_id == id
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.is(other.addon, &other.media_type, &other.catalog_id)
+    }
+}
+
 impl EventEmitter<BrowseTarget> for Home {}
 
 impl Home {
@@ -67,11 +78,11 @@ impl Home {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |this, _, cx| this.update_continue_cards(cx))
             .detach();
-        let addons = library.read(cx).addons();
-        let rows = home_rows(profile, &addons);
+        let catalogs = Catalogs::new(&library.read(cx).addons(), profile);
+        let rows = home_rows(profile, &catalogs.addons);
         let list = ListState::new(rows.len() + 1, ListAlignment::Top, px(400.)).measure_all();
         let mut home = Self {
-            addons,
+            catalogs,
             library,
             posters,
             rows,
@@ -82,32 +93,73 @@ impl Home {
             error: None,
             saving: Task::ready(()),
         };
-        home.load_rows(cx);
+        for index in 0..home.rows.len() {
+            home.load_row(index, cx);
+        }
         home.update_continue_cards(cx);
         home
     }
 
-    fn load_rows(&mut self, cx: &mut Context<Self>) {
-        for (index, row) in self.rows.iter().enumerate() {
-            let addons = self.addons.clone();
-            let (addon, media_type, id) =
-                (row.addon, row.media_type.clone(), row.catalog_id.clone());
-            cx.spawn(async move |this, cx| {
-                let result = answers::catalog(&addons[addon], &media_type, &id).await;
-                let _ = this.update(cx, |this, cx| {
-                    let last = this.rows[index].items.take();
-                    let items = result.map(Rc::from).unwrap_or_else(|error| {
-                        this.error = Some(format!("A row could not load: {error:#}").into());
-                        last.unwrap_or_default()
-                    });
-                    this.rows[index].items = Some(items);
-                    this.save(cx);
-                    this.list.remeasure_items(index + 1..index + 2);
-                    cx.notify();
+    fn load_row(&self, index: usize, cx: &mut Context<Self>) {
+        let catalogs = self.catalogs.clone();
+        let row = &self.rows[index];
+        let (addon, media_type, id) = (row.addon, row.media_type.clone(), row.catalog_id.clone());
+        cx.spawn(async move |this, cx| {
+            let result = match catalogs.collection(addon, &id) {
+                Some(collection) => {
+                    let page = catalogs.page(collection, &[]).await;
+                    page.map(|(items, _)| items)
+                }
+                None => answers::catalog(&catalogs.addons[addon], &media_type, &id).await,
+            };
+            let _ = this.update(cx, |this, cx| {
+                let mut rows = this.rows.iter();
+                let place = rows.position(|row| row.is(addon, &media_type, &id));
+                // The collection may have changed since.
+                let Some(index) = place.filter(|_| {
+                    catalogs.collection(addon, &id) == this.catalogs.collection(addon, &id)
+                }) else {
+                    return;
+                };
+                let last = this.rows[index].items.take();
+                let items = result.map(Rc::from).unwrap_or_else(|error| {
+                    this.error = Some(format!("A row could not load: {error:#}").into());
+                    last.unwrap_or_default()
                 });
-            })
-            .detach();
+                this.rows[index].items = Some(items);
+                this.save(cx);
+                this.list.remeasure_items(index + 1..index + 2);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Takes over changed collections. The other rows stay as they are.
+    pub fn set_collections(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        let catalogs = Catalogs::new(&self.library.read(cx).addons(), profile);
+        let old = std::mem::replace(&mut self.catalogs, catalogs);
+        let before = std::mem::take(&mut self.rows);
+        self.rows = home_rows(profile, &self.catalogs.addons);
+        let mut top = self.list.logical_scroll_top();
+        let first = top.item_ix.checked_sub(1).and_then(|row| before.get(row));
+        let first = first.and_then(|first| self.rows.iter().position(|row| row.same(first)));
+        self.list.reset(self.rows.len() + 1);
+        top.item_ix = first.map_or(0, |row| row + 1);
+        self.list.scroll_to(top);
+        for index in 0..self.rows.len() {
+            let row = &mut self.rows[index];
+            let last = before.iter().find(|last| last.same(row));
+            if let Some(last) = last {
+                row.items = last.items.clone();
+                row.scroll = last.scroll.clone();
+            }
+            let collection = self.catalogs.collection(row.addon, &row.catalog_id);
+            if last.is_none() || collection != old.collection(row.addon, &row.catalog_id) {
+                self.load_row(index, cx);
+            }
         }
+        cx.notify();
     }
 
     fn update_continue_cards(&mut self, cx: &mut Context<Self>) {
@@ -129,7 +181,7 @@ impl Home {
         let titles =
             watched.map(|entry| (entry.core.media_type.clone(), entry.core.media_id.clone()));
         let titles: Vec<_> = titles.collect();
-        let addons = self.addons.clone();
+        let addons = self.catalogs.addons.clone();
         let pause = cx.background_executor().timer(SAVE_PAUSE);
         self.saving = cx.background_spawn(async move {
             pause.await;
@@ -288,9 +340,16 @@ pub fn home_sources<'a>(addons: &'a [Addon], saved: &[HomeRowSetting]) -> Vec<Ho
                 .name
                 .clone()
                 .unwrap_or_else(|| format!("{} · {}", addon.manifest.name, catalog.id));
+            let is_collection = catalog.media_type == collections::MEDIA_TYPE;
             catalogs.push(HomeCatalog {
                 key: key.clone(),
-                title: catalog_title(&name, &catalog.media_type),
+                title: if is_collection {
+                    name
+                } else {
+                    catalog_title(&name, &catalog.media_type)
+                },
+                // New collections start at the top of Home.
+                pinned: is_collection,
                 extra: Default::default(),
             });
             sources.insert(key, (index, catalog));

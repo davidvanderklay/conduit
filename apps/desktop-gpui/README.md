@@ -173,6 +173,7 @@ twice today, once in TypeScript and once in Kotlin.
 |---|---|---|---|
 | Continue Watching labels and order | `continue-watching.ts` | `ContinueWatching.kt` | reduced |
 | Home rows and catalog titles | `home-rows.ts`, `catalog-title.ts` | `HomeRows.kt`, `CatalogTitle.kt` | full |
+| Collections | `collections.ts` | `Collections.kt` | full |
 | Saving progress | `progress.ts` | `PlaybackProgressOutbox.kt`, `IncrementalProgressRepository.kt` | reduced, no offline outbox |
 | Resuming the saved source, and the source tried when it fails | `stream-selection.ts` | `PlaybackResume.kt` | full |
 | Switching sources while watching | not there | `PlaybackSession.kt` | full, a clip that ends before the current position counts as failed |

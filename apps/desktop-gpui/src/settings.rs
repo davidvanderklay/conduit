@@ -2,6 +2,7 @@
 //! Settings that would do nothing in this app are left out.
 
 mod account;
+mod collections;
 mod data;
 mod home_rows;
 mod integrations;
@@ -10,6 +11,7 @@ mod profile;
 
 use crate::{
     api::{Accounts, Addon, Api, Profile},
+    collections::Collection,
     focus::Press as _,
     input::{Kind, TextField},
     page::{self, PADDING, card, section},
@@ -24,6 +26,7 @@ use crate::{
     zoom::{px, units},
 };
 use account::AccountSettings;
+use collections::Collections;
 use conduit_core::{home::HomeRowSetting, language::playback_languages};
 use data::DataSettings;
 use gpui::{
@@ -60,6 +63,8 @@ pub enum SettingsEvent {
     Open(String),
     /// The open profile's rows on Home changed.
     HomeRows(Vec<HomeRowSetting>),
+    /// The open profile's collections changed.
+    Collections(Vec<Collection>),
     AddOns,
     Updates,
     /// Shows this page now. The next visit starts there.
@@ -127,7 +132,7 @@ const ENTRIES: [Entry; 10] = [
         group: "General",
         title: "Content & discovery",
         description: "Add-ons, catalogs, and search",
-        keywords: "sources stremio home rows catalogs order rename hide",
+        keywords: "sources stremio home rows catalogs collections order rename hide",
         icon: "puzzle",
     },
     Entry {
@@ -199,7 +204,8 @@ impl Entry {
 enum Content {
     Profile(Entity<ProfileSettings>),
     Account(Entity<AccountSettings>),
-    HomeRows(Entity<HomeRows>),
+    /// Servers without collections only have the rows on Home.
+    Discovery(Option<Entity<Collections>>, Entity<HomeRows>),
     Integrations(Entity<Integrations>),
     Data(Entity<DataSettings>),
     Plain,
@@ -275,8 +281,12 @@ impl SettingsPage {
             Page::Account => Content::Account(cx.new(|cx| AccountSettings::new(api, this, cx))),
             Page::Content => {
                 let (profile, addons) = (self.profile.clone(), self.addons.clone());
+                let collections = profile.collections.clone().map(|collections| {
+                    let (api, page, profile) = (api.clone(), this.clone(), profile.id.clone());
+                    cx.new(|_| Collections::new(api, page, profile, collections, &addons))
+                });
                 let rows = cx.new(|cx| HomeRows::new(api, this, profile, &addons, window, cx));
-                Content::HomeRows(rows)
+                Content::Discovery(collections, rows)
             }
             Page::Integrations => {
                 let profile = self.profile.id.clone();
@@ -304,6 +314,21 @@ impl SettingsPage {
     fn home_rows_changed(&mut self, rows: Vec<HomeRowSetting>, cx: &mut Context<Self>) {
         Arc::make_mut(&mut self.profile).home_rows = rows.clone();
         cx.emit(SettingsEvent::HomeRows(rows));
+    }
+
+    fn collections_changed(
+        &mut self,
+        collections: Vec<Collection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        Arc::make_mut(&mut self.profile).collections = Some(collections.clone());
+        if let Content::Discovery(_, rows) = &self.content {
+            rows.update(cx, |rows, cx| {
+                rows.set_collections(collections.clone(), window, cx);
+            });
+        }
+        cx.emit(SettingsEvent::Collections(collections));
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
@@ -497,7 +522,13 @@ impl SettingsPage {
         div().flex().flex_none().gap(px(12.)).children(swatches)
     }
 
-    fn content(&self, rows: &Entity<HomeRows>, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn discovery(
+        &self,
+        collections: &Option<Entity<Collections>>,
+        rows: &Entity<HomeRows>,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let addons = info_row(
             "puzzle",
             "Add-ons",
@@ -510,7 +541,9 @@ impl SettingsPage {
         .on_press(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::AddOns)))
         .child(icon("chevron-right", px(17.)).text_color(theme::zinc_500()));
         let sources = titled("Sources", [addons]);
-        columns(wide, sources, div().child(rows.clone()))
+        let collections = collections.clone().map(|own| div().mb(px(GAP)).child(own));
+        let rows = div().children(collections).child(rows.clone());
+        columns(wide, sources, rows)
     }
 
     fn playback(&self, now: &Preferences, wide: bool, cx: &mut Context<Self>) -> Div {
@@ -1006,7 +1039,9 @@ impl Render for SettingsPage {
         let content = match (&self.content, self.page) {
             (Content::Profile(profile), _) => div().child(profile.clone()),
             (Content::Account(account), _) => div().child(account.clone()),
-            (Content::HomeRows(rows), _) => self.content(rows, wide, cx),
+            (Content::Discovery(collections, rows), _) => {
+                self.discovery(collections, rows, wide, cx)
+            }
             (Content::Integrations(integrations), _) => div().child(integrations.clone()),
             (Content::Data(data), _) => div().child(data.clone()),
             (_, Page::Playback) => self.playback(&preferences, wide, cx),

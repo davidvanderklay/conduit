@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bookmark, Check, Info } from "lucide-react"
+import { useAddToCollectionAction } from "./add-to-collection"
 import type { InstalledAddon } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
 import { useLibraryToggle } from "../lib/library"
@@ -27,6 +28,7 @@ export function BrowsePosterMenu({
   const progress = usePosterProgress(item)
   const library = useLibraryToggle(profileId, item)
   const queue = useQueueControls(profileId)
+  const addToCollection = useAddToCollectionAction(item)
   const metadata = useQuery({
     queryKey: ["poster-status-meta", item.type, item.id, addons.map((addon) => addon.id)],
     enabled: item.type === "series" && progress.length > 0,
@@ -75,6 +77,7 @@ export function BrowsePosterMenu({
           onSelect: () => library.toggle(),
           disabled: library.loading,
         },
+        ...addToCollection,
         ...queueMenuActions(queue, queueItemFor(item)),
         { label: "Details", icon: <Info size={16} />, onSelect },
       ]}

@@ -29,6 +29,7 @@ import {
   posterCoverClass,
   posterTitleClass,
 } from "./lib/poster-layout"
+import { collectionFor, loadCollection, withCollections } from "./lib/collections"
 import { arrangeHomeRows, type HomeRow } from "./lib/home-rows"
 import { ProfileSwitcher } from "./components/profile-switcher"
 import { Button } from "./components/ui/button"
@@ -56,6 +57,7 @@ import {
 import { DiscoverView, type DiscoverSelection } from "./components/discover-view"
 import { VirtualVerticalList } from "./components/virtual-vertical-list"
 import { FullscreenToggle } from "./components/fullscreen-toggle"
+import { AddToCollectionProvider } from "./components/add-to-collection"
 import { BrowsePosterMenu } from "./components/browse-poster-menu"
 import { QueueDrawer, QueueIcon, QueueNotice } from "./components/queue"
 import { useQueueControls } from "./lib/use-queue"
@@ -1289,6 +1291,7 @@ function ProfileApp({
 
   return (
     <PosterWatchStatusProvider profileId={profile.id}>
+      <AddToCollectionProvider profile={profile}>
       {!searchInput && section === "home" && (
         <MediaHome
           accountId={accountId}
@@ -1313,6 +1316,7 @@ function ProfileApp({
         <DiscoverView
           profileId={profile.id}
           addons={addons.data?.addons ?? []}
+          collections={profile.collections}
           selection={discoverSelection}
           onChange={onDiscoverSelection}
           onSelect={(item) => setSelection({ item })}
@@ -1408,6 +1412,7 @@ function ProfileApp({
       {!(watchPartyItem ?? selection) && (
         <QueueNotice className="fixed bottom-24 left-1/2 -translate-x-1/2 md:bottom-6" />
       )}
+      </AddToCollectionProvider>
     </PosterWatchStatusProvider>
   )
 }
@@ -1472,21 +1477,40 @@ function MediaHome({
   const continueWatching = useProgressList(profile.id, "continue", 50)
   const watchedProgress = useProgressList(profile.id, "status", 1000)
   const rows = useMemo(
-    () => arrangeHomeRows(addons, profile.homeRows).filter((row) => row.enabled),
-    [addons, profile.homeRows],
+    () =>
+      arrangeHomeRows(withCollections(addons, profile.collections), profile.homeRows).filter(
+        (row) => row.enabled,
+      ),
+    [addons, profile.collections, profile.homeRows],
   )
   // Keyed by source, not order or title, so rearranging rows reuses the loaded catalogs.
   // Showing or hiding a row keeps the current shelves up while the set reloads.
   const catalogs = useQuery({
-    queryKey: ["catalogs", profile.id, rows.map((row) => `${row.addonId}:${row.key}`).sort()],
+    queryKey: [
+      "catalogs",
+      profile.id,
+      rows
+        .map((row) => {
+          const collection = collectionFor(row.addonId, row.catalogId, profile.collections)
+          return `${row.addonId}:${row.key}${collection ? JSON.stringify(collection.sources) : ""}`
+        })
+        .sort(),
+      // A collection shows titles of add-ons whose own rows may be hidden.
+      addons.filter((addon) => addon.enabled).map((addon) => addon.id),
+    ],
     enabled: rows.length > 0,
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const results = await Promise.allSettled(
-        rows.map(async (row) => ({
-          key: row.key,
-          items: await loadCatalog(row.manifestUrl, row.type, row.catalogId),
-        })),
+        rows.map(async (row) => {
+          const collection = collectionFor(row.addonId, row.catalogId, profile.collections)
+          return {
+            key: row.key,
+            items: collection
+              ? (await loadCollection(collection, addons)).items
+              : await loadCatalog(row.manifestUrl, row.type, row.catalogId),
+          }
+        }),
       )
       return {
         items: new Map(

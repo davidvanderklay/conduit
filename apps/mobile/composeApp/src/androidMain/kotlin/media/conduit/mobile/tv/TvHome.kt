@@ -64,6 +64,7 @@ import media.conduit.mobile.account.CatalogItem
 import media.conduit.mobile.account.MetaItem
 import media.conduit.mobile.account.mediaTypeLabel
 import media.conduit.mobile.account.titleKey
+import media.conduit.mobile.account.withCollections
 import media.conduit.mobile.FadingArtwork
 import media.conduit.mobile.focusRing
 import media.conduit.mobile.latestProgress
@@ -107,10 +108,12 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     }
 
     val homeRows = model.activeProfile?.homeRows.orEmpty()
+    val collections = model.activeProfile?.collections
     var reloads by remember { mutableIntStateOf(0) }
     // A key change cancels the previous load, so an older, slower load never replaces newer rows.
-    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, reloads) {
-        cache.load(model.api, sync.snapshot?.addons ?: return@LaunchedEffect, homeRows)
+    LaunchedEffect(sync.snapshot?.profileId, sync.snapshot?.addons, homeRows, collections, reloads) {
+        val addons = sync.snapshot?.addons ?: return@LaunchedEffect
+        cache.load(model.api, addons.withCollections(collections), homeRows)
     }
 
     val loadedContinueWatching =

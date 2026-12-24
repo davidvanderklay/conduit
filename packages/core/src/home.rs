@@ -7,6 +7,9 @@ use std::collections::HashMap;
 pub struct HomeCatalog {
     pub key: String,
     pub title: String,
+    /// Starts at the top of Home instead of the end, as collections do.
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -33,8 +36,9 @@ pub struct HomeRow {
 }
 
 /// Applies a profile's saved order, titles, and visibility to the offered catalogs.
-/// Catalogs without a saved setting follow the saved ones in add-on order and
-/// start enabled. Settings for catalogs that are no longer offered are ignored.
+/// Catalogs without a saved setting follow the saved ones in add-on order, or
+/// come before them when pinned, and start enabled. Settings for catalogs that
+/// are no longer offered are ignored.
 pub fn arrange_home_rows(catalogs: Vec<HomeCatalog>, settings: &[HomeRowSetting]) -> Vec<HomeRow> {
     let mut saved = HashMap::new();
     for (position, setting) in settings.iter().enumerate() {
@@ -52,6 +56,11 @@ pub fn arrange_home_rows(catalogs: Vec<HomeCatalog>, settings: &[HomeRowSetting]
                 .filter(|title| !title.is_empty())
                 .unwrap_or(&catalog.title)
                 .to_owned();
+            let place = match setting {
+                Some((position, _)) => position + 1,
+                None if catalog.pinned => 0,
+                None => usize::MAX,
+            };
             let row = HomeRow {
                 title,
                 enabled: setting.is_none_or(|(_, setting)| setting.enabled),
@@ -59,7 +68,7 @@ pub fn arrange_home_rows(catalogs: Vec<HomeCatalog>, settings: &[HomeRowSetting]
                 default_title: catalog.title,
                 extra: catalog.extra,
             };
-            (setting.map_or(usize::MAX, |(position, _)| position), row)
+            (place, row)
         })
         .collect();
     rows.sort_by_key(|(position, _)| *position);
@@ -74,6 +83,7 @@ mod tests {
         HomeCatalog {
             key: key.into(),
             title: key.to_uppercase(),
+            pinned: false,
             extra: Map::new(),
         }
     }
@@ -111,6 +121,20 @@ mod tests {
             ]
         );
         assert_eq!(rows[0].default_title, "C");
+    }
+
+    #[test]
+    fn pinned_rows_start_at_the_top_until_they_are_moved() {
+        let pinned = |key| HomeCatalog {
+            pinned: true,
+            ..catalog(key)
+        };
+        let rows = arrange_home_rows(
+            vec![catalog("a"), catalog("b"), pinned("mine"), pinned("moved")],
+            &[setting("b", true, None), setting("moved", true, None)],
+        );
+        let keys: Vec<_> = rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["mine", "b", "moved", "a"]);
     }
 
     #[test]

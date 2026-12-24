@@ -2,7 +2,8 @@
 
 use crate::{
     answers,
-    api::Addon,
+    api::Profile,
+    collections::{self, Catalogs, Cursor},
     library::{self, Library},
     meta::media_type_label,
     page::{self, PADDING},
@@ -17,7 +18,7 @@ use gpui::{
     Context, Entity, IntoElement, Render, ScrollHandle, SharedString, Task, Window, div, point,
     prelude::*,
 };
-use std::{collections::HashSet, sync::Arc};
+use std::collections::HashSet;
 
 /// More titles are fetched this far before the end.
 const AHEAD: f32 = 600.;
@@ -42,7 +43,7 @@ pub enum BrowseTarget {
 }
 
 pub struct Discover {
-    addons: Arc<[Addon]>,
+    source: Catalogs,
     posters: Entity<Posters>,
     /// The catalogs to choose from, each with its add-on.
     catalogs: Vec<(usize, CatalogDescriptor)>,
@@ -52,6 +53,8 @@ pub struct Discover {
     items: Vec<CatalogItem>,
     /// How many titles the add-on sent, which is where the next page starts.
     received: usize,
+    /// The same for a collection.
+    cursor: Cursor,
     /// The catalog may have more.
     more: bool,
     /// Replacing it cancels the previous request.
@@ -62,29 +65,22 @@ pub struct Discover {
 
 impl Discover {
     pub fn new(
+        profile: &Profile,
         library: &Entity<Library>,
         posters: Entity<Posters>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&posters, |_, _, cx| cx.notify()).detach();
-        let addons = library.read(cx).addons();
-        let catalogs = addons
-            .iter()
-            .enumerate()
-            .flat_map(|(index, addon)| {
-                let catalogs = addon.manifest.catalogs.iter();
-                let catalogs = catalogs.filter(|catalog| is_browsable(catalog));
-                catalogs.map(move |catalog| (index, catalog.clone()))
-            })
-            .collect();
+        let source = Catalogs::new(&library.read(cx).addons(), profile);
         let mut discover = Self {
-            addons,
+            catalogs: browsable(&source),
+            source,
             posters,
-            catalogs,
             chosen: 0,
             genre: None,
             items: Vec::new(),
             received: 0,
+            cursor: Cursor::new(),
             more: false,
             loading: None,
             error: None,
@@ -92,6 +88,36 @@ impl Discover {
         };
         discover.choose(0, None, cx);
         discover
+    }
+
+    /// Takes over changed collections. A catalog that did not change stays as
+    /// it is.
+    pub fn set_collections(
+        &mut self,
+        profile: &Profile,
+        library: &Entity<Library>,
+        cx: &mut Context<Self>,
+    ) {
+        let source = Catalogs::new(&library.read(cx).addons(), profile);
+        let shown = self.catalogs.get(self.chosen).cloned();
+        let catalogs = browsable(&source);
+        let place = shown.and_then(|(addon, shown)| {
+            let mut catalogs = catalogs.iter();
+            let place = catalogs.position(|(from, catalog)| {
+                *from == addon && catalog.media_type == shown.media_type && catalog.id == shown.id
+            })?;
+            let same =
+                source.collection(addon, &shown.id) == self.source.collection(addon, &shown.id);
+            Some((place, same))
+        });
+        self.catalogs = catalogs;
+        self.source = source;
+        match place {
+            Some((place, true)) => self.chosen = place,
+            Some((place, false)) => self.choose(place, None, cx),
+            None => self.choose(0, None, cx),
+        }
+        cx.notify();
     }
 
     /// Shows a catalog of an add-on, where it is one of the choices.
@@ -126,6 +152,7 @@ impl Discover {
         self.genre = genre.or(required.cloned());
         self.items = self.last_items().unwrap_or_default();
         self.received = 0;
+        self.cursor.clear();
         self.more = !self.catalogs.is_empty();
         self.loading = None;
         self.error = None;
@@ -139,7 +166,11 @@ impl Discover {
         if self.genre.is_some() {
             return None;
         }
-        answers::last_catalog(&self.addons[*addon], &catalog.media_type, &catalog.id)
+        answers::last_catalog(
+            &self.source.addons[*addon],
+            &catalog.media_type,
+            &catalog.id,
+        )
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -149,25 +180,32 @@ impl Discover {
         let genre = self.genre.clone().map(|genre| ("genre", genre));
         let skip = (self.received > 0).then(|| ("skip", self.received.to_string()));
         let extras: Vec<_> = [genre, skip].into_iter().flatten().collect();
-        let addons = self.addons.clone();
+        let (source, cursor) = (self.source.clone(), self.cursor.clone());
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let addon = &addons[addon];
             let (media_type, id) = (&catalog.media_type, &catalog.id);
-            let result = if extras.is_empty() {
-                answers::catalog(addon, media_type, id).await
+            let result = if let Some(collection) = source.collection(addon, id) {
+                source.page(collection, &cursor).await
             } else {
-                addon.catalog(media_type, id, extras).await
+                let addon = &source.addons[addon];
+                let items = if extras.is_empty() {
+                    answers::catalog(addon, media_type, id).await
+                } else {
+                    addon.catalog(media_type, id, extras).await
+                };
+                items.map(|items| (items, Cursor::new()))
             };
             let _ = this.update(cx, |this, cx| {
                 this.loading = None;
                 match result {
-                    Ok(items) => {
+                    Ok((items, cursor)) => {
                         if this.received == 0 {
                             this.items.clear();
                         }
                         this.received += items.len();
                         // An add-on without pages sends the same titles again.
-                        this.more = append(&mut this.items, items);
+                        this.more = append(&mut this.items, items)
+                            && (cursor.is_empty() || cursor.iter().any(Option::is_some));
+                        this.cursor = cursor;
                     }
                     Err(error) => {
                         this.more = false;
@@ -221,7 +259,10 @@ impl Discover {
             let (addon, catalog) = &self.catalogs[*index];
             let name = catalog.name.clone();
             let name = name.unwrap_or_else(|| readable(&catalog.id));
-            format!("{name} · {}", self.addons[*addon].manifest.name).into()
+            if catalog.media_type == collections::MEDIA_TYPE {
+                return name.into();
+            }
+            format!("{name} · {}", self.source.addons[*addon].manifest.name).into()
         });
         let names: Vec<SharedString> = names.collect();
         let place = of_type.iter().position(|index| *index == self.chosen);
@@ -333,8 +374,19 @@ impl Render for Discover {
     }
 }
 
+/// The catalogs to choose from, each with its add-on.
+fn browsable(source: &Catalogs) -> Vec<(usize, CatalogDescriptor)> {
+    let addons = source.addons.iter().enumerate();
+    let catalogs = addons.flat_map(|(index, addon)| {
+        let catalogs = addon.manifest.catalogs.iter();
+        let catalogs = catalogs.filter(|catalog| is_browsable(catalog));
+        catalogs.map(move |catalog| (index, catalog.clone()))
+    });
+    catalogs.collect()
+}
+
 /// Whether a catalog can be listed with nothing but a genre.
-fn is_browsable(catalog: &CatalogDescriptor) -> bool {
+pub fn is_browsable(catalog: &CatalogDescriptor) -> bool {
     let mut extras = catalog.extra.iter();
     extras.all(|extra| !extra.is_required || extra.name == "genre")
 }
@@ -360,7 +412,7 @@ fn with_genre<'a>(
 }
 
 /// The genres to choose from, with their labels.
-fn genres(catalog: Option<&CatalogDescriptor>) -> Vec<(Option<String>, String)> {
+pub fn genres(catalog: Option<&CatalogDescriptor>) -> Vec<(Option<String>, String)> {
     let mut extras = catalog.into_iter().flat_map(|catalog| &catalog.extra);
     let Some(genres) = extras.find(|extra| extra.name == "genre") else {
         return vec![(None, "Not available".into())];

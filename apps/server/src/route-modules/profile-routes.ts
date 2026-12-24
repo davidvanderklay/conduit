@@ -17,6 +17,7 @@ import {
   progressTitleAliases,
   watchProgress,
 } from "../db/schema.js"
+import { MAX_COLLECTIONS, putCollection } from "../collections.js"
 import {
   MAX_IMPORT_BYTES,
   PORTABLE_DATA_FORMAT,
@@ -283,6 +284,7 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
           position: addon.position,
           enabled: addon.enabled,
         })),
+        collections: profile.collections,
       }
       reply.header("content-disposition", `attachment; filename="conduit-${profileId}.json"`)
       reply.header("cache-control", "no-store")
@@ -360,6 +362,20 @@ export function registerProfileRoutes(app: FastifyInstance, context: RouteContex
               updatedAt: new Date(),
             })
             .where(eq(profiles.id, profileId))
+        }
+        if (data.collections) {
+          const [current] = await tx
+            .select({ collections: profiles.collections })
+            .from(profiles)
+            .where(eq(profiles.id, profileId))
+            .for("update")
+          const saved = body.mode === "replace" ? [] : current!.collections
+          const kept = new Set(additive ? saved.map(({ id }) => id) : [])
+          const collections = data.collections
+            .filter(({ id }) => !kept.has(id))
+            .reduce(putCollection, saved)
+            .slice(0, MAX_COLLECTIONS)
+          await tx.update(profiles).set({ collections }).where(eq(profiles.id, profileId))
         }
         for (const item of data.library) {
           const values = {
