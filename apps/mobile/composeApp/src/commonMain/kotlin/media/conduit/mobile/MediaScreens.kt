@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -217,34 +218,39 @@ internal fun MobileLibraryScreen(
                 }
             }
         }
-        // When the sync notice or the downloads show, they sit under the filters and the grid starts below them.
-        val syncNoticeVisible = syncState.issue != null || syncState.offline
+        // The sync notice and the way into Downloads scroll with the posters.
         val downloads = rememberProfileDownloads()
-        val rowsVisible = syncNoticeVisible || downloads.isNotEmpty()
-        val emptyTop = if (rowsVisible) 0.dp else filtersTop
-        Column(Modifier.fillMaxSize()) {
-        SyncStatusRow(syncState, onRetry, Modifier.padding(top = gridTop))
-        LibraryDownloadsRow(
-            downloads,
-            Modifier.padding(start = PageGutter, end = PageGutter, top = if (syncNoticeVisible) 8.dp else gridTop, bottom = 4.dp),
-        )
-        val ordered = items
-        if (snapshot == null) {
-            Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { Text(stringResource(Res.string.sync_loading)) }
-        } else if (loadingStatus || ordered == null) {
-            Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { LoadingIndicator() }
-        } else if (ordered.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(top = emptyTop).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(if (allowed.items.size < snapshot.library.size) allowed.notice else stringResource(Res.string.library_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val notices = @Composable {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SyncStatusRow(syncState, onRetry)
+                LibraryDownloadsRow(downloads)
             }
+        }
+        val ordered = items
+        if (snapshot == null || loadingStatus || ordered.isNullOrEmpty()) {
+            Box(Modifier.fillMaxSize().padding(top = filtersTop).padding(32.dp), contentAlignment = Alignment.Center) {
+                when {
+                    snapshot == null -> Text(stringResource(Res.string.sync_loading))
+                    loadingStatus || ordered == null -> LoadingIndicator()
+                    else -> Text(
+                        if (allowed.items.size < snapshot.library.size) allowed.notice else stringResource(Res.string.library_empty),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { notices() }
         } else {
             LazyVerticalGrid(
                 state = gridState,
                 columns = gridColumns,
-                contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = if (rowsVisible) 4.dp else gridTop, bottom = 112.dp),
+                contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = gridTop - 16.dp, bottom = 112.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // Always there, so a notice that appears later pushes the posters down instead of landing out of view.
+                item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline || downloads.isNotEmpty()) 16.dp else 0.dp)) { notices() }
+                }
                 items(ordered, key = { "${it.type}:${it.id}" }) { item ->
                     val catalogItem = item.asCatalogItem()
                     RichPosterCard(
@@ -262,7 +268,6 @@ internal fun MobileLibraryScreen(
                     )
                 }
             }
-        }
         }
     }
     MediaActionSheet(
@@ -3497,6 +3502,8 @@ private fun StreamSourceCard(
     detailMaxLines: Int = 1,
     onDownload: ((StreamSource) -> Unit)? = null,
     cannotDownload: Boolean = false,
+    /** The download made from this source. */
+    saved: Download? = null,
     onSelect: (StreamSource) -> Unit,
 ) {
     val copy = source.stream.streamCardCopy()
@@ -3513,7 +3520,9 @@ private fun StreamSourceCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // As tall as the download button, so the list stays put when a download starts and the buttons go.
+            val height = if (LocalDownloads.current != null && !cannotDownload) 32.dp else 0.dp
+            Row(Modifier.heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     copy.headline,
                     color = Color.White,
@@ -3523,7 +3532,10 @@ private fun StreamSourceCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (onDownload != null && !cannotDownload) {
+                if (saved != null) {
+                    SourceDownloadProgress(saved, source, onDownload)
+                    Spacer(Modifier.width(8.dp))
+                } else if (onDownload != null && !cannotDownload) {
                     SourceDownloadButton(source, onDownload)
                     Spacer(Modifier.width(8.dp))
                 }
@@ -3572,6 +3584,7 @@ private fun StreamSourceCard(
                     )
                 }
             }
+            saved?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
         }
     }
 }
@@ -3801,6 +3814,9 @@ private fun StreamSelectionScreen(
     val heroScale = 1f + (heroPull.floatValue / maxHeroPullPx) * HeroMotion.expansionScale
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     val saved = rememberSavedDownload(mediaId, videoId)
+    // Its own source shows how a download that starts here is doing. A row added above would move the list.
+    val savedBefore = remember(mediaId, videoId) { saved != null }
+    val savedSource = remember(streams, saved?.url, saved?.source) { saved?.let { savedSource(it, streams) } }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(heroPullConnection),
@@ -3850,7 +3866,7 @@ private fun StreamSelectionScreen(
                 }
             }
         }
-        saved?.let { item(key = "download") { SavedDownloadRow(it, Modifier.padding(horizontal = 16.dp)) } }
+        saved?.takeIf { savedBefore || !loading && savedSource == null }?.let { item(key = "download") { SavedDownloadRow(it, Modifier.padding(horizontal = 16.dp)) } }
         item(key = "addon-filters") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -3919,6 +3935,7 @@ private fun StreamSelectionScreen(
                         // One copy per video. A failed one can be renewed from any source.
                         onDownload = onDownload.takeIf { saved == null || saved.state == DownloadState.Failed },
                         cannotDownload = onDownload != null && downloads?.canSave(source.stream) == false,
+                        saved = saved.takeIf { source === savedSource },
                         onSelect = onSelect,
                     )
                 }

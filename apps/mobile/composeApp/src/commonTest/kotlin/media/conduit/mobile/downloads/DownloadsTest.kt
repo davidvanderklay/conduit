@@ -14,7 +14,9 @@ import media.conduit.mobile.PlaybackSessionController
 import media.conduit.mobile.PlaybackState
 import media.conduit.mobile.account.PlaybackSource
 import media.conduit.mobile.account.StreamItem
+import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.SubtitleItem
+import media.conduit.mobile.account.playbackSourceForStream
 import media.conduit.mobile.foundation.MemorySecureStore
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,6 +50,16 @@ class DownloadsTest {
         val restarted = downloads()
         assertEquals("one", restarted.next()?.id)
         assertEquals(2, platform.starts, "a restart continues what was queued")
+    }
+
+    @Test
+    fun aDownloadIsShownOnItsOwnSource() {
+        fun source(url: String, addon: String = "addon") = StreamSource(addon, "Add-on", StreamItem(name = "Same name", url = url))
+        val streams = listOf(source("https://example.test/two.mkv?token=new", "other"), source("https://example.test/two.mkv?token=new"))
+        fun saved(url: String) = download("id").copy(url = url, source = playbackSourceForStream("addon", StreamItem(url = url)))
+        assertEquals(streams[1], savedSource(saved("https://example.test/two.mkv?token=new"), streams))
+        assertEquals(streams[1], savedSource(saved("https://example.test/two.mkv?token=old"), streams), "links are renewed between lookups")
+        assertNull(savedSource(saved("https://example.test/three.mkv"), streams))
     }
 
     @Test

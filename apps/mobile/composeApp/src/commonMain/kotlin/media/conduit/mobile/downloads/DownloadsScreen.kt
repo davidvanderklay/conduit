@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -58,6 +60,7 @@ import media.conduit.mobile.PlatformBackHandler
 import media.conduit.mobile.ProfileHeader
 import media.conduit.mobile.SettingsTitleStyle
 import media.conduit.mobile.account.StreamSource
+import media.conduit.mobile.account.playbackSourceForStream
 
 @Composable
 internal fun DownloadsScreen(
@@ -285,6 +288,67 @@ internal fun SourceDownloadButton(source: StreamSource, onDownload: (StreamSourc
             Icon(Icons.Outlined.Download, "Download", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
         }
     }
+}
+
+/** Where the download button was, once the video is being saved from this source. */
+@Composable
+internal fun SourceDownloadProgress(download: Download, source: StreamSource, onDownload: ((StreamSource) -> Unit)?) {
+    val profile = LocalDownloads.current ?: return
+    val savedBytes by profile.downloads.savedBytes.collectAsState()
+    val transfers by profile.downloads.active.collectAsState()
+    val saved = savedBytes[download.id] ?: 0L
+    val total = download.totalBytes?.takeIf { it > 0 }
+    val part = total?.let { (saved.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
+    val failed = download.state == DownloadState.Failed
+    val color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val action = when (download.state) {
+        DownloadState.Done -> "Play download"
+        DownloadState.Failed -> "Try again"
+        DownloadState.Queued -> "Pause"
+        DownloadState.Paused -> "Resume"
+    }
+    Row(
+        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = action) {
+            when (download.state) {
+                DownloadState.Done -> profile.play(download)
+                // A new link starts over, the same one continues.
+                DownloadState.Failed -> if (download.url == source.stream.url) profile.downloads.resume(download.id) else onDownload?.invoke(source)
+                DownloadState.Queued -> profile.downloads.pause(download.id)
+                DownloadState.Paused -> profile.downloads.resume(download.id)
+            }
+        }.padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when (download.state) {
+                DownloadState.Done -> "Downloaded"
+                DownloadState.Failed -> "Failed"
+                DownloadState.Paused -> "Paused"
+                DownloadState.Queued -> when {
+                    download.id !in transfers -> "Waiting"
+                    total == null && saved > 0 -> formatBytes(saved)
+                    else -> "${(part * 100).toInt()}%"
+                }
+            },
+            color = color,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        when (download.state) {
+            DownloadState.Done -> Icon(Icons.Rounded.CheckCircle, null, tint = color, modifier = Modifier.size(20.dp))
+            DownloadState.Failed -> Icon(Icons.Rounded.Refresh, null, tint = color, modifier = Modifier.size(20.dp))
+            DownloadState.Queued, DownloadState.Paused -> CircularProgressIndicator(
+                progress = { part }, color = color, trackColor = Color.White.copy(alpha = .16f), strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** The listed source [download] was made from. Links can change between lookups, so the source's own key counts too. */
+internal fun savedSource(download: Download, sources: List<StreamSource>): StreamSource? {
+    val sameAddon = sources.filter { it.addonId == download.source.addonId }
+    return sameAddon.firstOrNull { it.stream.url == download.url }
+        ?: sameAddon.firstOrNull { playbackSourceForStream(it.addonId, it.stream).sourceKey == download.source.sourceKey }
 }
 
 /** Signing out deletes the account's downloads, so it asks first when there are any. */
