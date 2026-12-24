@@ -48,14 +48,24 @@ cancels pending screen work and clears the account shell, profile snapshots,
 queue edits, and local progress for that account before attempting remote
 session revocation.
 
-Offline snapshots do not contain media files and do not provide offline
-playback. Catalog, metadata, stream, and subtitle requests still go directly
+Offline snapshots do not contain media files. Catalog, metadata, stream, and subtitle requests still go directly
 from the device to the installed add-on or media source. The Conduit server
 synchronizes account and profile data but does not proxy video.
 
+On Android phones and tablets, **Download** on a source saves the movie or
+episode for offline viewing, with its subtitles. Downloads are listed under
+Library and Settings. Only links to a single file can be saved: torrents and segmented
+streams (HLS, DASH) are marked as such, and so are unencrypted `http://` links,
+which the app's network rules block. Transfers continue in the background, wait
+for a connection, and pick up where they stopped when the source supports range
+requests. Files live in private app storage, are left out of backups, and belong
+to one profile of one account; signing out deletes them. Progress watched
+offline syncs on the next connection and never replaces newer progress from
+another device.
+
 The following are deliberately outside the current mobile release scope:
 
-- media downloads or durable offline playback;
+- downloads on iOS and Android TV, and downloading torrents or segmented streams;
 - casting and remote-control integrations;
 - PiP validation across the physical-device matrix;
 - connecting Trakt, Simkl, or MDBList in the app: that is done on web or desktop,

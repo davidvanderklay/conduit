@@ -492,7 +492,16 @@ data class StreamItem(
     val title: String? = null,
     val description: String? = null,
     val behaviorHints: StreamBehaviorHints? = null,
+    /** Kept as sent, so one odd entry never costs the whole stream list. */
+    val subtitles: JsonElement? = null,
 )
+
+internal fun StreamItem.requestHeaders(): Map<String, String> = behaviorHints?.proxyHeaders?.request.orEmpty()
+    .mapNotNull { (key, value) -> value.jsonPrimitive.contentOrNull?.let { key to it } }
+    .toMap()
+
+internal fun StreamItem.sourceSubtitles(): List<SubtitleItem> = (subtitles as? JsonArray).orEmpty()
+    .mapNotNull { runCatching { addonJson.decodeFromJsonElement<SubtitleItem>(it) }.getOrNull() }
 
 @Serializable
 data class StreamSource(val addonId: String, val addonName: String, val stream: StreamItem)

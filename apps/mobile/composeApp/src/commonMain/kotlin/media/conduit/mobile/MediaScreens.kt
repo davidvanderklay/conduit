@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -103,6 +104,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.booleanOrNull
 import media.conduit.mobile.account.*
+import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.*
 import kotlin.math.abs
 import kotlin.math.max
@@ -216,28 +218,39 @@ internal fun MobileLibraryScreen(
                 }
             }
         }
-        // When the sync notice shows it sits under the filters and the grid starts below it.
-        val syncNoticeVisible = syncState.issue != null || syncState.offline
-        val emptyTop = if (syncNoticeVisible) 0.dp else filtersTop
-        Column(Modifier.fillMaxSize()) {
-        SyncStatusRow(syncState, onRetry, Modifier.padding(top = gridTop))
-        val ordered = items
-        if (snapshot == null) {
-            Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { Text(stringResource(Res.string.sync_loading)) }
-        } else if (loadingStatus || ordered == null) {
-            Box(Modifier.fillMaxSize().padding(top = emptyTop), contentAlignment = Alignment.Center) { LoadingIndicator() }
-        } else if (ordered.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(top = emptyTop).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(if (allowed.items.size < snapshot.library.size) allowed.notice else stringResource(Res.string.library_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // The sync notice and the way into Downloads scroll with the posters.
+        val downloads = rememberProfileDownloads()
+        val notices = @Composable {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SyncStatusRow(syncState, onRetry)
+                LibraryDownloadsRow(downloads)
             }
+        }
+        val ordered = items
+        if (snapshot == null || loadingStatus || ordered.isNullOrEmpty()) {
+            Box(Modifier.fillMaxSize().padding(top = filtersTop).padding(32.dp), contentAlignment = Alignment.Center) {
+                when {
+                    snapshot == null -> Text(stringResource(Res.string.sync_loading))
+                    loadingStatus || ordered == null -> LoadingIndicator()
+                    else -> Text(
+                        if (allowed.items.size < snapshot.library.size) allowed.notice else stringResource(Res.string.library_empty),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Box(Modifier.padding(start = PageGutter, end = PageGutter, top = gridTop)) { notices() }
         } else {
             LazyVerticalGrid(
                 state = gridState,
                 columns = gridColumns,
-                contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = if (syncNoticeVisible) 4.dp else gridTop, bottom = 112.dp),
+                contentPadding = PaddingValues(start = PageGutter, end = PageGutter, top = gridTop - 16.dp, bottom = 112.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                // Always there, so a notice that appears later pushes the posters down instead of landing out of view.
+                item(key = "notices", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.padding(top = if (syncState.issue != null || syncState.offline || downloads.isNotEmpty()) 16.dp else 0.dp)) { notices() }
+                }
                 items(ordered, key = { "${it.type}:${it.id}" }) { item ->
                     val catalogItem = item.asCatalogItem()
                     RichPosterCard(
@@ -255,7 +268,6 @@ internal fun MobileLibraryScreen(
                     )
                 }
             }
-        }
         }
     }
     MediaActionSheet(
@@ -967,6 +979,8 @@ internal fun MediaDetailsScreen(
     var selectedStreamAddonId by remember(item.id) { mutableStateOf(preferences.lastStreamAddonId) }
     var playing by remember(item.id) { mutableStateOf<StreamItem?>(null) }
     val p2pEnvironment = rememberP2pEnvironment()
+    val profileDownloads = LocalDownloads.current
+    val askForNotifications = rememberDownloadPermission()
     val externalPlayer = rememberExternalPlayerLauncher()
     var torrentFiles by remember(item.id) { mutableStateOf<Pair<StreamItem, List<P2pMediaFile>>?>(null) }
     var playbackAttemptId by remember(item.id) { mutableStateOf(playbackSession.currentAttemptId) }
@@ -1990,9 +2004,7 @@ internal fun MediaDetailsScreen(
             prepared?.let { playbackSession.p2p.release(it.requestId) }
             return@LaunchedEffect
         }
-        val requestHeaders = sourceStream.behaviorHints?.proxyHeaders?.request.orEmpty().takeUnless { torrent }.orEmpty()
-            .mapNotNull { (key, value) -> value.jsonPrimitive.contentOrNull?.let { key to it } }
-            .toMap()
+        val requestHeaders = if (torrent) emptyMap() else sourceStream.requestHeaders()
         val mediaName = if (selectedVideo != null) {
             "${meta?.name ?: item.name}  ·  ${selectedVideo?.displayTitle}"
         } else {
@@ -2332,6 +2344,14 @@ internal fun MediaDetailsScreen(
         val closeStreamPage = { closeStreamSelection() }
         Box(Modifier.fillMaxSize().fadeBetween(stepFade)) {
             StreamSelectionScreen(
+                videoId = selectedVideo?.id ?: streamVideoId ?: item.id,
+                mediaId = item.id,
+                onDownload = profileDownloads?.let { saved ->
+                    { source ->
+                        askForNotifications()
+                        saved.download(source, item, meta, selectedVideo, selectedVideo?.id ?: streamVideoId ?: item.id, addons, api)
+                    }
+                },
                 title = meta?.name ?: item.name,
                 artwork = pageArtwork,
                 episode = selectedVideo,
@@ -3480,6 +3500,10 @@ private fun StreamSourceCard(
     source: StreamSource,
     modifier: Modifier = Modifier,
     detailMaxLines: Int = 1,
+    onDownload: ((StreamSource) -> Unit)? = null,
+    cannotDownload: Boolean = false,
+    /** The download made from this source. */
+    saved: Download? = null,
     onSelect: (StreamSource) -> Unit,
 ) {
     val copy = source.stream.streamCardCopy()
@@ -3496,7 +3520,9 @@ private fun StreamSourceCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Row(verticalAlignment = Alignment.Top) {
+            // As tall as the download button, so the list stays put when a download starts and the buttons go.
+            val height = if (LocalDownloads.current != null && !cannotDownload) 32.dp else 0.dp
+            Row(Modifier.heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     copy.headline,
                     color = Color.White,
@@ -3506,6 +3532,13 @@ private fun StreamSourceCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (saved != null) {
+                    SourceDownloadProgress(saved, source, onDownload)
+                    Spacer(Modifier.width(8.dp))
+                } else if (onDownload != null && !cannotDownload) {
+                    SourceDownloadButton(source, onDownload)
+                    Spacer(Modifier.width(8.dp))
+                }
                 Icon(
                     if (media.conduit.mobile.account.isPlayableStream(source.stream)) Icons.Rounded.PlayArrow else Icons.Rounded.Link,
                     contentDescription = if (media.conduit.mobile.account.isPlayableStream(source.stream)) "Play stream" else "Open stream link",
@@ -3536,6 +3569,13 @@ private fun StreamSourceCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (cannotDownload) {
+                    Text(
+                        "Can't be downloaded",
+                        color = TertiaryText,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
                 source.stream.fileIdx?.let { fileIndex ->
                     Text(
                         "File ${fileIndex.toString().trim('"')}",
@@ -3544,6 +3584,7 @@ private fun StreamSourceCard(
                     )
                 }
             }
+            saved?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
         }
     }
 }
@@ -3738,6 +3779,9 @@ internal fun PlayerStreamDrawer(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StreamSelectionScreen(
+    videoId: String,
+    mediaId: String,
+    onDownload: ((StreamSource) -> Unit)?,
     title: String,
     artwork: String?,
     episode: VideoItem?,
@@ -3751,6 +3795,7 @@ private fun StreamSelectionScreen(
     onRetry: () -> Unit,
     onSelect: (StreamSource) -> Unit,
 ) {
+    val downloads = LocalDownloads.current?.downloads
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
     val heroPull = remember { mutableFloatStateOf(0f) }
@@ -3768,6 +3813,10 @@ private fun StreamSelectionScreen(
     val heroPullDp = with(LocalDensity.current) { heroPull.floatValue.toDp() }
     val heroScale = 1f + (heroPull.floatValue / maxHeroPullPx) * HeroMotion.expansionScale
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    val saved = rememberSavedDownload(mediaId, videoId)
+    // Its own source shows how a download that starts here is doing. A row added above would move the list.
+    val savedBefore = remember(mediaId, videoId) { saved != null }
+    val savedSource = remember(streams, saved?.url, saved?.source) { saved?.let { savedSource(it, streams) } }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().nestedScroll(heroPullConnection),
@@ -3817,6 +3866,7 @@ private fun StreamSelectionScreen(
                 }
             }
         }
+        saved?.takeIf { savedBefore || !loading && savedSource == null }?.let { item(key = "download") { SavedDownloadRow(it, Modifier.padding(horizontal = 16.dp)) } }
         item(key = "addon-filters") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -3882,6 +3932,10 @@ private fun StreamSelectionScreen(
                     StreamSourceCard(
                         source = source,
                         modifier = Modifier.padding(horizontal = 16.dp),
+                        // One copy per video. A failed one can be renewed from any source.
+                        onDownload = onDownload.takeIf { saved == null || saved.state == DownloadState.Failed },
+                        cannotDownload = onDownload != null && downloads?.canSave(source.stream) == false,
+                        saved = saved.takeIf { source === savedSource },
                         onSelect = onSelect,
                     )
                 }
@@ -4044,14 +4098,16 @@ internal fun ProfileSettingsScreen(
         )
         ProfileRoute.Settings -> Unit
     }
+    val profileDownloads = LocalDownloads.current
     val sections = remember {
         listOf(
             SettingSection("Account", listOf(
                 SettingEntry("Profile", "Profiles and viewing stats", Icons.Outlined.Person),
                 SettingEntry("Sign-in & security", "Password and recovery codes", Icons.Outlined.Lock),
             )),
-            SettingSection("General", listOf(
+            SettingSection("General", listOfNotNull(
                 SettingEntry("Watch history", "Recently watched", Icons.Outlined.History),
+                SettingEntry("Downloads", "Videos saved for offline viewing", Icons.Outlined.Download).takeIf { profileDownloads != null },
                 SettingEntry("Appearance & layout", "Theme and navigation", Icons.Outlined.Tune),
                 SettingEntry("Content & discovery", "Add-ons and home rows", Icons.Outlined.Explore),
                 SettingEntry("Playback", "Player and subtitles", Icons.Outlined.Movie),
@@ -4084,6 +4140,7 @@ internal fun ProfileSettingsScreen(
                 historyFromLibrary = false
                 route = ProfileRoute.History
             }
+            "Downloads" -> profileDownloads?.openScreen()
             "Appearance & layout" -> route = ProfileRoute.Appearance
             "Content & discovery" -> route = ProfileRoute.Content
             "Playback" -> route = ProfileRoute.Playback
@@ -4905,7 +4962,7 @@ private fun MobileBackButton(
 }
 
 @Composable
-private fun ProfileHeader(title: String, onBack: () -> Unit) {
+internal fun ProfileHeader(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 0.dp, end = PageGutter, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         // The arrow glyph's own inset puts its stroke on the 16dp gutter.
         MobileBackButton(onClick = onBack)

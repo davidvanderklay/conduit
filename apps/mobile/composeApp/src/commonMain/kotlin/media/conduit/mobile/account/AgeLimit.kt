@@ -78,9 +78,16 @@ internal class AgeLimit(
     private val maxAge: Int,
     saved: SavedAgeLimit? = null,
     private val save: (SavedAgeLimit) -> Unit = {},
+    /** Ratings kept with the profile's downloads, which count when the server can't be asked. */
+    downloaded: List<Certification> = emptyList(),
+    /** Gets every answer, so that downloads keep the latest rating. */
+    private val onRated: (List<Certification>) -> Unit = {},
     private val lookUp: suspend (List<RatedTitle>) -> List<Certification>,
 ) {
     private val saved = saved?.takeIf { it.maxAge == maxAge }?.allowed.orEmpty().toSet()
+
+    private var ratings = downloaded.byTitle()
+    private val downloaded = allowed(downloaded)
 
     /** Whether each title the server has checked since the app started is allowed. */
     var answers by mutableStateOf<Map<String, Boolean>>(emptyMap())
@@ -89,7 +96,13 @@ internal class AgeLimit(
     /** Goes up when the server can be reached again, to ask about what could not be checked. */
     var retries by mutableIntStateOf(0)
 
-    fun allows(title: RatedTitle): Boolean = title.key.let { answers[it] ?: (it in saved) }
+    fun allows(title: RatedTitle): Boolean = title.key.let { answers[it] ?: downloaded[it] ?: (it in saved) }
+
+    /** Whether the title is known to be above the limit, so that there is nothing to wait for. */
+    fun refuses(title: RatedTitle): Boolean = title.key.let { answers[it] ?: downloaded[it] } == false
+
+    /** Null when the title has no rating, or was not checked yet. */
+    fun rating(title: RatedTitle): String? = ratings[title.key]
 
     /** Asks about the titles that are not checked yet. Returns whether all of them are now. */
     suspend fun check(titles: List<RatedTitle>): Boolean {
@@ -119,16 +132,25 @@ internal class AgeLimit(
     private suspend fun ask(titles: List<RatedTitle>): Boolean {
         val certifications = coroutineScope { titles.chunked(MAX_TITLES).map { async { lookUp(it) } }.awaitAll().flatten() }
         if (certifications.isEmpty()) return false
-        val allowed = withContext(Dispatchers.Default) { allowedRatings(maxAge, certifications.map { it.rating }) }
-        answers = answers + certifications.mapIndexed { index, title -> RatedTitle(title.type, title.id).key to allowed[index] }
+        val checked = withContext(Dispatchers.Default) { allowed(certifications) }
+        // Another check may have finished meanwhile.
+        answers = answers + checked
+        ratings = ratings + certifications.byTitle()
+        onRated(certifications)
         val current = answers
         val keep = current.filterValues { it }.keys.reversed() + saved.filter { it !in current }
         withContext(Dispatchers.Default) { save(SavedAgeLimit(maxAge, keep.take(SAVED_TITLES))) }
         return true
     }
+
+    private fun allowed(titles: List<Certification>): Map<String, Boolean> =
+        if (titles.isEmpty()) emptyMap() else titles.map { it.title.key }.zip(allowedRatings(maxAge, titles.map { it.rating })).toMap()
 }
 
-private val RatedTitle.key get() = titleKey(ratedType(type), id)
+private fun List<Certification>.byTitle() = associate { it.title.key to it.rating }
+
+private val Certification.title get() = RatedTitle(type, id)
+internal val RatedTitle.key get() = titleKey(ratedType(type), id)
 
 private fun ratedType(type: String) = if (type == "tv") "series" else type
 

@@ -86,7 +86,7 @@ private const val ExitConfirmMs = 3_000L
 private fun AppDestination.railEntry(searching: Boolean): TvRailEntry = when (this) {
     AppDestination.Home, AppDestination.ContinueWatching -> TvRailEntry.Home
     AppDestination.Search -> if (searching) TvRailEntry.Search else TvRailEntry.Discover
-    AppDestination.Library, AppDestination.Calendar -> TvRailEntry.Library
+    AppDestination.Library, AppDestination.Calendar, AppDestination.Downloads -> TvRailEntry.Library
     AppDestination.Profile -> TvRailEntry.Settings
 }
 
@@ -169,7 +169,7 @@ internal fun TvShell(model: TvShellModel) {
                     when (destination) {
                         AppDestination.Home, AppDestination.ContinueWatching -> TvHome(model, memory, active = !covered, focused = !covered && !railFocused)
                         AppDestination.Search -> if (searching) TvSearch(model, memory) else TvDiscover(model, memory)
-                        AppDestination.Library, AppDestination.Calendar -> TvLibrary(model, memory, active = !covered, onQueue = { queueOpen = true })
+                        AppDestination.Library, AppDestination.Calendar, AppDestination.Downloads -> TvLibrary(model, memory, active = !covered, onQueue = { queueOpen = true })
                         AppDestination.Profile -> TvSettings(model, memory, active = !covered)
                     }
                 }

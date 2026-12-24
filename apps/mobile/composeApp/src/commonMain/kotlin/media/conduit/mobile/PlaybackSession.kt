@@ -16,6 +16,7 @@ import media.conduit.mobile.account.PlaybackQueueItem
 import media.conduit.mobile.account.SubtitleItem
 import media.conduit.mobile.account.StreamSource
 import media.conduit.mobile.account.VideoItem
+import media.conduit.mobile.downloads.isDownload
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -207,6 +208,8 @@ class PlaybackSessionController(
     internal val p2p = P2pSessionController()
 
     private var callbacks: PlaybackSessionCallbacks? = null
+    /** What the current video started with. No screen attaches these again for a download. */
+    private var startedWith: PlaybackSessionCallbacks? = null
 
     /**
      * The details screen whose [callbacks] drive playback, while it is composed.
@@ -269,6 +272,7 @@ class PlaybackSessionController(
         }
         if (!sameStream) queuedNext = null
         this.callbacks = callbacks
+        startedWith = callbacks
         state = if (sameStream) {
             // Reopening a minimized stream should resume the live player. Keeping
             // the existing playback state avoids rebuilding the stream and
@@ -298,7 +302,9 @@ class PlaybackSessionController(
     }
 
     fun attach(identity: PlaybackIdentity, callbacks: PlaybackSessionCallbacks, owner: Any? = null) {
-        if (state.request?.identity != identity) return
+        val request = state.request
+        // A download brought its own callbacks. A details screen's would retry or move on with an online stream.
+        if (request?.identity != identity || request.isDownload) return
         this.callbacks = callbacks
         if (owner != null) this.owner = owner
     }
@@ -322,6 +328,8 @@ class PlaybackSessionController(
 
     fun updateSubtitles(identity: PlaybackIdentity, subtitles: List<SubtitleItem>, resolved: Boolean = true) {
         val request = state.request ?: return
+        // A download brings its own subtitles, which add-ons can't replace without a connection.
+        if (request.isDownload) return
         if (request.identity != identity || (request.subtitles == subtitles && request.subtitlesResolved == resolved)) return
         state = state.copy(request = request.copy(subtitles = subtitles, subtitlesResolved = resolved))
     }
@@ -528,12 +536,15 @@ class PlaybackSessionController(
     }
 
     fun attachTransition(identity: PlaybackIdentity, callbacks: PlaybackSessionCallbacks, owner: Any? = null) {
-        if (state.transition?.identity != identity) return
+        val transition = state.transition
+        if (transition?.identity != identity) return
+        if (state.request?.isDownload == true && transition.loadingSessionId == state.sessionId) return
         this.callbacks = callbacks
         if (owner != null) this.owner = owner
     }
 
     fun cancelTransition() {
+        if (state.request?.isDownload == true) callbacks = startedWith
         if (state.transition != null) state = state.copy(transition = null, recoveryError = null)
     }
 

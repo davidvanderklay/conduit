@@ -18,9 +18,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import media.conduit.mobile.account.*
+import media.conduit.mobile.downloads.*
 import media.conduit.mobile.foundation.AndroidSecureStore
 import media.conduit.mobile.foundation.ServerEndpoint
 import org.junit.Rule
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -105,9 +107,48 @@ class OfflineExperienceTest {
         }
     }
 
+    @Test
+    fun downloadsOpenOfflineAndOnlyForTheirProfile() {
+        seedAccount()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val account = profileCacheScope("http://127.0.0.1:18745", "fixture@example.test")
+        val downloads = AndroidDownloads.get(context)
+        downloads.items.value.forEach { downloads.remove(it.id) }
+        listOf("issue45-profile" to "Arrival", "another-profile" to "Private Title").forEach { (profile, name) ->
+            downloads.add(Download(name, account, profile, "movie", "fixture:$name", "fixture:$name", name,
+                PlaybackSource("addon", "url:test", "url"), "https://example.test/video.mp4", state = DownloadState.Done))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Offline · showing saved activity")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Library").performClick()
+            compose.onNodeWithText("Downloads").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete")).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithText("Private Title").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun signingOutOfALockedProfileAsksBeforeDeletingDownloads() {
+        seedAccount(profileLock = "locked")
+        val downloads = AndroidDownloads.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        downloads.items.value.forEach { downloads.remove(it.id) }
+        downloads.add(Download("arrival", profileCacheScope("http://127.0.0.1:18745", "fixture@example.test"), "issue45-profile",
+            "movie", "fixture:0", "fixture:0", "Arrival", PlaybackSource("addon", "url:test", "url"), "https://example.test/video.mp4",
+            state = DownloadState.Done))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(30_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Forgot PIN?")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Sign out").performClick()
+            compose.onNodeWithText("Videos this account downloaded will be deleted from this device.").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Forgot PIN?").assertIsDisplayed()
+            assertEquals(1, downloads.items.value.size)
+        }
+    }
+
     private fun seedAccount(
         endpoint: ServerEndpoint = ServerEndpoint("http://127.0.0.1:18745", "Local hardening fixture"),
         addons: List<InstalledAddonSummary> = emptyList(),
+        profileLock: String? = null,
     ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         context.getSharedPreferences("conduit_device", 0).edit()
@@ -119,7 +160,7 @@ class OfflineExperienceTest {
         val secure = AndroidSecureStore(context.getSharedPreferences("conduit_secure_values", 0))
         val session = StoredSession(endpoint.baseUrl, "local-fixture-only", "2099-01-01T00:00:00Z")
         val bootstrap = BootstrapResponse(listOf(HouseholdSummary("issue45-household", "Home", "owner",
-            listOf(ProfileSummary("issue45-profile", "David", false)))), AccountUser("fixture@example.test"))
+            listOf(ProfileSummary("issue45-profile", "David", false, lock = profileLock)))), AccountUser("fixture@example.test"))
         SessionVault(secure).apply { save(session); saveBootstrap(session, bootstrap) }
         val titles = listOf("Arrival", "Severance", "Dune", "Interstellar", "The Bear", "Past Lives")
         val library = titles.mapIndexed { index, title ->

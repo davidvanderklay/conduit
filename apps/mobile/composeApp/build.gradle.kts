@@ -97,6 +97,7 @@ kotlin {
             implementation("androidx.media3:media3-ui:1.10.1")
             implementation("io.github.abdallahmehiz:mpv-android-lib:0.1.12")
             implementation("io.ktor:ktor-client-okhttp:3.5.1")
+            implementation("androidx.work:work-runtime:2.10.3")
             implementation("com.google.zxing:core:3.5.3")
         }
         androidInstrumentedTest.dependencies {
