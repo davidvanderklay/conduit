@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process"
 import { valid, gt, rcompare } from "semver"
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim()
+const repository = process.env.GITHUB_REPOSITORY
+if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("Invalid GITHUB_REPOSITORY")
 const versions = JSON.parse(fs.readFileSync("releases/nightly-versions.json", "utf8"))
 const mobileInputs = [
   "apps/mobile/composeApp/src/commonMain",
@@ -74,7 +76,7 @@ for (const [component, base] of Object.entries(versions)) {
       "gh",
       [
         "api",
-        `repos/davidvanderklay/conduit/contents/${component}/nightly/updates.json?ref=update-feeds`,
+        `repos/${repository}/contents/${component}/nightly/updates.json?ref=update-feeds`,
         "--jq",
         ".content",
       ],

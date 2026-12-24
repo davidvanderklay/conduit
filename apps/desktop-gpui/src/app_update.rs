@@ -25,7 +25,11 @@ const VERSION: Option<&str> = option_env!("CONDUIT_VERSION");
 /// Where its tracks are published. Without one the app never looks, so a build
 /// from source is not offered the releases of the Electron app.
 const FEED: Option<&str> = option_env!("CONDUIT_UPDATE_FEED");
-const RELEASES: &str = "https://github.com/davidvanderklay/conduit/releases";
+/// The repository is moving to the conduit-media organization, so both are trusted.
+const RELEASES: [&str; 2] = [
+    "https://github.com/davidvanderklay/conduit/releases",
+    "https://github.com/conduit-media/conduit/releases",
+];
 const FILE: &str = "app-updates.json";
 const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -161,9 +165,11 @@ impl Release {
                 && release.track == track
                 && (version.pre.is_empty()
                     || track == Track::Nightly && version.pre.starts_with("nightly."))
-                && release
-                    .notes_url
-                    .starts_with(&format!("{RELEASES}/tag/desktop%2Fv"))
+                && RELEASES.iter().any(|releases| {
+                    release
+                        .notes_url
+                        .starts_with(&format!("{releases}/tag/desktop%2Fv"))
+                })
                 && release.minimum_api_level > 0,
             "invalid update metadata"
         );
@@ -576,7 +582,7 @@ mod tests {
             "schemaVersion": 1, "component": "desktop", "track": track, "version": "0.2.0",
             "commit": "15e5ddc1fa153ed3b3259c2e9ecbf134b85d338c",
             "publishedAt": "2026-12-21T23:43:40Z", "apiLevel": 1, "minimumApiLevel": 1,
-            "notesUrl": format!("{RELEASES}/tag/desktop%2Fv0.2.0"),
+            "notesUrl": format!("{}/tag/desktop%2Fv0.2.0", RELEASES[0]),
         });
         let fields = fields.as_object().unwrap().clone();
         release.as_object_mut().unwrap().extend(fields);
@@ -589,6 +595,8 @@ mod tests {
         assert!(release(Track::Stable, json!({})).is_ok());
         assert!(release(Track::Nightly, nightly.clone()).is_ok());
         assert!(release(Track::Stable, nightly).is_err());
+        let moved = format!("{}/tag/desktop%2Fv0.2.0", RELEASES[1]);
+        assert!(release(Track::Stable, json!({ "notesUrl": moved })).is_ok());
         for fields in [
             json!({ "track": "nightly" }),
             json!({ "component": "server" }),

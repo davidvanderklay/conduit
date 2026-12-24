@@ -116,8 +116,9 @@ jobs:
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: davidvanderklay
+          # The images belong to that account, so an organization's own token cannot push them.
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
       # Reuses the layers the test build left in this job's builder.
       - name: Publish selected image
         if: needs.prepare.outputs.publish == 'true'

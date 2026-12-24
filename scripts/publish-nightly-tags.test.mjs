@@ -90,6 +90,7 @@ console.log(Buffer.from(JSON.stringify({commit: process.env.TEST_PREVIOUS})).toS
         env: {
           ...process.env,
           PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          GITHUB_REPOSITORY: "test/conduit",
           GITHUB_RUN_NUMBER: "123",
           TEST_PREVIOUS: previous,
           TEST_UNPUBLISHED: unpublished ?? "",
@@ -143,6 +144,7 @@ console.log(Buffer.from(JSON.stringify({commit:"a".repeat(40)})).toString("base6
       env: {
         ...process.env,
         PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        GITHUB_REPOSITORY: "test/conduit",
         GITHUB_RUN_NUMBER: "123",
         TEST_PUSHES: pushes,
       },

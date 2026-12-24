@@ -19,6 +19,18 @@ describe("release selection", () => {
     expect(isNewerRelease("1.1.0-nightly.20261004.10", "1.1.0")).toBe(true)
     expect(isNewerRelease("development", "1.0.0")).toBe(false)
   })
+  it("accepts release notes from the old and new repository owner only", () => {
+    const notesUrl = (owner: string) =>
+      `https://github.com/${owner}/conduit/releases/tag/server%2Fv1.1.0`
+    for (const owner of ["davidvanderklay", "conduit-media"]) {
+      const release = { ...info, notesUrl: notesUrl(owner) }
+      expect(parseReleaseInfo(release, "server", "stable").notesUrl).toBe(notesUrl(owner))
+    }
+    for (const owner of ["conduit-app", "conduit-media.example"]) {
+      const release = { ...info, notesUrl: notesUrl(owner) }
+      expect(() => parseReleaseInfo(release, "server", "stable")).toThrow()
+    }
+  })
   it("rejects mismatched components, unsafe notes links and prereleases in Stable", () => {
     expect(parseReleaseInfo(info, "server", "stable").version).toBe("1.1.0")
     for (const invalid of [

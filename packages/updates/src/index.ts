@@ -3,6 +3,8 @@ import { gt, valid } from "semver"
 export type UpdateTrack = "stable" | "nightly"
 export type ReleaseComponent = "desktop" | "server" | "web" | "android" | "ios"
 export const FEED_ROOT = "https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds"
+/** The repository is moving to the conduit-media organization, so both owners are trusted. */
+const RELEASE_OWNERS = ["davidvanderklay", "conduit-media"]
 export const API_LEVEL = 1
 
 export interface ReleaseInfo {
@@ -43,6 +45,11 @@ export function versionTrack(version: string): UpdateTrack {
 export function isNewerRelease(current: string, next: string): boolean {
   return Boolean(valid(current) && valid(next) && gt(next, current))
 }
+function isReleaseNotesUrl(url: string, component: ReleaseComponent): boolean {
+  return RELEASE_OWNERS.some((owner) =>
+    url.startsWith(`https://github.com/${owner}/conduit/releases/tag/${component}%2Fv`),
+  )
+}
 export function feedUrl(component: ReleaseComponent, track: UpdateTrack): string {
   return `${FEED_ROOT}/${component}/${track}`
 }
@@ -68,9 +75,7 @@ export function parseReleaseInfo(
     typeof info.publishedAt !== "string" ||
     !Number.isFinite(Date.parse(info.publishedAt)) ||
     typeof info.notesUrl !== "string" ||
-    !info.notesUrl.startsWith(
-      `https://github.com/davidvanderklay/conduit/releases/tag/${component}%2Fv`,
-    ) ||
+    !isReleaseNotesUrl(info.notesUrl, component) ||
     typeof info.minimumApiLevel !== "number" ||
     !Number.isSafeInteger(info.minimumApiLevel) ||
     info.minimumApiLevel < 1 ||
