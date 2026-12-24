@@ -2,6 +2,7 @@
 
 package media.conduit.mobile.tv
 
+import media.conduit.mobile.LocalAgeLimit
 import media.conduit.mobile.requestFocusWhenReady
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -54,6 +55,7 @@ import media.conduit.mobile.ContinueWatchingCard
 import media.conduit.mobile.ContinueWatchingEntry
 import media.conduit.mobile.CHECKED_PER_HOME_ROW
 import media.conduit.mobile.KeepHomeAtTop
+import media.conduit.mobile.rated
 import media.conduit.mobile.rememberAllowedRows
 import media.conduit.mobile.MediaActionContext
 import media.conduit.mobile.MediaActionSheet
@@ -86,7 +88,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
     val loading by cache.loading
     val catalogError by cache.catalogError
     val metadataCache = rememberWatchMetadataCache(model.api, sync.snapshot?.addons.orEmpty())
-    var hero by remember(sync.snapshot?.profileId) { mutableStateOf<TvHeroItem?>(null) }
+    var focusedItem by remember(sync.snapshot?.profileId) { mutableStateOf<TvHeroItem?>(null) }
+    // A changed age limit may rule out the title that was focused.
+    val ageLimit = LocalAgeLimit.current
+    val hero = focusedItem?.takeIf { ageLimit == null || ageLimit.allows(it.item.rated()) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val listState = rememberLazyListState()
     val firstTile = remember { FocusRequester() }
@@ -148,7 +153,10 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
 
     Box(Modifier.fillMaxSize()) {
         // The catalog's own artwork is often another picture than the details name, so it waits for them.
-        TvBackdrop(hero?.item?.let { metadataCache.metadataFor(it)?.background ?: if (lookedUp == it.id) it.background ?: it.poster else null })
+        // It keeps the last picture meanwhile, so it goes away with a title that is no longer allowed.
+        hero?.item?.let {
+            TvBackdrop(metadataCache.metadataFor(it)?.background ?: if (lookedUp == it.id) it.background ?: it.poster else null)
+        }
         Column(Modifier.fillMaxSize().padding(start = TvSpacing.Rail + 14.dp)) {
             TvHero(hero, hero?.item?.let(metadataCache::metadataFor), Modifier.height(206.dp).padding(top = TvSpacing.Edge))
             // The focused row always scrolls to the top of the list, under the hero.
@@ -173,7 +181,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                                     modifier = Modifier
                                         .then(if (index == 0 && entry === continueWatching.first()) Modifier.focusRequester(firstTile) else Modifier)
                                         .tvRememberFocus(memory, "continue:${progressTitleUiKey(entry.progress)}"),
-                                    onFocused = { hero = it },
+                                    onFocused = { focusedItem = it },
                                 )
                             }
                         }
@@ -220,7 +228,7 @@ internal fun TvHome(model: TvShellModel, memory: TvFocusMemory, active: Boolean,
                                             onMenu = {
                                                 actionTarget = MediaActionTarget(item, MediaActionContext.Browse, latestProgress(sync.snapshot, item))
                                             },
-                                            onFocused = { hero = TvHeroItem(item) },
+                                            onFocused = { focusedItem = TvHeroItem(item) },
                                         ),
                                     showLabels = false,
                                 )
