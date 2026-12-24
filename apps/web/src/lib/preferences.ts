@@ -43,6 +43,10 @@ export interface DevicePreferences {
   accent: Accent
   /** Titles under posters. Continue Watching always has them, for the episode. */
   posterTitles: boolean
+  /** IMDb ratings on posters, where the catalog has them. */
+  posterRatings: boolean
+  /** One large title at the top of Home. */
+  homeHero: boolean
   subtitleOutline: boolean
   rememberLastProfile: boolean
   debugLogging: boolean
@@ -72,6 +76,8 @@ export const defaultPreferences: DevicePreferences = {
   amoledBlack: false,
   accent: "amber",
   posterTitles: true,
+  posterRatings: false,
+  homeHero: false,
   subtitleOutline: true,
   rememberLastProfile: true,
   debugLogging: false,
@@ -127,6 +133,7 @@ export function applyPreferences(preferences: DevicePreferences): void {
   document.documentElement.classList.toggle("reduce-motion", preferences.reducedMotion)
   document.documentElement.classList.toggle("amoled-black", preferences.amoledBlack)
   document.documentElement.classList.toggle("hide-poster-titles", !preferences.posterTitles)
+  document.documentElement.classList.toggle("show-poster-ratings", preferences.posterRatings)
   document.documentElement.dataset.accent = preferences.accent
   document.documentElement.classList.toggle("subtitle-outline", preferences.subtitleOutline)
 }

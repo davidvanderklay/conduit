@@ -497,12 +497,26 @@ impl SettingsPage {
             |preferences, on| preferences.poster_titles = on,
             cx,
         );
+        let ratings = self.toggle(
+            "Ratings on posters",
+            "Show the IMDb rating when a catalog includes it.",
+            preferences.poster_ratings,
+            |preferences, on| preferences.poster_ratings = on,
+            cx,
+        );
+        let hero = self.toggle(
+            "Home banner",
+            "Show one large title at the top of Home.",
+            preferences.home_hero,
+            |preferences, on| preferences.home_hero = on,
+            cx,
+        );
         sections([
             titled(
                 "Theme",
                 [black.into_any_element(), accent.into_any_element()],
             ),
-            titled("Display", [titles]),
+            titled("Display", [titles, ratings, hero]),
         ])
     }
 

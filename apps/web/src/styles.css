@@ -15,6 +15,7 @@
 }
 
 @custom-variant untitled (.hide-poster-titles &);
+@custom-variant rated (.show-poster-ratings &);
 
 /* The accent is written as amber everywhere. These give amber another color. */
 [data-accent="amber"] {

@@ -81,6 +81,8 @@ internal fun MetaItem.asCatalogItem() = CatalogItem(
     background = background,
     description = description,
     releaseInfo = releaseInfo,
+    logo = logo,
+    imdbRating = imdbRating,
 )
 
 internal class WatchMetadataCache(
@@ -437,6 +439,8 @@ internal fun RichPosterCard(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .5f)))),
             )
             PosterWatchStatus(watch?.state ?: PosterWatchState.Unwatched, Modifier.align(Alignment.TopStart).padding(6.dp), hasRail = progress.showsRail())
+            // A library title has no rating of its own, so it shows the one its details brought, if they are here.
+            PosterRating(ratingLabel(item.imdbRating) ?: ratingLabel(metadataCache.metadataFor(item)?.imdbRating), Modifier.align(Alignment.TopEnd).padding(6.dp))
             ProgressRail(progress, Modifier.align(Alignment.BottomCenter))
         }
         if (showLabels) {

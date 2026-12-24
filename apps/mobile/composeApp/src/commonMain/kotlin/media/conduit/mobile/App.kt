@@ -139,6 +139,8 @@ fun App() {
         LocalReducedMotion provides (preferences.reduceAnimations || accessibility.reduceMotion),
         LocalScreenReader provides accessibility.screenReader,
         LocalPosterTitles provides preferences.posterTitles,
+        LocalPosterRatings provides preferences.posterRatings,
+        LocalHomeHero provides preferences.homeHero,
     ) {
     PicturesFadeIn()
     ConduitTheme(preferences.amoledBlack, preferences.accentColor) {

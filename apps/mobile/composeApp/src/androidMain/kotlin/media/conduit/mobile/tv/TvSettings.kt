@@ -788,6 +788,7 @@ private fun LazyListScope.appearanceSettings(model: TvShellModel) {
             model.onPreferencesChanged(preferences.copy(accentColor = AccentColor.valueOf(it)))
         }
     }
+    item { TvSettingToggle("Ratings on posters", "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { model.onPreferencesChanged(preferences.copy(posterRatings = it)) } }
     item { TvSettingToggle("Reduce animations", "Use simpler transitions and motion", preferences.reduceAnimations) { model.onPreferencesChanged(preferences.copy(reduceAnimations = it)) } }
 }
 

@@ -4333,6 +4333,8 @@ private fun AppearanceSettingsScreen(platform: PlatformInfo, preferences: Device
                 Spacer(Modifier.width(28.dp))
             }
             SettingsToggle("Poster titles", "Show titles under posters", preferences.posterTitles) { update(preferences.copy(posterTitles = it)) }
+            SettingsToggle("Ratings on posters", "Show the IMDb rating when a catalog includes it", preferences.posterRatings) { update(preferences.copy(posterRatings = it)) }
+            SettingsToggle("Home banner", "Show one large title at the top of Home", preferences.homeHero) { update(preferences.copy(homeHero = it)) }
             SettingsValueAction("Navigation style", displayedNavigationStyle.label) { showNavigation = true }
             SettingsValueAction("Navigation placement", if (preferences.railOnTablets) "Left rail" else "Bottom bar") { showPlacement = true }
         }

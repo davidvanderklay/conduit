@@ -23,6 +23,7 @@ mod discover;
 mod episodes;
 mod external_player;
 mod focus;
+mod hero;
 mod home;
 mod household;
 mod images;
@@ -775,10 +776,10 @@ impl Conduit {
     /// Opens one of `SECTIONS`, also from search results.
     fn navigate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.rebuild(cx);
-        let Page::Home(_, account) = &self.page else {
+        let Page::Home(home, account) = &self.page else {
             return;
         };
-        let account = account.clone();
+        let (home, account) = (home.clone(), account.clone());
         account.search.update(cx, |search, cx| search.close(cx));
         self.section = match index {
             DISCOVER => Section::Discover,
@@ -848,7 +849,10 @@ impl Conduit {
                 .detach();
                 Section::Settings(page)
             }
-            _ => Section::Home,
+            _ => {
+                home.update(cx, |home, _| home.opened());
+                Section::Home
+            }
         };
         cx.notify();
     }
@@ -1110,7 +1114,7 @@ impl Conduit {
                 poster: item.poster.clone(),
                 // An episode's picture is not the title's background.
                 background: item.artwork.clone().filter(|_| movie),
-                description: None,
+                ..Default::default()
             },
             video_id: Some(item.video_id.clone()),
             start: Start::Automatic,

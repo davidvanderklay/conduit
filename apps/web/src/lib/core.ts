@@ -49,6 +49,7 @@ export interface CatalogItem {
   releaseInfo?: string
   runtime?: string
   genres?: string[]
+  imdbRating?: string
 }
 
 export interface Video {

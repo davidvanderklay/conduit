@@ -327,9 +327,7 @@ mod tests {
             id: id.into(),
             media_type: "movie".into(),
             name: id.into(),
-            poster: None,
-            background: None,
-            description: None,
+            ..Default::default()
         };
         let mut found = Found::default();
         let mut answer = |addon: &str, items| found.add("Movies".into(), addon.into(), items);
