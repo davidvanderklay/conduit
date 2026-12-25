@@ -67,12 +67,10 @@ jobs:
         run: pnpm check:deps
       - name: Audit production dependencies
         run: pnpm audit --prod --audit-level high
-      - run: pnpm test:releases
-      - run: pnpm test:updates
+      # The web app's checks read what this builds.
       - run: pnpm core:build
-      - run: pnpm check
-      - run: pnpm test
-      - run: pnpm build
+      - name: Check, test and build
+        run: pnpm exec vp run --no-bail --log grouped ci
 
   # Has its own workspace, so the checks above do not cover it.
   desktop-gpui:
