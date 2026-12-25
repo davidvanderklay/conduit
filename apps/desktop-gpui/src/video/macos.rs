@@ -1,9 +1,9 @@
 //! Shows mpv in a view below GPUI's controls.
 //!
-//! mpv's OpenGL render API draws into a `CAOpenGLLayer`, as `render_macos.rs` of
-//! the Electron app does. GPUI's view covers the video's, so all mouse input
-//! goes to GPUI. Its `NativeView` would have to be an element of the player and
-//! takes the mouse for itself.
+//! mpv's OpenGL render API draws into a `CAOpenGLLayer`, a structure adapted from
+//! Harbor (see `THIRD_PARTY_NOTICES.md`). GPUI's view covers the video's, so all
+//! mouse input goes to GPUI. Its `NativeView` would have to be an element of the
+//! player and takes the mouse for itself.
 //!
 //! Everything here runs on the main thread. mpv's own thread only asks for the
 //! next frame.

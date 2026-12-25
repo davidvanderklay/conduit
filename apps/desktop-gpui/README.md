@@ -178,7 +178,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Resuming the saved source, and the source tried when it fails | `stream-selection.ts` | `PlaybackResume.kt` | full |
 | Switching sources while watching | not there | `PlaybackSession.kt` | full, a clip that ends before the current position counts as failed |
 | Asking whether to resume | `preferences.ts`, saved but not used | `PlaybackResume.kt` | full |
-| Opening a source in another player | `external-player.ts`, `main.ts` in `apps/desktop/electron` | not compared | full, a failure is not noticed on Windows |
+| Opening a source in another player | `external-player.ts` | not compared | full, a failure is not noticed on Windows |
 | Audio and subtitle memory per title | `title-playback.ts` | `TitlePlayback.kt` | full |
 | Automatic subtitle choice | `subtitle-selection.ts` | `SubtitleSelection.kt` | full |
 | Subtitle groups and auto sync | `subtitle-groups.ts`, `subtitle-auto-sync.ts` | not compared | full, the matching is in the core |
@@ -195,8 +195,8 @@ twice today, once in TypeScript and once in Kotlin.
 | Trakt, Simkl and MDBList | `integrations.ts` | not compared | full, the server does the syncing |
 | Installing, ordering and removing add-ons | `addons-view.tsx` in `components` | not compared | full, no SVG logos |
 | Linking and copying add-ons between profiles | `addon-sharing.ts`, `addon-source.tsx` in `components` | `AddonSharing.kt`, `AddonSourceSheet.kt` | full |
-| Versions and updates | `updates.ts`, `updates-view.tsx` in `components`, `updates.ts` in `apps/desktop/electron` | not compared | full |
-| Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
+| Versions and updates | `updates.ts`, `updates-view.tsx` in `components` | not compared | full |
+| Torrents | `stream-selection.ts` | not compared | full, through the same helper |
 | Media keys and what is playing | `media-session.ts` | not compared | full, through the `souvlaki` crate |
 | Watch party | `watch-party.ts`, `watch-party-dialog.tsx` in `components` | `WatchPartySession.kt` | full, invitation links are pasted, not opened |
 | Metadata clean-up, filling Cinemeta's gaps, episode order and next episode | `metadata.ts`, `cinemeta.ts` | not compared | reduced |

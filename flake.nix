@@ -25,20 +25,12 @@
             pkg-config
             openssl
             postgresql_17
-            mpv
-            electron
           ]) ++ pkgs.lib.optionals pkgs.stdenv.isDarwin (with pkgs; [
             libiconv
-          ]) ++ pkgs.lib.optionals pkgs.stdenv.isLinux (with pkgs; [
-            dbus
-            glib
-            libglvnd
-            libx11
           ]);
 
           shellHook = ''
             export RUST_BACKTRACE=1
-            export CONDUIT_ELECTRON_BIN="$(command -v electron)"
           '';
         };
       });
