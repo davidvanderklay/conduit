@@ -123,3 +123,8 @@ incremental = false
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# One unit would leave this crate, the largest by far, on a single core for up to
+# eleven minutes of a release. The app gets about 4% larger.
+[profile.dist.package.conduit-gpui]
+codegen-units = 16
