@@ -357,7 +357,9 @@ jobs:
     name: Verify public macOS DMGs
     if: needs.publish.result == 'success'
     needs: [publish]
-    runs-on: macos-15
+    # The jobs that built these files ran hdiutil on them, so matching checksums
+    # are enough here. Waiting for a Mac held up the update feed.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -392,10 +394,8 @@ jobs:
               --header 'Accept: application/octet-stream' \
               "$asset_url" --output "$downloaded_dmg"
             expected="$(<"$expected_dmg.sha256")"
-            actual="$(shasum -a 256 "$downloaded_dmg" | awk '{print $1}')"
+            actual="$(sha256sum "$downloaded_dmg" | awk '{print $1}')"
             test "$expected" = "$actual"
-            hdiutil imageinfo "$downloaded_dmg"
-            hdiutil verify "$downloaded_dmg"
           done
 
   publish-pages:
