@@ -125,7 +125,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-          fetch-depth: 0
       # Saved on main by release-caches.yml. Keep the key in sync. A stale match is
       # safe because flatpak-builder checks every module's checksum.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -162,7 +161,10 @@ jobs:
       - name: Restore published repository
         if: github.event_name == 'push'
         run: |
-          if git show-ref --verify --quiet refs/remotes/origin/flatpak-repo; then
+          # Only the latest version: the branch's history is 2.5 GB.
+          if git ls-remote --exit-code --heads origin flatpak-repo > /dev/null; then
+            git fetch --no-tags --depth=1 origin \
+              +refs/heads/flatpak-repo:refs/remotes/origin/flatpak-repo
             git worktree add -B flatpak-repo flatpak-site origin/flatpak-repo
             test -f flatpak-site/repo/config
             mkdir -p flatpak-site/repo/refs/remotes
@@ -344,6 +346,8 @@ jobs:
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
           fetch-depth: 0
+          # History without old file contents: flatpak-repo alone holds 2.5 GB of them.
+          filter: blob:none
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: conduit-*
