@@ -32,6 +32,7 @@ apps/desktop/libmpv/
 
 flatpak/appdir/
 .flatpak-builder/
+.appimage-libraries/
 flatpak-build/
 flatpak-repo/
 

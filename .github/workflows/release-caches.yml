@@ -1,14 +1,18 @@
-name: Flatpak dependency cache
+name: Release dependency caches
 
 # Release tags can only read caches saved on main, so build the pinned Flatpak
-# modules here and let release.yml rebuild nothing but Conduit itself. The
-# schedule reseeds the cache before the nightly if GitHub has evicted it.
+# modules and the AppImage's libraries here and let release.yml rebuild nothing
+# but Conduit itself. The schedule reseeds the caches before the nightly if
+# GitHub has evicted them.
 on:
   push:
     branches: [main]
     paths:
       - flatpak/media.conduit.desktop.yml
-      - .github/workflows/flatpak-cache.yml
+      - apps/desktop-gpui/packaging/linux/Dockerfile
+      - apps/desktop-gpui/packaging/linux/libraries.sh
+      - apps/desktop-gpui/packaging/linux/sources.txt
+      - .github/workflows/release-caches.yml
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
@@ -17,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: flatpak-cache-${{ github.ref }}
+  group: release-caches-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -59,3 +63,21 @@ jobs:
         with:
           path: .flatpak-builder
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  appimage-libraries:
+    name: Build AppImage libraries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Keep this key in sync with release.yml.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: .appimage-libraries
+          key: appimage-libraries-${{ hashFiles('apps/desktop-gpui/packaging/linux/Dockerfile', 'apps/desktop-gpui/packaging/linux/libraries.sh', 'apps/desktop-gpui/packaging/linux/sources.txt') }}
+      - name: Build the libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          docker build --file apps/desktop-gpui/packaging/linux/Dockerfile \
+            --target libraries --output .appimage-libraries .
+          du -sh .appimage-libraries
