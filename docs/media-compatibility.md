@@ -28,7 +28,7 @@ again if you go back. It needs about 768 MiB of free space. The download is dele
 when the video closes.
 
 Every desktop package brings its own libmpv. See the
-[third-party notices](https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md#desktop-app)
+[third-party notices](https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md#desktop-app)
 for the versions and sources.
 
 For troubleshooting, `CONDUIT_GPUI_MPV` sets mpv options for one run, such as

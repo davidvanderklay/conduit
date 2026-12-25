@@ -137,7 +137,7 @@ certificate and notarization.
 ### Updates
 
 `CONDUIT_UPDATE_FEED` is the address of the feed without the track, such as
-`https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop`. Without both variables the app
+`https://raw.githubusercontent.com/conduit-media/conduit/update-feeds/desktop`. Without both variables the app
 never looks for updates, so a build from source does not replace itself with a release.
 
 The app checks at the start and every 12 hours, downloads when asked to, and compares the SHA-512 sum. The AppImage
@@ -199,7 +199,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
 | Media keys and what is playing | `media-session.ts` | not compared | full, through the `souvlaki` crate |
 | Watch party | `watch-party.ts`, `watch-party-dialog.tsx` in `components` | `WatchPartySession.kt` | full, invitation links are pasted, not opened |
-| Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
+| Metadata clean-up, filling Cinemeta's gaps, episode order and next episode | `metadata.ts`, `cinemeta.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |
 | Browser sign-in | `desktop-auth.ts` | not compared | full |
 

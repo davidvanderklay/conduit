@@ -132,12 +132,12 @@ Preview notes without publishing from the intended release checkout:
 
 ```sh
 COMPONENT=android RELEASE_TAG=android/v0.2.0 \
-  GITHUB_REPOSITORY=davidvanderklay/conduit \
+  GITHUB_REPOSITORY=conduit-media/conduit \
   node scripts/publish-component-release.mjs --dry-run
 ```
 
 Component releases do not change GitHub's global latest-release marker. Browse
-[all releases](https://github.com/davidvanderklay/conduit/releases) and select the
+[all releases](https://github.com/conduit-media/conduit/releases) and select the
 component you need, rather than using `/releases/latest` for downloads.
 Compose files belong to server and web releases, not desktop or mobile releases.
 The hosted demo still deploys from main through its separate workflow.
@@ -168,8 +168,8 @@ The bundle identifier is `media.conduit.mobile`, and the app requires iOS 15 or
 newer. The Apple mobile
 application is GPLv3, so every distributed IPA must be accompanied by the
 corresponding source and build instructions described in
-[`apps/mobile/iosApp/LICENSE`](https://github.com/davidvanderklay/conduit/blob/main/apps/mobile/iosApp/LICENSE) and
-[`THIRD_PARTY_NOTICES.md`](https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md).
+[`apps/mobile/iosApp/LICENSE`](https://github.com/conduit-media/conduit/blob/main/apps/mobile/iosApp/LICENSE) and
+[`THIRD_PARTY_NOTICES.md`](https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md).
 
 To exercise the same packaging path without creating a release, run the
 **iOS release** workflow manually. Its IPA is available from the workflow
@@ -233,7 +233,7 @@ accept. Do not commit the keystore or its encoded contents.
 
 `.github/workflows/release.yml` builds these packages with the scripts in
 `apps/desktop-gpui/packaging`. The app's
-[README](https://github.com/davidvanderklay/conduit/blob/main/apps/desktop-gpui/README.md#packages)
+[README](https://github.com/conduit-media/conduit/blob/main/apps/desktop-gpui/README.md#packages)
 says how to run them on your own computer.
 
 There are no paid signing certificates. Windows builds are unsigned, and Mac
@@ -260,7 +260,7 @@ user:
 
 ```sh
 flatpak remote-add --user --if-not-exists conduit \
-  https://davidvanderklay.github.io/conduit/conduit.flatpakrepo
+  https://conduit-media.github.io/conduit/conduit.flatpakrepo
 flatpak install --user conduit media.conduit.desktop//master
 flatpak run media.conduit.desktop
 ```
@@ -291,11 +291,11 @@ flatpak update --user --verbose media.conduit.desktop
 ```
 
 If the repository cannot be reached, check the
-[`conduit.flatpakrepo`](https://davidvanderklay.github.io/conduit/conduit.flatpakrepo)
+[`conduit.flatpakrepo`](https://conduit-media.github.io/conduit/conduit.flatpakrepo)
 URL and the repository's GitHub Pages deployment. Do not bypass a signature
 failure with `--no-gpg-verify`; verify the published signing-key fingerprint
 with a maintainer first. The workflow publishes the current full fingerprint at
-[`conduit-flatpak-signing-key.txt`](https://davidvanderklay.github.io/conduit/conduit-flatpak-signing-key.txt).
+[`conduit-flatpak-signing-key.txt`](https://conduit-media.github.io/conduit/conduit-flatpak-signing-key.txt).
 
 The standalone bundle remains a fallback. Download `conduit.flatpak` from the
 GitHub release and install it with:

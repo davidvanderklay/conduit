@@ -1383,21 +1383,21 @@ function AboutSettings({ tmdbEnabled }: { tmdbEnabled: boolean }) {
           icon={Heart}
           title="Supporters & contributors"
           description="conduit is open source and built by its community."
-          href="https://github.com/davidvanderklay/conduit"
+          href="https://github.com/conduit-media/conduit"
         />
         <Divider />
         <InfoAction
           icon={ShieldCheck}
           title="Privacy policy"
           description="Your account, profile, library, and viewing data stay on the server you choose."
-          href="https://github.com/davidvanderklay/conduit#data-and-privacy-model"
+          href="https://github.com/conduit-media/conduit#data-and-privacy-model"
         />
         <Divider />
         <InfoAction
           icon={BadgeInfo}
           title="Licenses & attribution"
           description="conduit is MIT licensed and includes open-source software listed in THIRD_PARTY_NOTICES.md."
-          href="https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md"
+          href="https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md"
         />
       </Section>
       <Section title="Application">

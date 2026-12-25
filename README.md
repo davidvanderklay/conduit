@@ -5,7 +5,7 @@ Share household profiles, libraries, and watch progress across your devices.
 Clients fetch catalogs and media directly from add-ons and sources.
 
 [Install](docs/installation.md) · [Self-host](docs/deployment.md) ·
-[Contribute](CONTRIBUTING.md) · [Ask a question](https://github.com/davidvanderklay/conduit/discussions)
+[Contribute](CONTRIBUTING.md) · [Ask a question](https://github.com/conduit-media/conduit/discussions)
 
 ![Desktop app showing Home with Continue Watching and add-on catalogs](docs/assets/screenshots/desktop-home.jpg)
 
@@ -25,10 +25,10 @@ Pre-release software. Keep profile exports and database backups.
 
 Code, documentation, reproducible bug reports, and device testing are welcome.
 
-- Pick a [good first issue](https://github.com/davidvanderklay/conduit/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
+- Pick a [good first issue](https://github.com/conduit-media/conduit/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
   and comment before starting.
 - Read the [contribution guide](CONTRIBUTING.md) and [development setup](docs/development.md).
-- Use [Discussions](https://github.com/davidvanderklay/conduit/discussions) for questions,
+- Use [Discussions](https://github.com/conduit-media/conduit/discussions) for questions,
   ideas, and device test results.
 
 ## What Conduit does
@@ -81,7 +81,7 @@ Install the signed Flatpak repository and Conduit for the current user:
 
 ```sh
 flatpak remote-add --user --if-not-exists conduit \
-  https://davidvanderklay.github.io/conduit/conduit.flatpakrepo
+  https://conduit-media.github.io/conduit/conduit.flatpakrepo
 flatpak install --user conduit media.conduit.desktop//master
 ```
 
@@ -99,8 +99,8 @@ version, without the `v`:
 ```sh
 mkdir conduit && cd conduit
 release=server/vYOUR_VERSION
-curl -fsSLO "https://github.com/davidvanderklay/conduit/releases/download/${release}/compose.yaml"
-curl -fsSLO "https://github.com/davidvanderklay/conduit/releases/download/${release}/default.env.docker.example"
+curl -fsSLO "https://github.com/conduit-media/conduit/releases/download/${release}/compose.yaml"
+curl -fsSLO "https://github.com/conduit-media/conduit/releases/download/${release}/default.env.docker.example"
 cp default.env.docker.example .env
 # Edit .env and replace every replace-with-* value. Check the pinned versions,
 # since the web image can be older than the newest web release.
@@ -115,7 +115,7 @@ backups, bootstrap modes, and upgrades.
 
 ## Documentation
 
-Read the [documentation site](https://davidvanderklay.github.io/conduit/docs/)
+Read the [documentation site](https://conduit-media.github.io/conduit/docs/)
 for navigation and search, or browse the Markdown guides below.
 
 - [Installation and Stable/Nightly tracks](docs/installation.md)

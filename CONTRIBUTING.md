@@ -6,13 +6,13 @@ the current priorities and product scope.
 
 ## Find something to work on
 
-- Browse [good first issues](https://github.com/davidvanderklay/conduit/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
+- Browse [good first issues](https://github.com/conduit-media/conduit/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
   for small tasks with a defined outcome.
-- Browse [help wanted](https://github.com/davidvanderklay/conduit/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22)
+- Browse [help wanted](https://github.com/conduit-media/conduit/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22)
   for work that needs more investigation or platform experience.
 - Ask setup questions and discuss ideas in
-  [GitHub Discussions](https://github.com/davidvanderklay/conduit/discussions).
-- Report ordinary bugs through the [issue forms](https://github.com/davidvanderklay/conduit/issues/new/choose).
+  [GitHub Discussions](https://github.com/conduit-media/conduit/discussions).
+- Report ordinary bugs through the [issue forms](https://github.com/conduit-media/conduit/issues/new/choose).
   Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 Comment on an issue before starting so other contributors know you're working

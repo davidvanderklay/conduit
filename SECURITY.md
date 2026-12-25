@@ -16,7 +16,7 @@ vulnerability. Public reports can expose users before a fix is available.
 
 The preferred reporting channel is GitHub's private vulnerability reporting:
 
-**[Report a vulnerability privately](https://github.com/davidvanderklay/conduit/security/advisories/new)**
+**[Report a vulnerability privately](https://github.com/conduit-media/conduit/security/advisories/new)**
 
 If GitHub does not show the private reporting form, open a public issue titled
 `Security contact request` without including vulnerability details or secrets.
@@ -58,7 +58,7 @@ before making technical details public. We do not currently operate a bug
 bounty program.
 
 Published advisories, when available, are listed in the repository's
-[GitHub security advisories](https://github.com/davidvanderklay/conduit/security/advisories).
+[GitHub security advisories](https://github.com/conduit-media/conduit/security/advisories).
 
 ## Supported versions
 

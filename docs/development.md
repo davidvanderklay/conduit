@@ -236,7 +236,7 @@ The desktop app in `apps/desktop-gpui` is written in Rust with GPUI. It copies t
 look and behavior of the web interface but shares no code with it, so a change
 to one usually needs the same change in the other. libmpv draws below the app's
 controls. The app's
-[README](https://github.com/davidvanderklay/conduit/blob/main/apps/desktop-gpui/README.md)
+[README](https://github.com/conduit-media/conduit/blob/main/apps/desktop-gpui/README.md)
 covers setup on each system, packaging, how video works, and which logic exists
 more than once.
 
@@ -339,7 +339,7 @@ against the configured `WEB_ORIGIN`.
 
 ## Documentation
 
-The [documentation site](https://davidvanderklay.github.io/conduit/docs/) is built
+The [documentation site](https://conduit-media.github.io/conduit/docs/) is built
 with MkDocs and Material from `docs/`. Its layout has topic navigation, an
 article, and a page outline, with search and a black background. Keep new pages
 in `mkdocs.yml` so they appear in navigation. Python 3.12 is used in CI.

@@ -16,6 +16,7 @@ mod app_update;
 mod browser_sign_in;
 mod calendar;
 mod chrome;
+mod cinemeta;
 mod collections;
 mod continuing;
 mod details;

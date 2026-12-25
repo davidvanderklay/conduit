@@ -65,6 +65,12 @@ internal fun playbackTitle(
     ).joinToString(" - ").ifBlank { fallback }
 }
 
+/** The episode under the show name in the player. The number comes first, so a long name cannot cut it off. */
+internal fun playerEpisodeLabel(request: PlaybackRequest): String? = listOfNotNull(
+    request.season?.let { "S${it}E${request.episode ?: 0}" },
+    request.episodeTitle?.takeIf { it.isNotBlank() && it != request.mediaItem?.name },
+).joinToString(" · ").ifBlank { null }
+
 internal fun queueItemPlaybackTitle(item: PlaybackQueueItem): String = playbackTitle(
     title = item.videoTitle,
     fallback = item.name,

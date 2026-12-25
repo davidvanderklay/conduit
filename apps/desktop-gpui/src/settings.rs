@@ -39,7 +39,7 @@ use integrations::Integrations;
 use profile::ProfileSettings;
 use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
-const REPOSITORY: &str = "https://github.com/davidvanderklay/conduit";
+const REPOSITORY: &str = "https://github.com/conduit-media/conduit";
 /// The space between columns and between sections.
 const GAP: f32 = 28.;
 

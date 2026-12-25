@@ -16,7 +16,7 @@ priority over feature count.
 ## Current: mobile release hardening
 
 The shared iOS and Android clients are in use, and the near-term work is
-[release hardening](https://github.com/davidvanderklay/conduit/issues/9):
+[release hardening](https://github.com/conduit-media/conduit/issues/9):
 
 - Device-matrix testing across real Android hardware, emulators, and supported
   iOS versions
@@ -53,9 +53,9 @@ real devices.
 
 These are open for discussion and have no order or date:
 
-- [Cloudstream plugins](https://github.com/davidvanderklay/conduit/issues/330)
-- [More themes and layout options](https://github.com/davidvanderklay/conduit/issues/326)
-- [Collections](https://github.com/davidvanderklay/conduit/issues/323)
+- [Cloudstream plugins](https://github.com/conduit-media/conduit/issues/330)
+- [More themes and layout options](https://github.com/conduit-media/conduit/issues/326)
+- [Collections](https://github.com/conduit-media/conduit/issues/323)
 
 ## Public access
 
@@ -100,7 +100,7 @@ than as an unrelated file browser.
 - Multiple carefully scoped instance administrators
 - Improved linked-account and OAuth-rotation controls
 - Passkeys
-- [Signed and notarized macOS releases](https://github.com/davidvanderklay/conduit/issues/25)
+- [Signed and notarized macOS releases](https://github.com/conduit-media/conduit/issues/25)
 - Backup/restore tooling and audit events
 - Performance and accessibility work across clients
 

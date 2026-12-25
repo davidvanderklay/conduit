@@ -1,8 +1,8 @@
 site_name: Conduit
 site_description: Install, use, and self-host Conduit.
-site_url: https://davidvanderklay.github.io/conduit/docs/
-repo_url: https://github.com/davidvanderklay/conduit
-repo_name: davidvanderklay/conduit
+site_url: https://conduit-media.github.io/conduit/docs/
+repo_url: https://github.com/conduit-media/conduit
+repo_name: conduit-media/conduit
 edit_uri: edit/main/docs/
 site_dir: site/docs
 strict: true

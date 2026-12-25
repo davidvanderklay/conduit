@@ -13,8 +13,8 @@ environment template into any empty directory. No source checkout is needed:
 ```sh
 mkdir conduit && cd conduit
 release=server/vYOUR_VERSION
-curl --fail --location --remote-name "https://github.com/davidvanderklay/conduit/releases/download/${release}/compose.yaml"
-curl --fail --location --remote-name "https://github.com/davidvanderklay/conduit/releases/download/${release}/default.env.docker.example"
+curl --fail --location --remote-name "https://github.com/conduit-media/conduit/releases/download/${release}/compose.yaml"
+curl --fail --location --remote-name "https://github.com/conduit-media/conduit/releases/download/${release}/default.env.docker.example"
 cp default.env.docker.example .env
 ```
 
