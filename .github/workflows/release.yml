@@ -125,12 +125,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-<<<<<<< HEAD
-          fetch-depth: 0
       # Saved on main by release-caches.yml. Keep the key in sync. A stale match is
-=======
-      # Saved on main by flatpak-cache.yml. Keep the key in sync. A stale match is
->>>>>>> ci/partial-clone
       # safe because flatpak-builder checks every module's checksum.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
