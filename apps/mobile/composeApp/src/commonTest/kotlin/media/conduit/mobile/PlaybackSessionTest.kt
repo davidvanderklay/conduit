@@ -795,6 +795,36 @@ class PlaybackSessionTest {
     }
 
     @Test
+    fun minimizingFromEpisodesKeepsDetailsOpenAndPlaybackRunning() {
+        val controller = PlaybackSessionController(TestScope())
+        val request = PlaybackRequest(
+            identity = PlaybackIdentity("profile", "series", "media", "episode-1"),
+            url = "https://example.test/episode-1.m3u8",
+            title = "Episode 1",
+            mediaName = "Series",
+            hasEpisodes = true,
+        )
+        controller.start(
+            request,
+            PlaybackSessionCallbacks(
+                persist = { _, _ -> },
+                playNext = {},
+                openEpisodes = {},
+                minimized = { error("Minimizing to details must not navigate back") },
+                closed = { error("Playback must stay open") },
+            ),
+        )
+        controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 42_000, durationMs = 120_000))
+        val before = controller.state
+        controller.openEpisodes()
+        controller.minimize(notifyOwner = false)
+
+        assertEquals(before.copy(presentation = PlaybackPresentation.Mini), controller.state)
+        controller.restore()
+        assertEquals(before, controller.state)
+    }
+
+    @Test
     fun openingEpisodePickerKeepsThePlayerFullScreen() {
         var selectedEpisode: String? = null
         val controller = PlaybackSessionController(TestScope())

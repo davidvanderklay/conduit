@@ -1333,18 +1333,15 @@ private fun AppShell(
             profileDownloads?.onProgressChanged = onPlaybackProgressChanged
             profileDownloads?.onPlayQueueItem = openQueuedItem
         }
+        fun openPlayingDetails() {
+            val request = playbackSession.state.request ?: return
+            selectMedia(request.mediaItem ?: return, request.identity.videoId)
+            selectedMediaBackRestore = null
+        }
         val restorePlayer: () -> Unit = {
             // Minimizing, or opening another title, closes the details screen that owns source,
             // episode and next-episode actions. Reopen it under the player so they work.
-            val request = playbackSession.state.request
-            val media = request?.mediaItem
-            if (media != null && !playbackSession.hasLiveOwner) {
-                selectedMedia = media
-                selectedVideoId = request.identity.videoId
-                selectedMediaReturnsToOrigin = false
-                selectedMediaOpenMode = MediaOpenMode.Details
-                selectedMediaBackRestore = null
-            }
+            if (!playbackSession.hasLiveOwner) openPlayingDetails()
             playbackSession.restore()
         }
         val openBrowse: (MobileBrowseTarget) -> Unit = { target ->
@@ -1633,6 +1630,10 @@ private fun AppShell(
             skipSegmentsRepository = remember { SkipSegmentsRepository() },
             titlePlayback = titlePlayback,
             onRestore = restorePlayer,
+            onShowDetails = {
+                openPlayingDetails()
+                playbackSession.minimize(notifyOwner = false)
+            },
         )
         if (tv == null && queueManagerOpen && playbackSession.state.request == null) {
             PlaybackQueueDrawer(
@@ -1944,6 +1945,7 @@ private fun BoxScope.PlaybackSessionHost(
     skipSegmentsRepository: SkipSegmentsRepository,
     titlePlayback: TitlePlaybackRepository,
     onRestore: () -> Unit,
+    onShowDetails: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val session = controller.state
@@ -2651,6 +2653,7 @@ private fun BoxScope.PlaybackSessionHost(
                     actionItem = request.mediaItem,
                     onMutation = onMutation,
                     onDismiss = controller::closeEpisodes,
+                    onShowDetails = onShowDetails,
                     onSelect = { controller.selectEpisode(it.id) },
                     onPlayQueuedItem = { queued ->
                         controller.closeEpisodes()

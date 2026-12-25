@@ -2976,6 +2976,7 @@ internal fun PlayerEpisodeDrawer(
     onDismiss: () -> Unit,
     onSelect: (VideoItem) -> Unit,
     fullscreen: Boolean = false,
+    onShowDetails: (() -> Unit)? = null,
     onPlayQueuedItem: (PlaybackQueueItem) -> Unit = {},
 ) {
     val seasons = videos.mapNotNull(VideoItem::season)
@@ -3082,7 +3083,22 @@ internal fun PlayerEpisodeDrawer(
                         style = if (fullscreen) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (onShowDetails != null) {
+                        FilledTonalButton(
+                            onClick = onShowDetails,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = .1f),
+                                contentColor = Color.White,
+                            ),
+                            contentPadding = PaddingValues(start = 14.dp, end = 8.dp),
+                        ) {
+                            Text("Show details", fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp))
+                        }
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, "Close", tint = Color.White)
                     }
