@@ -87,9 +87,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+      # Saved on main by release-caches.yml. Keep the key in sync. Without it, the
+      # build makes the libraries itself.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: libraries
+        with:
+          path: .appimage-libraries
+          key: appimage-libraries-${{ hashFiles('apps/desktop-gpui/packaging/linux/Dockerfile', 'apps/desktop-gpui/packaging/linux/libraries.sh', 'apps/desktop-gpui/packaging/linux/sources.txt') }}
       - name: Build the AppImage
+        env:
+          LIBRARIES_CACHED: ${{ steps.libraries.outputs.cache-hit }}
         run: |
+          libraries=()
+          if [ "$LIBRARIES_CACHED" = true ]; then
+            libraries=(--build-context libraries=.appimage-libraries)
+          fi
           docker build --file apps/desktop-gpui/packaging/linux/Dockerfile --output dist \
+            "${libraries[@]}" \
             --build-arg VITE_API_URL \
             --build-arg "CONDUIT_VERSION=$VERSION" \
             --build-arg "CONDUIT_UPDATE_FEED=$UPDATE_FEED" .
@@ -112,7 +126,7 @@ jobs:
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
           fetch-depth: 0
-      # Saved on main by flatpak-cache.yml. Keep the key in sync. A stale match is
+      # Saved on main by release-caches.yml. Keep the key in sync. A stale match is
       # safe because flatpak-builder checks every module's checksum.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -284,6 +298,16 @@ jobs:
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      # Compiling the dependencies takes this slow runner about ten minutes. Saved
+      # on main by release-caches.yml, because a tag cannot read another tag's cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: matrix.arch == 'x64'
+        with:
+          workspaces: |
+            apps/desktop-gpui
+            .
+          shared-key: release-macos-x64
+          save-if: false
       # Also checks the signature, and that the app brings its own libraries.
       - name: Build the app
         env:
