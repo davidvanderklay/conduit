@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "component": "android",
   "track": "nightly",
-  "version": "0.1.7-nightly.20261224.100",
-  "commit": "aea91c61420afcc9aece9d09be3d7e409b4e3a11",
-  "publishedAt": "2026-12-24T22:13:26Z",
-  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/android%2Fv0.1.7-nightly.20261224.100",
+  "version": "0.1.7-nightly.20261225.101",
+  "commit": "994866081843d0e7df9cdd6601992e59e3c0001f",
+  "publishedAt": "2026-12-25T01:03:05Z",
+  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/android%2Fv0.1.7-nightly.20261225.101",
   "apiLevel": 1,
   "minimumApiLevel": 1
 }
