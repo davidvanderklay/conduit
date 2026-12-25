@@ -3,6 +3,8 @@ package media.conduit.mobile.account
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -15,10 +17,18 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.Json
@@ -469,6 +479,118 @@ class ConduitApiTest {
         assertEquals(listOf("Old", "Old"), reload.first().catalogs.map { it.items.single().name })
         assertEquals(listOf("Old", "New"), reload.last().catalogs.map { it.items.single().name })
         assertEquals(1, reload.last().failedRequests)
+    }
+
+    /** Six rows and a collection of six catalogs from one slow add-on, and one row from a quick one. */
+    private fun slowAndQuickAddons(): List<InstalledAddonSummary> {
+        fun addon(id: String, count: Int) = InstalledAddonSummary(
+            id = id,
+            manifestId = id,
+            manifestUrl = "https://$id.example/manifest.json",
+            manifest = Json.parseToJsonElement(
+                """{"name":"$id","catalogs":[${(1..count).joinToString { """{"id":"c$it","type":"movie"}""" }}]}""",
+            ).jsonObject,
+            position = 0,
+            enabled = true,
+        )
+        val sources = (1..6).map { Json.parseToJsonElement("""{"kind":"catalog","addon":"slow","type":"movie","id":"s$it"}""").jsonObject }
+        return listOf(addon("slow", 6), addon("quick", 1)).withCollections(listOf(MediaCollection("mine", "Mine", sources)))
+    }
+
+    @Test
+    fun homeRequestsTakeTurnsPerHost() = runTest {
+        val arrived = Channel<String>(Channel.UNLIMITED)
+        val answers = Channel<Unit>(Channel.UNLIMITED)
+        val api = ConduitApi(HttpClient(MockEngine { request ->
+            if (request.url.host == "slow.example") {
+                arrived.send(request.url.encodedPath)
+                answers.receive()
+            }
+            respond(
+                """{"metas":[{"id":"tt1","type":"movie","name":"A Movie"}]}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }) { install(ContentNegotiation) { json() } })
+        val quickShown = CompletableDeferred<Unit>()
+        val result = async {
+            api.loadHomeCatalogs(slowAndQuickAddons())
+                .onEach { result -> if (result.catalogs.any { it.addonId == "quick" }) quickShown.complete(Unit) }
+                .last()
+        }
+
+        // The slow add-on is full, and the quick one is shown anyway.
+        repeat(HOME_REQUESTS_PER_HOST) { arrived.receive() }
+        quickShown.await()
+        withContext(Dispatchers.Default) { delay(50) }
+        assertTrue(arrived.tryReceive().isFailure)
+
+        // One answer lets exactly one more request through.
+        answers.send(Unit)
+        arrived.receive()
+        withContext(Dispatchers.Default) { delay(50) }
+        assertTrue(arrived.tryReceive().isFailure)
+
+        repeat(11) { answers.send(Unit) }
+        val home = result.await()
+        assertEquals(0, home.failedRequests)
+        assertEquals(listOf("mine", "c1", "c2", "c3", "c4", "c5", "c6", "c1"), home.catalogs.map { it.catalogId })
+    }
+
+    @Test
+    fun cancellingAHomeLoadStopsItsRequestsAndSendsNoMore() = runTest {
+        val arrived = Channel<Unit>(Channel.UNLIMITED)
+        val stopped = Channel<Unit>(Channel.UNLIMITED)
+        val api = ConduitApi(HttpClient(MockEngine {
+            arrived.send(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                stopped.trySend(Unit)
+            }
+        }) { install(ContentNegotiation) { json() } })
+        val shown = mutableListOf<HomeCatalogResult>()
+        val load = launch { api.loadHomeCatalogs(slowAndQuickAddons().filter { it.id != "quick" }).collect { shown += it } }
+        repeat(HOME_REQUESTS_PER_HOST) { arrived.receive() }
+
+        load.cancelAndJoin()
+        repeat(HOME_REQUESTS_PER_HOST) { stopped.receive() }
+        withContext(Dispatchers.Default) { delay(50) }
+        assertTrue(arrived.tryReceive().isFailure)
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun onlyHomeWaitsLongerForAnAddon() = runTest {
+        val timeouts = Channel<Pair<String, HttpTimeoutConfig?>>(Channel.UNLIMITED)
+        val api = ConduitApi(HttpClient(MockEngine { request ->
+            timeouts.send(request.url.encodedPath to request.getCapabilityOrNull(HttpTimeoutCapability))
+            respond(
+                """{"metas":[{"id":"tt1","type":"movie","name":"A Movie"}]}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }) { install(ContentNegotiation) { json() } })
+        api.session = StoredSession("https://server.example", "token")
+        val addon = slowAndQuickAddons().first { it.id == "quick" }
+        val sources = listOf(
+            Json.parseToJsonElement("""{"kind":"catalog","addon":"quick","type":"movie","id":"s1"}""").jsonObject,
+            TmdbList("31", "Tom Hanks").asCollectionSource("person"),
+        )
+        val addons = listOf(addon).withCollections(listOf(MediaCollection("mine", "Mine", sources)))
+
+        api.loadHomeCatalogs(addons).last()
+        val home = List(3) { timeouts.receive() }.toMap()
+        val patient = HttpTimeoutConfig(requestTimeoutMillis = 30_000, connectTimeoutMillis = 15_000, socketTimeoutMillis = 30_000)
+        assertEquals(
+            mapOf("/catalog/movie/c1.json" to patient, "/catalog/movie/s1.json" to patient, "/v1/metadata/lists/person/31" to null),
+            home,
+        )
+
+        // Discover asks for the same catalogs with the client's own timeouts.
+        api.loadCollection(addons, sources)
+        api.loadCatalog(discoverCatalogs(listOf(addon)).single())
+        assertEquals(listOf(null, null, null), List(3) { timeouts.receive().second })
     }
 
     @Test
