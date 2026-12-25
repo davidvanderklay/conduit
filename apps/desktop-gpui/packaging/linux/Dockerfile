@@ -21,9 +21,18 @@ RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/t
   cargo build --locked --release -p conduit-p2p --bin conduit-p2p \
   && install -Dt /programs /target/release/conduit-p2p
 
-FROM base AS app
+FROM base AS libraries-build
 COPY apps/desktop-gpui/packaging/linux/libraries.sh apps/desktop-gpui/packaging/linux/sources.txt /opt/libraries/
 RUN /opt/libraries/libraries.sh && rm -rf /tmp/src
+
+# Only what that installed. Releases replace this stage with a copy that
+# release-caches.yml built, because it takes longer than building the app.
+FROM scratch AS libraries
+COPY --from=libraries-build /usr/local /
+
+FROM base AS app
+COPY --from=libraries / /usr/local
+RUN ldconfig
 # Rust's linker does not look there by itself.
 ENV LIBRARY_PATH=/usr/local/lib
 RUN curl -sSfL -o /opt/appimage-runtime \
