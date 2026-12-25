@@ -18,15 +18,19 @@ export MACOSX_DEPLOYMENT_TARGET=12.0
 
 cd "$root"
 apps/desktop/scripts/setup-macos.sh
+# The app ends with minutes of work for a single core, so the engine builds
+# alongside it.
+nice cargo build --locked --release -p conduit-p2p --bin conduit-p2p --target-dir "$root/target" &
+p2p=$!
 cargo build --locked --profile dist --manifest-path "$gpui/Cargo.toml"
-cargo build --locked --release -p conduit-p2p --bin conduit-p2p --target-dir "$gpui/target"
+wait "$p2p"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # The Electron version's name, so that this one takes its place in Applications.
 app="$work/conduit.app"
 mkdir -p "$app/Contents/"{MacOS,Frameworks,Resources}
-cp "$gpui/target/dist/conduit" "$gpui/target/release/conduit-p2p" "$app/Contents/MacOS"
+cp "$gpui/target/dist/conduit" "$root/target/release/conduit-p2p" "$app/Contents/MacOS"
 find apps/desktop/libmpv -name '*.dylib' -type f -exec cp {} "$app/Contents/Frameworks" \;
 cp apps/desktop/icons/icon.icns "$app/Contents/Resources"
 sed -e "s/@VERSION@/$CONDUIT_VERSION/" -e "s/@NUMBERS@/${CONDUIT_VERSION%%-*}/" \
