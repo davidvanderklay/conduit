@@ -49,6 +49,23 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A cold simulator takes about three minutes to start, so it does that while
+      # everything else builds. Some runner images come without this iPad.
+      - name: Start the simulator
+        if: matrix.p2p == '1'
+        run: |
+          name='iPad (10th generation)'
+          simulator="$(xcrun simctl list devices available --json |
+            jq -r --arg name "$name" '[.devices | to_entries[]
+              | select(.key | contains("SimRuntime.iOS-"))
+              | {version: (.key | split("iOS-")[1] | split("-") | map(tonumber)), device: .value[]}
+              | select(.device.name == $name)] | max_by(.version) | .device.udid // empty')"
+          if [ -z "$simulator" ]; then
+            simulator="$(xcrun simctl create "$name" \
+              com.apple.CoreSimulator.SimDeviceType.iPad-10th-generation)"
+          fi
+          xcrun simctl boot "$simulator"
+          echo "SIMULATOR=id=$simulator" >> "$GITHUB_ENV"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -93,7 +110,7 @@ jobs:
           xcodebuild ${{ matrix.p2p == '1' && 'test' || 'build' }} \
             -project ConduitMobileSpike.xcodeproj \
             -scheme ConduitMobileSpike \
-            -destination 'platform=iOS Simulator,name=iPad (10th generation),OS=latest' \
+            -destination "platform=iOS Simulator,${SIMULATOR:-name=iPad (10th generation),OS=latest}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
       # Only the P2P job links both the tests and the app, so it has everything.
