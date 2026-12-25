@@ -1,0 +1,24 @@
+name: Check for desktop changes
+description: Tells whether a pull request changes anything the desktop app is built from. Needs a checkout with fetch-depth 2.
+
+outputs:
+  affected:
+    description: "'false' only for a pull request that cannot affect the desktop app"
+    value: ${{ steps.diff.outputs.affected }}
+
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      run: |
+        # A pull request is checked out as a merge, whose first parent is its base.
+        # Any error in the comparison counts as a change, and so does every push.
+        affected=true
+        if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+          .github/actions .github/workflows/ci.yml Cargo.toml \
+          apps/desktop-gpui apps/desktop/icons apps/desktop/scripts packages/core; then
+          affected=false
+          echo "Nothing here affects the desktop app, so this check has nothing to do." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "affected=$affected" >> "$GITHUB_OUTPUT"
