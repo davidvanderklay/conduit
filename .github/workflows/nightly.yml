@@ -20,6 +20,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # History without old file contents: flatpak-repo alone holds 2.5 GB of them.
+          filter: blob:none
           token: ${{ secrets.NIGHTLY_RELEASE_TOKEN }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
