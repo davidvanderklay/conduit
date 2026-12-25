@@ -28,6 +28,9 @@ runs:
       run: |
         # Nothing here reads manual pages, and indexing them takes several seconds.
         sudo rm -f /var/lib/man-db/auto-update
+        # The runner is deleted after this job, so there is no need to wait for the
+        # disk after every file. That takes longer than the download.
+        echo force-unsafe-io | sudo tee /etc/dpkg/dpkg.cfg.d/ci-unsafe-io > /dev/null
         if [ "$CACHE_HIT" = true ]; then
           # Not dpkg: only apt removes the preinstalled pkgconf, which conflicts.
           # Without the archives option apt downloads them again, and fails once Ubuntu has replaced a version.
