@@ -17,7 +17,9 @@ WORKDIR /conduit
 
 FROM base AS p2p
 COPY . .
-RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/target \
+# Its own registry: the app builds at the same time in another container, and
+# Cargo's lock does not reach across, so they would unpack over each other.
+RUN --mount=type=cache,id=p2p-registry,target=/root/.cargo/registry --mount=type=cache,target=/target \
   cargo build --locked --release -p conduit-p2p --bin conduit-p2p \
   && install -Dt /programs /target/release/conduit-p2p
 
