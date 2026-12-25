@@ -28,6 +28,7 @@ import {
   type WatchProgress,
 } from "../lib/api"
 import { addonsForResource } from "../lib/addons"
+import { fillCinemetaGaps, hasCinemetaGaps, loadLiveDetails } from "../lib/cinemeta"
 import {
   loadMeta,
   loadStreams,
@@ -197,7 +198,20 @@ export function MediaDetails({
     queryKey: ["meta", item.type, item.id, addons.map((addon) => addon.id)],
     queryFn: () => resolveMetadata(addons, item),
   })
-  const meta = metadata.data ?? normalizeMetaItem(item, item)
+  // Fills in after the title is shown, which never waits for it.
+  const liveDetails = useQuery({
+    queryKey: ["cinemeta-live", item.type, item.id],
+    enabled: metadata.data != null && hasCinemetaGaps(metadata.data),
+    queryFn: () => loadLiveDetails(item.type, item.id),
+    staleTime: Infinity,
+    retry: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+  })
+  const meta = useMemo(
+    () => fillCinemetaGaps(metadata.data ?? normalizeMetaItem(item, item), liveDetails.data),
+    [item, liveDetails.data, metadata.data],
+  )
   const autoSelectSavedStreams = readPreferences().autoSelectSavedStreams
   const videos = meta.videos ?? []
   const selectedVideo = videos.find((video) => video.id === selectedVideoId)

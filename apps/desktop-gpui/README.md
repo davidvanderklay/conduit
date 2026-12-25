@@ -199,7 +199,7 @@ twice today, once in TypeScript and once in Kotlin.
 | Torrents | `stream-selection.ts`, `torrent.ts` in `apps/desktop/electron` | not compared | full, through the same helper |
 | Media keys and what is playing | `media-session.ts` | not compared | full, through the `souvlaki` crate |
 | Watch party | `watch-party.ts`, `watch-party-dialog.tsx` in `components` | `WatchPartySession.kt` | full, invitation links are pasted, not opened |
-| Metadata clean-up, episode order and next episode | `metadata.ts` | not compared | reduced |
+| Metadata clean-up, filling Cinemeta's gaps, episode order and next episode | `metadata.ts`, `cinemeta.ts` | not compared | reduced |
 | Server API client and types | `api.ts` | not compared | reduced |
 | Browser sign-in | `desktop-auth.ts` | not compared | full |
 

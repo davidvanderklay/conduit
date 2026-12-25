@@ -1,10 +1,14 @@
 import init, {
+  buildResourceUrl,
   evaluateCore,
   fetchManifest,
   fetchResource,
   type InitInput,
 } from "../../../../packages/core/pkg/conduit_core.js"
 import type { AddonManifest } from "./api"
+
+const CINEMETA_ORIGIN = "https://v3-cinemeta.strem.io/"
+const CINEMETA_LIVE_MANIFEST = "https://cinemeta-live.strem.io/manifest.json"
 
 let initialization: Promise<unknown> | undefined
 let initialized = false
@@ -83,6 +87,8 @@ export interface MetaItem extends CatalogItem {
   trailers?: Trailer[]
   trailerStreams?: TrailerStream[]
   videos?: Video[]
+  /** Cinemeta sent this. It cuts some descriptions and leaves out some ratings. */
+  fromCinemeta?: boolean
 }
 
 export interface Trailer {
@@ -141,7 +147,18 @@ export async function loadMeta(manifestUrl: string, type: string, id: string): P
   if (!response.meta) {
     throw new Error("add-on returned no metadata")
   }
-  return response.meta
+  return { ...response.meta, fromCinemeta: manifestUrl.startsWith(CINEMETA_ORIGIN) }
+}
+
+/** Loads a title from Cinemeta's live host. It only fills gaps, so it gets little time. */
+export async function loadCinemetaLiveMeta(type: string, id: string): Promise<unknown> {
+  await ready()
+  const url = buildResourceUrl(CINEMETA_LIVE_MANIFEST, "meta", type, id, [])
+  const response = await fetch(url, { signal: AbortSignal.timeout(1_500) })
+  if (!response.ok) throw new Error(`add-on returned HTTP ${response.status}`)
+  const { meta } = (await response.json()) as { meta?: unknown }
+  if (!meta) throw new Error("add-on returned no metadata")
+  return meta
 }
 
 export async function loadStreams(

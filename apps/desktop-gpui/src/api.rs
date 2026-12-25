@@ -5,6 +5,7 @@
 //! GPUI tasks.
 
 use crate::{
+    cinemeta,
     collections::Collection,
     library::{self, Key},
     meta::{Meta, normalize_meta},
@@ -1260,7 +1261,10 @@ pub async fn load_meta(addons: &[Addon], item: &CatalogItem) -> Option<Meta> {
         }
         match addon.resource("meta", &item.media_type, &item.id).await {
             Ok(response) if response["meta"].is_object() => {
-                return Some(normalize_meta(&response["meta"], item));
+                return Some(Meta {
+                    from_cinemeta: addon.manifest_url.starts_with(cinemeta::ORIGIN),
+                    ..normalize_meta(&response["meta"], item)
+                });
             }
             Ok(_) => {}
             Err(error) => eprintln!("{} has no details: {error:#}", addon.manifest.name),

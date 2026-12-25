@@ -123,6 +123,7 @@ export function normalizeMetaItem(value: unknown, fallback: CatalogItem): MetaIt
     trailers: normalizeTrailers(raw.trailers),
     trailerStreams: normalizeTrailerStreams(raw.trailerStreams),
     videos,
+    fromCinemeta: raw.fromCinemeta === true || undefined,
   }
 }
 

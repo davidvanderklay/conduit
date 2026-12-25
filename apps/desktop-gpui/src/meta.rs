@@ -37,6 +37,9 @@ pub struct Meta {
     /// Its address.
     pub trailer: Option<String>,
     pub videos: Arc<[Video]>,
+    /// Cinemeta sent this. It cuts some descriptions and leaves out some ratings.
+    #[serde(skip)]
+    pub from_cinemeta: bool,
 }
 
 /// An episode. The core type holds the fields its decisions need.
@@ -137,6 +140,7 @@ pub fn normalize_meta(raw: &Value, fallback: &CatalogItem) -> Meta {
         videos: videos
             .filter_map(|(index, video)| normalize_video(video, index))
             .collect(),
+        from_cinemeta: false,
     }
 }
 
