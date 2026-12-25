@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -2405,14 +2407,24 @@ private fun BoxScope.PlaybackSessionHost(
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        playbackTransition?.title ?: request.title,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(Modifier.weight(1f)) {
+                        val media = request.mediaItem
+                        if (showPlaybackActions && media != null) {
+                            PlayerDetailsButton(
+                                title = media.name,
+                                episode = request.title.takeIf { request.identity.mediaType == "series" && it != media.name },
+                                onClick = onShowDetails,
+                            )
+                        } else {
+                            Text(
+                                playbackTransition?.title ?: request.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     if (showPlaybackActions && watchParty != null) {
                         IconButton(onClick = { watchParty.sheetOpen = true }) {
                             Icon(Icons.Rounded.People, "Watch together", tint = Color.White)
@@ -2653,7 +2665,6 @@ private fun BoxScope.PlaybackSessionHost(
                     actionItem = request.mediaItem,
                     onMutation = onMutation,
                     onDismiss = controller::closeEpisodes,
-                    onShowDetails = onShowDetails,
                     onSelect = { controller.selectEpisode(it.id) },
                     onPlayQueuedItem = { queued ->
                         controller.closeEpisodes()
@@ -2939,6 +2950,40 @@ private fun BoxScope.PlayerQueueToast(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
+            .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(
+                title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (episode != null) {
+                Text(
+                    episode,
+                    color = Color.White.copy(alpha = .76f),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
     }
 }
 
