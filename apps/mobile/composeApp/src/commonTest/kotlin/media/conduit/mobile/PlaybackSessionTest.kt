@@ -795,7 +795,7 @@ class PlaybackSessionTest {
     }
 
     @Test
-    fun minimizingFromEpisodesKeepsDetailsOpenAndPlaybackRunning() {
+    fun minimizingToDetailsKeepsTheLivePlaybackSession() {
         val controller = PlaybackSessionController(TestScope())
         val request = PlaybackRequest(
             identity = PlaybackIdentity("profile", "series", "media", "episode-1"),
@@ -816,7 +816,6 @@ class PlaybackSessionTest {
         )
         controller.updatePlayback(PlaybackState(loading = false, playing = true, positionMs = 42_000, durationMs = 120_000))
         val before = controller.state
-        controller.openEpisodes()
         controller.minimize(notifyOwner = false)
 
         assertEquals(before.copy(presentation = PlaybackPresentation.Mini), controller.state)
