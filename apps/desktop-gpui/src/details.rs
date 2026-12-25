@@ -3,6 +3,7 @@
 
 use crate::{
     api::{Addon, WatchProgress, Watching},
+    cinemeta,
     discover::BrowseTarget,
     episodes::{EpisodeList, Picked, rail},
     external_player,
@@ -129,6 +130,8 @@ pub struct Details {
     library: Entity<Library>,
     open: OpenTitle,
     meta: Option<Meta>,
+    /// Cinemeta's live host was asked for what the details lack.
+    asked_live: bool,
     /// Progress or details may still change.
     loading: bool,
     /// `PATIENCE` is over.
@@ -206,6 +209,7 @@ impl Details {
             library,
             open,
             meta: None,
+            asked_live: false,
             loading: true,
             waited: false,
             late: false,
@@ -277,9 +281,15 @@ impl Details {
     /// Shows the details the library has, if any.
     fn show_meta(&mut self, cx: &mut Context<Self>) {
         let key = library::key(&self.open.item);
-        let Some(meta) = self.library.read(cx).meta(&key).cloned() else {
+        let Some(mut meta) = self.library.read(cx).meta(&key).cloned() else {
             return;
         };
+        if meta.has_gaps() {
+            match cinemeta::answered(&key) {
+                Some(live) => meta.fill_gaps(live),
+                None => self.ask_live(key, cx),
+            }
+        }
         // An episode may be picked already.
         let chosen = self.video().map(|video| video.core.id.clone());
         let chosen = chosen.or_else(|| self.open.video_id.clone());
@@ -295,6 +305,26 @@ impl Details {
                 .update(cx, |list, cx| list.set_series(item, videos, next, cx));
         }
         cx.notify();
+    }
+
+    /// Fills in the details once Cinemeta's live host answers. Nothing waits for
+    /// it, and the rest of the page stays as it is.
+    fn ask_live(&mut self, key: library::Key, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.asked_live, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let Some(live) = cinemeta::ask(key).await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(meta) = &mut this.meta {
+                    meta.fill_gaps(live);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Whether there is nothing to wait for but progress.
