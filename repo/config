@@ -8,5 +8,5 @@ indexed-deltas=true
 title=Conduit
 comment=Self-hosted film and television client
 description=Signed releases of the Conduit desktop application
-homepage=https://github.com/davidvanderklay/conduit
+homepage=https://github.com/conduit-media/conduit
 default-branch=master
