@@ -134,15 +134,19 @@ internal class CollectionPage(val items: List<CatalogItem>, val next: List<List<
 
 private val CatalogItem.key get() = "$type:$id"
 
-/** Sources whose add-on is missing are left out, and so is one that fails unless nothing else is there. */
+/**
+ * Sources whose add-on is missing are left out, and so is one that fails unless nothing else is there.
+ * [home] is set for a row on Home. Each source takes its own turn there, and the collection itself takes none.
+ */
 internal suspend fun ConduitApi.loadCollection(
     addons: List<InstalledAddonSummary>,
     sources: List<JsonObject>,
     cursor: List<List<String>?> = sources.map { emptyList() },
+    home: HomeRequests? = null,
 ): CollectionPage {
     val answers = coroutineScope {
         sources.zip(cursor).map { (source, sent) ->
-            async { runCatching { if (sent == null) emptyList() else loadCollectionSource(addons, source, sent.size) } }
+            async { runCatching { if (sent == null) emptyList() else loadCollectionSource(addons, source, sent.size, home) } }
         }.awaitAll()
     }
     val pages = answers.map { it.getOrDefault(emptyList()) }
@@ -163,16 +167,21 @@ internal suspend fun ConduitApi.loadCollection(
     )
 }
 
-private suspend fun ConduitApi.loadCollectionSource(addons: List<InstalledAddonSummary>, source: JsonObject, skip: Int): List<CatalogItem> {
+private suspend fun ConduitApi.loadCollectionSource(
+    addons: List<InstalledAddonSummary>,
+    source: JsonObject,
+    skip: Int,
+    home: HomeRequests?,
+): List<CatalogItem> {
     val type = source.text("type") ?: return emptyList()
     val id = source.text("id") ?: return emptyList()
     return when (source.text("kind")) {
         "title" -> listOf(CatalogItem(id = id, type = type, name = source.text("name").orEmpty(), poster = source.text("poster")))
         "catalog" -> {
             val addon = addons.firstOrNull { it.enabled && it.manifestId == source.text("addon") } ?: return emptyList()
-            loadCatalog(addon.manifestUrl, type, id, name = id, genre = source.text("genre"), skip = skip)
+            loadCatalog(addon.manifestUrl, type, id, name = id, genre = source.text("genre"), skip = skip, home = home)
         }
-        "tmdb" -> loadTmdbTitles(type, id, skip)
+        "tmdb" -> loadTmdbTitles(type, id, skip, home)
         else -> emptyList()
     }
 }

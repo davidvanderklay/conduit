@@ -67,6 +67,11 @@ internal class HomeScreenCache(
         catalogError.value = null
         try {
             api.loadHomeCatalogs(addons, homeRows, result.value?.catalogs.orEmpty()).collect { result.value = it }
+            // A row that fails is left out quietly. Only a Home with no rows at all says so.
+            val home = result.value
+            if (home != null && home.failedRequests > 0 && home.catalogs.all { it.items.isEmpty() }) {
+                catalogError.value = "Couldn't load Home"
+            }
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
@@ -179,9 +184,6 @@ internal fun HomeScreen(
                     }
                 }
             }
-        }
-        result?.takeIf { !loading && it.failedRequests > 0 }?.let { catalogs ->
-            item(key = "failed") { StatusPill("${catalogs.failedRequests} catalog requests failed", MaterialTheme.colorScheme.error, Modifier.padding(horizontal = PageGutter)) }
         }
         visibleCatalogs.forEach { catalog ->
             item(key = catalog.key) {

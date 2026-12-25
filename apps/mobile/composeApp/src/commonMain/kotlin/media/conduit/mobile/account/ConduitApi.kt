@@ -1082,12 +1082,11 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         return response.body<TmdbListsResponse>().lists
     }
 
-    /** The titles of a list on TMDB after the first [skip]. */
-    internal suspend fun loadTmdbTitles(type: String, id: String, skip: Int): List<CatalogItem> {
+    /** The titles of a list on TMDB after the first [skip]. On Home these take turns but keep the server's usual timeout. */
+    internal suspend fun loadTmdbTitles(type: String, id: String, skip: Int, home: HomeRequests? = null): List<CatalogItem> {
         val session = session ?: return emptyList()
-        val response = client.get("${session.serverBaseUrl}/v1/metadata/lists/${type.encodeURLPathPart()}/${id.encodeURLPathPart()}") {
-            bearerAuth(session.token); parameter("skip", skip)
-        }
+        val url = "${session.serverBaseUrl}/v1/metadata/lists/${type.encodeURLPathPart()}/${id.encodeURLPathPart()}"
+        val response = home.turn(url) { client.get(url) { bearerAuth(session.token); parameter("skip", skip) } }
         if (!response.status.isSuccess()) throw ServerRequestException("TMDB list returned HTTP ${response.status.value}", response.status.value)
         return response.decodeAddonBody<CatalogResponse>().metas
     }
@@ -1504,7 +1503,8 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             }
         }
         emitRows()
-        rows.map { row -> flow { emit(row.key to runCatching { loadHomeCatalog(row, addons) }) } }
+        val requests = HomeRequests()
+        rows.map { row -> flow { emit(row.key to runCatching { loadHomeCatalog(row, addons, requests) }) } }
             .merge()
             .collect { (key, answer) ->
                 answers[key] = answer
@@ -1512,12 +1512,12 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
             }
     }.flowOn(Dispatchers.Default)
 
-    private suspend fun loadHomeCatalog(row: HomeRow, addons: List<InstalledAddonSummary>): HomeCatalog {
+    private suspend fun loadHomeCatalog(row: HomeRow, addons: List<InstalledAddonSummary>, requests: HomeRequests): HomeCatalog {
         fun catalog(items: List<CatalogItem>) = HomeCatalog(row.key, row.title, items, row.addonId, row.type, row.catalogId)
-        row.sources?.let { return catalog(loadCollection(addons, it).items) }
+        row.sources?.let { return catalog(loadCollection(addons, it, home = requests).items) }
         val manifestUrl = row.manifestUrl.substringBefore('?').substringBefore('#')
         val base = manifestUrl.substringBeforeLast('/', manifestUrl).trimEnd('/')
-        val response = client.get("$base/catalog/${row.type.encodeURLPathPart()}/${row.catalogId.encodeURLPathPart()}.json")
+        val response = catalogResponse("$base/catalog/${row.type.encodeURLPathPart()}/${row.catalogId.encodeURLPathPart()}.json", requests)
         if (!response.status.isSuccess()) {
             throw ServerRequestException("${row.title} returned HTTP ${response.status.value}")
         }
@@ -1654,17 +1654,29 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         skip: Int = 0,
     ): List<CatalogItem> = loadCatalog(catalog.manifestUrl, catalog.type, catalog.id, catalog.name, genre, skip)
 
-    internal suspend fun loadCatalog(manifestUrl: String, type: String, id: String, name: String, genre: String?, skip: Int): List<CatalogItem> {
+    /** [home] is set for a row on Home, whose requests take turns and may take longer. */
+    internal suspend fun loadCatalog(
+        manifestUrl: String,
+        type: String,
+        id: String,
+        name: String,
+        genre: String?,
+        skip: Int,
+        home: HomeRequests? = null,
+    ): List<CatalogItem> {
         val extras = buildList {
             genre?.let { add("genre" to it) }
             if (skip > 0) add("skip" to skip.toString())
         }
-        val response = client.get(resourceUrl(manifestUrl, "catalog", type, id, extras))
+        val response = catalogResponse(resourceUrl(manifestUrl, "catalog", type, id, extras), home)
         if (!response.status.isSuccess()) {
             throw ServerRequestException("$name returned HTTP ${response.status.value}", response.status.value)
         }
         return response.decodeAddonBody<CatalogResponse>().metas
     }
+
+    private suspend fun catalogResponse(url: String, home: HomeRequests?): HttpResponse =
+        home.turn(url) { client.get(url) { if (home != null) homeCatalogTimeout() } }
 
     private fun resourceUrl(
         manifestUrl: String,
