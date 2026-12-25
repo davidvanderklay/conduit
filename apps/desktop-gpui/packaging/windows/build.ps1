@@ -26,9 +26,15 @@ $env:CONDUIT_VERSION = $Version
 $env:CONDUIT_UPDATE_FEED = if ($Feed) { $Feed } else { $null }
 Push-Location $root
 try {
+    # The app ends with minutes of work for a single core, so the engine builds
+    # alongside it. Each profile has a build folder of its own.
+    $p2p = Start-Process cargo -NoNewWindow -PassThru -ArgumentList @('build', '--locked', '--release',
+        '-p', 'conduit-p2p', '--bin', 'conduit-p2p', '--target-dir', 'apps\desktop-gpui\target')
+    # Without this, PowerShell loses the exit code.
+    $null = $p2p.Handle
     Invoke-Checked cargo @('build', '--locked', '--profile', 'dist', '--manifest-path', "$app\Cargo.toml")
-    Invoke-Checked cargo @('build', '--locked', '--release', '-p', 'conduit-p2p', '--bin', 'conduit-p2p',
-        '--target-dir', "$app\target")
+    $p2p.WaitForExit()
+    if ($p2p.ExitCode -ne 0) { throw "Building conduit-p2p failed with exit code $($p2p.ExitCode)" }
     $programs = "$app\target\installer"
     New-Item -ItemType Directory -Force $programs, "$root\dist" | Out-Null
     Copy-Item "$app\target\dist\conduit.exe", "$app\target\dist\libmpv-2.dll",

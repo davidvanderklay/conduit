@@ -154,9 +154,15 @@ modules:
         CARGO_HOME: /run/build/conduit/cargo
         CARGO_TARGET_DIR: /run/build/conduit/target
     build-commands:
-      - . ./release.env && cargo build --locked --profile dist --manifest-path apps/desktop-gpui/Cargo.toml
+      # The app ends with minutes of work for a single core, so the engine builds
+      # alongside it. Each profile has a build folder of its own.
       # aws-lc-sys needs -O0 for one file, which the SDK's own -O2 overrides.
-      - CFLAGS="$(printf '%s\n' "$CFLAGS" | sed -E 's/(^|[[:space:]])-O[^[:space:]]*//g')" cargo build --locked --release -p conduit-p2p --bin conduit-p2p
+      - |
+        set -e
+        CFLAGS="$(printf '%s\n' "$CFLAGS" | sed -E 's/(^|[[:space:]])-O[^[:space:]]*//g')" nice cargo build --locked --release -p conduit-p2p --bin conduit-p2p &
+        p2p=$!
+        (. ./release.env && cargo build --locked --profile dist --manifest-path apps/desktop-gpui/Cargo.toml)
+        wait "$p2p"
       - install -Dm755 -t /app/bin target/dist/conduit target/release/conduit-p2p
       - install -Dm644 -t /app/share/applications apps/desktop-gpui/packaging/linux/media.conduit.desktop.desktop
       - install -Dm644 -t /app/share/metainfo flatpak/media.conduit.desktop.metainfo.xml
