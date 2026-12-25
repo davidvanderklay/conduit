@@ -2957,6 +2957,7 @@ private fun BoxScope.PlayerQueueToast(modifier: Modifier = Modifier) {
 private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> Unit) {
     Row(
         modifier = Modifier
+            .widthIn(max = 248.dp)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
