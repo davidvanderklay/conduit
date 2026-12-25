@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "component": "server",
   "track": "nightly",
-  "version": "0.1.7-nightly.20261225.101",
-  "commit": "994866081843d0e7df9cdd6601992e59e3c0001f",
-  "publishedAt": "2026-12-25T00:57:37Z",
-  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/server%2Fv0.1.7-nightly.20261225.101",
+  "version": "0.1.7-nightly.20261225.102",
+  "commit": "c915e98161e2f85b3c3a4fe34e138acb728e90c8",
+  "publishedAt": "2026-12-25T14:27:07Z",
+  "notesUrl": "https://github.com/davidvanderklay/conduit/releases/tag/server%2Fv0.1.7-nightly.20261225.102",
   "apiLevel": 1,
   "minimumApiLevel": 1
 }
