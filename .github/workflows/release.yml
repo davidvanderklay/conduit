@@ -298,6 +298,16 @@ jobs:
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      # Compiling the dependencies takes this slow runner about ten minutes. Saved
+      # on main by release-caches.yml, because a tag cannot read another tag's cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: matrix.arch == 'x64'
+        with:
+          workspaces: |
+            apps/desktop-gpui
+            .
+          shared-key: release-macos-x64
+          save-if: false
       # Also checks the signature, and that the app brings its own libraries.
       - name: Build the app
         env:
