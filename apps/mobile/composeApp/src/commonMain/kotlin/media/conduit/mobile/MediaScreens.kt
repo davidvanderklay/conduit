@@ -4096,8 +4096,8 @@ internal fun ProfileSettingsScreen(
         ProfileRoute.Playback -> return PlaybackSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Advanced -> return AdvancedSettingsScreen(platform, preferences, onPreferencesChanged, { route = ProfileRoute.Settings }, { route = ProfileRoute.Diagnostics }, modifier)
         ProfileRoute.Integrations -> return InformationalSettingsScreen("Integrations", "Connected services", listOf("Connect Trakt, Simkl, or MDBList from Settings > Integrations in the conduit web or desktop app. Playback on this device then scrobbles and syncs automatically.", "conduit uses your installed Stremio add-ons directly."), { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Supporters -> return InformationalSettingsScreen("Supporters & contributors", "conduit is open source", listOf("Contributors are acknowledged through the project repository.", "https://github.com/davidvanderklay/conduit", "A server-funding goal will appear here once a verified funding source is configured."), { route = ProfileRoute.Settings }, modifier)
-        ProfileRoute.Privacy -> return InformationalSettingsScreen("Privacy policy", "Your server, your data", listOf("conduit stores account, profile, library, and viewing data on the server you choose.", "https://github.com/davidvanderklay/conduit#data-and-privacy-model"), { route = ProfileRoute.Settings }, modifier)
+        ProfileRoute.Supporters -> return InformationalSettingsScreen("Supporters & contributors", "conduit is open source", listOf("Contributors are acknowledged through the project repository.", "https://github.com/conduit-media/conduit", "A server-funding goal will appear here once a verified funding source is configured."), { route = ProfileRoute.Settings }, modifier)
+        ProfileRoute.Privacy -> return InformationalSettingsScreen("Privacy policy", "Your server, your data", listOf("conduit stores account, profile, library, and viewing data on the server you choose.", "https://github.com/conduit-media/conduit#data-and-privacy-model"), { route = ProfileRoute.Settings }, modifier)
         ProfileRoute.Licenses -> return InformationalSettingsScreen("Licenses & attribution", "Open-source software", licenseNotices, { route = ProfileRoute.Settings }, modifier, showTmdb = account.bootstrap.tmdbEnabled)
         ProfileRoute.Diagnostics -> return DebugLogsScreen(
             platform = platform,
@@ -5160,8 +5160,8 @@ internal fun licenseNotices(platformName: String): List<String> = if (platformNa
         "Ktor - Apache License 2.0",
         "Compose Multiplatform - Apache License 2.0",
         "https://www.gnu.org/licenses/gpl-3.0.html",
-        "https://github.com/davidvanderklay/conduit/blob/main/apps/mobile/iosApp/LICENSE",
-        "https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md",
+        "https://github.com/conduit-media/conduit/blob/main/apps/mobile/iosApp/LICENSE",
+        "https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md",
     )
 } else {
     listOf(
@@ -5170,7 +5170,7 @@ internal fun licenseNotices(platformName: String): List<String> = if (platformNa
         "Ktor - Apache License 2.0",
         "Compose Multiplatform - Apache License 2.0",
         "Coil - Apache License 2.0",
-        "https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md",
+        "https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md",
     )
 }
 

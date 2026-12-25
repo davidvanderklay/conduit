@@ -8,7 +8,7 @@ Android TV and Google TV support is very experimental on either track.
 ## Choose a release track
 
 Server, web, desktop, Android, and iOS have independent versions. Browse
-[all GitHub releases](https://github.com/davidvanderklay/conduit/releases) and
+[all GitHub releases](https://github.com/conduit-media/conduit/releases) and
 choose the component you need. Do not use GitHub's global latest-release link:
 it does not identify the latest release of each component.
 
@@ -58,7 +58,7 @@ Add the signed repository once:
 
 ```sh
 flatpak remote-add --user --if-not-exists conduit \
-  https://davidvanderklay.github.io/conduit/conduit.flatpakrepo
+  https://conduit-media.github.io/conduit/conduit.flatpakrepo
 ```
 
 Install Stable, whose Flatpak branch is named `master`:

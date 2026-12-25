@@ -11,7 +11,7 @@ libmpv_dir="$desktop_dir/libmpv"
 # (https://iina.io/dylibs/<arch>, mpv 0.42.0, macOS 12+) as release assets so
 # the pin cannot change underneath us. Every library uses an @rpath install
 # name. Override both values together when intentionally updating the runtime.
-release_url="https://github.com/davidvanderklay/conduit/releases/download/deps/libmpv-macos-0.42.0-iina"
+release_url="https://github.com/conduit-media/conduit/releases/download/deps/libmpv-macos-0.42.0-iina"
 case "$(uname -m)" in
   arm64)
     default_url="$release_url/libmpv-macos-arm64.tar.gz"

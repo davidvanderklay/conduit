@@ -2,7 +2,7 @@ import { gt, valid } from "semver"
 
 export type UpdateTrack = "stable" | "nightly"
 export type ReleaseComponent = "desktop" | "server" | "web" | "android" | "ios"
-export const FEED_ROOT = "https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds"
+export const FEED_ROOT = "https://raw.githubusercontent.com/conduit-media/conduit/update-feeds"
 /** The repository is moving to the conduit-media organization, so both owners are trusted. */
 const RELEASE_OWNERS = ["davidvanderklay", "conduit-media"]
 export const API_LEVEL = 1

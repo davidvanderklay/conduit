@@ -2,7 +2,7 @@ name: Desktop release
 
 env:
   VITE_API_URL: ${{ vars.PRODUCTION_API_URL }}
-  UPDATE_FEED: https://raw.githubusercontent.com/davidvanderklay/conduit/update-feeds/desktop
+  UPDATE_FEED: https://raw.githubusercontent.com/conduit-media/conduit/update-feeds/desktop
 
 on:
   push:
@@ -222,7 +222,7 @@ jobs:
             --title="Conduit" \
             --comment="Self-hosted film and television client" \
             --description="Signed releases of the Conduit desktop application" \
-            --homepage="https://github.com/davidvanderklay/conduit" \
+            --homepage="https://github.com/conduit-media/conduit" \
             --default-branch=master \
             --collection-id=media.conduit.desktop \
             flatpak-site/repo

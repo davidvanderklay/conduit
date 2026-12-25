@@ -310,8 +310,8 @@ Exercise the same account, profile, add-on, catalog, playback, progress,
 subtitle, audio, and OAuth cases as Android. Also test background/foreground,
 lock-screen and Control Center commands, rotation, interruptions, repeated
 player open/close cycles, PiP, and memory cleanup on a physical iPhone and iPad. The Apple mobile target is
-GPLv3; see [`apps/mobile/iosApp/LICENSE`](https://github.com/davidvanderklay/conduit/blob/main/apps/mobile/iosApp/LICENSE) and
-[`THIRD_PARTY_NOTICES.md`](https://github.com/davidvanderklay/conduit/blob/main/THIRD_PARTY_NOTICES.md) before distributing a
+GPLv3; see [`apps/mobile/iosApp/LICENSE`](https://github.com/conduit-media/conduit/blob/main/apps/mobile/iosApp/LICENSE) and
+[`THIRD_PARTY_NOTICES.md`](https://github.com/conduit-media/conduit/blob/main/THIRD_PARTY_NOTICES.md) before distributing a
 release.
 
 ## Mobile authentication and storage
