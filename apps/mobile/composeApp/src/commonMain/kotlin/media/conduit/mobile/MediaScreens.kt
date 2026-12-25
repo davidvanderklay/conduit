@@ -1090,6 +1090,7 @@ internal fun MediaDetailsScreen(
         (titles?.load(item)?.await() ?: runCatching { api.loadMeta(addons, item.type, item.id) })
             .onSuccess {
                 meta = it
+                api.completeMeta(addons, item.type, item.id)?.let { completed -> meta = completed }
             }.onFailure { error = it.message }
     }
     // The catalog's artwork is often not the one the details name, so no picture shows until they are known.

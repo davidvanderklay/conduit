@@ -47,6 +47,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -749,10 +751,23 @@ data class AuthenticatedSession(val token: String)
 
 class ServerRequestException(message: String, val statusCode: Int? = null, val retryAfterMs: Long? = null) : Exception(message)
 
+private const val CINEMETA_ORIGIN = "https://v3-cinemeta.strem.io/"
+private const val CINEMETA_LIVE_ORIGIN = "https://cinemeta-live.strem.io/"
+
+private fun String.isCutShort(): Boolean = trimEnd().let { it.endsWith("...") || it.endsWith("…") }
+
 private data class MetadataCacheKey(val type: String, val id: String, val addons: List<InstalledAddonSummary>)
 
+/** A title's details, and the [url] they came from. */
+private data class CachedMeta(val url: String, val item: MetaItem)
+
+private data class LiveDetails(val description: String?, val imdbRating: String?)
+
 class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
-    private val metadataCache = linkedMapOf<MetadataCacheKey, MetaItem>()
+    private val metadataCache = linkedMapOf<MetadataCacheKey, CachedMeta>()
+
+    /** What Cinemeta's live host answered, by its URL. Kept so that a title it cannot complete is not asked for again. */
+    private val liveDetails = linkedMapOf<String, LiveDetails>()
 
     /** Who is signed in, for the lists of a collection that the server loads. */
     @Volatile
@@ -760,7 +775,7 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
 
     /** A title's details, when they were loaded before. */
     fun cachedMeta(addons: List<InstalledAddonSummary>, type: String, id: String): MetaItem? =
-        metadataCache[MetadataCacheKey(type, id, addons.filter { it.enabled })]
+        metadataCache[MetadataCacheKey(type, id, addons.filter { it.enabled })]?.item
 
     suspend fun validate(baseUrl: String): ValidatedServer = try {
         validateServer(baseUrl)
@@ -1531,17 +1546,19 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
         refresh: Boolean = false,
     ): MetaItem {
         val key = MetadataCacheKey(type, id, addons.filter { it.enabled })
-        if (!refresh) metadataCache[key]?.let { return it }
+        if (!refresh) metadataCache[key]?.let { return it.item }
         val candidates = addons.filter { it.enabled && it.supportsResource("meta", type, id) }
         if (candidates.isEmpty()) throw ServerRequestException("No installed add-on provides metadata for this title")
         return supervisorScope {
-            val results = Channel<Result<MetaItem>>(candidates.size)
+            val results = Channel<Result<CachedMeta>>(candidates.size)
             val jobs = candidates.map { addon -> launch {
                 results.send(runCatching {
-                    val response = client.get(resourceUrl(addon.manifestUrl, "meta", type, id))
+                    val url = resourceUrl(addon.manifestUrl, "meta", type, id)
+                    val response = client.get(url)
                     if (!response.status.isSuccess()) error("metadata request failed")
-                    response.decodeAddonBody<MetaResponse>(::normalizeMetaResponse).meta
+                    val metadata = response.decodeAddonBody<MetaResponse>(::normalizeMetaResponse).meta
                         ?: error("add-on returned no metadata")
+                    CachedMeta(url, metadata)
                 })
             } }
             var lastFailure: Throwable? = null
@@ -1551,12 +1568,44 @@ class ConduitApi(private val client: HttpClient = createPlatformHttpClient()) {
                     jobs.forEach { it.cancel() }
                     if (metadataCache.size >= 128) metadataCache.remove(metadataCache.keys.first())
                     metadataCache[key] = metadata
-                    return@supervisorScope metadata
+                    return@supervisorScope metadata.item
                 }
                 lastFailure = result.exceptionOrNull()
             }
             throw ServerRequestException(lastFailure?.message ?: "No installed add-on returned metadata for this title")
         }
+    }
+
+    /**
+     * Fills in what Cinemeta left out of a title [loadMeta] loaded: a description it cut mid-word, or a missing
+     * rating. Its live host usually has both. This is a second request, so callers show the title first. Without
+     * a quick answer the title stays as it was. Null when the title is not loaded.
+     */
+    suspend fun completeMeta(addons: List<InstalledAddonSummary>, type: String, id: String): MetaItem? {
+        val key = MetadataCacheKey(type, id, addons.filter { it.enabled })
+        val cached = metadataCache[key] ?: return null
+        val metadata = cached.item
+        val cut = metadata.description?.isCutShort() == true
+        val unrated = metadata.imdbRating.isNullOrBlank()
+        if (!cached.url.startsWith(CINEMETA_ORIGIN) || (!cut && !unrated)) return metadata
+        val url = CINEMETA_LIVE_ORIGIN + cached.url.removePrefix(CINEMETA_ORIGIN)
+        val live = liveDetails[url] ?: runCatching {
+            val response = client.get(url) { timeout { requestTimeoutMillis = 1_500 } }
+            if (!response.status.isSuccess()) error("live metadata request failed")
+            response.decodeAddonBody<MetaResponse>(::normalizeMetaResponse).meta
+                ?.let { LiveDetails(it.description, it.imdbRating) }
+        }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (live == null) return metadata
+        if (liveDetails.size >= 128) liveDetails.remove(liveDetails.keys.first())
+        liveDetails[url] = live
+        val completed = metadata.copy(
+            description = live.description?.takeIf { cut && it.isNotBlank() && !it.isCutShort() } ?: metadata.description,
+            imdbRating = if (unrated) live.imdbRating?.takeIf(String::isNotBlank) else metadata.imdbRating,
+        )
+        // A refresh may have replaced the title meanwhile.
+        if (metadataCache[key] === cached) metadataCache[key] = cached.copy(item = completed)
+        return completed
     }
 
     suspend fun loadStreams(

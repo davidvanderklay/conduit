@@ -2,10 +2,13 @@ package media.conduit.mobile.account
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpMethod
@@ -14,8 +17,10 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -34,6 +39,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.Json
 import media.conduit.mobile.foundation.MemorySecureStore
 import media.conduit.mobile.foundation.ServerEndpoint
+
+private const val CINEMETA_HOST = "v3-cinemeta.strem.io"
 
 class ConduitApiTest {
     @Test
@@ -708,6 +715,111 @@ class ConduitApiTest {
     }
 
     @Test
+    fun cinemetaGapsAreFilledFromOneLiveRequest() = runTest {
+        data class Case(val name: String, val original: MetaItem, val live: MetaItem, val expected: MetaItem)
+        val base = MetaItem(id = "tt1", type = "movie", name = "Original")
+        val live = MetaItem(id = "other", type = "movie", name = "Live", description = "Live, complete.", imdbRating = "8.4", country = "US")
+        val cases = listOf(
+            Case("cut description, own rating kept", base.copy(description = "Cut sho...", imdbRating = "7.0"), live,
+                base.copy(description = "Live, complete.", imdbRating = "7.0")),
+            Case("cut with an ellipsis character", base.copy(description = "Cut sho… ", imdbRating = "7.0"), live,
+                base.copy(description = "Live, complete.", imdbRating = "7.0")),
+            Case("missing rating, complete description kept", base.copy(description = "Complete."), live,
+                base.copy(description = "Complete.", imdbRating = "8.4")),
+            Case("blank rating", base.copy(description = "Complete.", imdbRating = " "), live,
+                base.copy(description = "Complete.", imdbRating = "8.4")),
+            Case("both", base.copy(description = "Cut sho..."), live,
+                base.copy(description = "Live, complete.", imdbRating = "8.4")),
+            Case("live description also cut", base.copy(description = "Cut sho..."), live.copy(description = "Also cu..."),
+                base.copy(description = "Cut sho...", imdbRating = "8.4")),
+            Case("live description blank", base.copy(description = "Cut sho...", imdbRating = "7.0"), live.copy(description = " "),
+                base.copy(description = "Cut sho...", imdbRating = "7.0")),
+            Case("unrated on both hosts", base.copy(description = "Complete."), live.copy(imdbRating = null),
+                base.copy(description = "Complete.")),
+        )
+        for ((name, original, answer, expected) in cases) {
+            val requested = mutableListOf<String>()
+            val api = cinemetaApi(original, requested) { respond(metaBody(answer)) }
+            val addons = listOf(metaAddon(CINEMETA_HOST))
+
+            // The title itself never waits for the second request.
+            api.loadMeta(addons, "movie", "tt1")
+            assertEquals(listOf("https://$CINEMETA_HOST/meta/movie/tt1.json"), requested, name)
+
+            assertEquals(expected, api.completeMeta(addons, "movie", "tt1"), name)
+            assertEquals(expected, api.cachedMeta(addons, "movie", "tt1"), name)
+            assertEquals("https://cinemeta-live.strem.io/meta/movie/tt1.json", requested.last(), name)
+
+            // Opening it again, even after a refresh, does not ask the live host again.
+            api.completeMeta(addons, "movie", "tt1")
+            assertEquals(2, requested.size, name)
+            api.loadMeta(addons, "movie", "tt1", refresh = true)
+            assertEquals(expected, api.completeMeta(addons, "movie", "tt1"), name)
+            assertEquals(3, requested.size, name)
+        }
+    }
+
+    @Test
+    fun completeOrOtherAddonMetadataMakesNoLiveRequest() = runTest {
+        val gaps = MetaItem(id = "tt1", type = "movie", name = "Original", description = "Cut sho...")
+        for ((host, original) in listOf(
+            CINEMETA_HOST to gaps.copy(description = "Complete.", imdbRating = "7.0"),
+            "addon.example" to gaps,
+        )) {
+            val requested = mutableListOf<String>()
+            val api = cinemetaApi(original, requested) { error("Unexpected request") }
+            val addons = listOf(metaAddon(host))
+
+            api.loadMeta(addons, "movie", "tt1")
+            assertEquals(original, api.completeMeta(addons, "movie", "tt1"))
+            assertEquals(listOf("https://$host/meta/movie/tt1.json"), requested)
+        }
+    }
+
+    @Test
+    fun failedLiveRequestKeepsTheOriginal() = runTest {
+        val original = MetaItem(id = "tt1", type = "movie", name = "Original", description = "Cut sho...")
+        val answers = mapOf<String, suspend MockRequestHandleScope.() -> HttpResponseData>(
+            "HTTP error" to { respond(metaBody(original.copy(description = "Complete.")), HttpStatusCode.InternalServerError) },
+            "network failure" to { error("offline") },
+            "request cancelled by its own timeout" to { throw CancellationException("timed out") },
+            "no answer" to { awaitCancellation() },
+            "invalid body" to { respond("not json") },
+            "no metadata" to { respond("{}") },
+        )
+        for ((name, answer) in answers) {
+            val requested = mutableListOf<String>()
+            val api = cinemetaApi(original, requested, answer)
+            val addons = listOf(metaAddon(CINEMETA_HOST))
+
+            api.loadMeta(addons, "movie", "tt1")
+            assertEquals(original, api.completeMeta(addons, "movie", "tt1"), name)
+            assertEquals(2, requested.size, name)
+        }
+    }
+
+    @Test
+    fun cancellationPassesThroughTheLiveRequest() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val original = MetaItem(id = "tt1", type = "movie", name = "Original", description = "Cut sho...")
+        val api = cinemetaApi(original, mutableListOf()) {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val addons = listOf(metaAddon(CINEMETA_HOST))
+        api.loadMeta(addons, "movie", "tt1")
+        var returned = false
+        val completion = launch {
+            api.completeMeta(addons, "movie", "tt1")
+            returned = true
+        }
+        started.await()
+        completion.cancelAndJoin()
+
+        assertFalse(returned)
+    }
+
+    @Test
     fun metadataNormalizesNullAndScalarCreditFields() = runTest {
         val engine = MockEngine {
             respond(
@@ -876,6 +988,27 @@ class ConduitApiTest {
         assertIs<AccountStatus.SignedOut>(result)
         assertEquals(null, vault.loadFor(endpoint.baseUrl))
     }
+
+    private fun metaAddon(host: String) = InstalledAddonSummary(
+        id = host, manifestId = host, manifestUrl = "https://$host/manifest.json",
+        manifest = Json.parseToJsonElement("""{"name":"Fixture","resources":["meta"]}""").jsonObject,
+        position = 0, enabled = true,
+    )
+
+    private fun metaBody(item: MetaItem) = """{"meta":${Json.encodeToString(MetaItem.serializer(), item)}}"""
+
+    /** Every host answers with [original], except Cinemeta's live one, which answers with [live]. */
+    private fun cinemetaApi(
+        original: MetaItem,
+        requested: MutableList<String>,
+        live: suspend MockRequestHandleScope.() -> HttpResponseData,
+    ) = ConduitApi(HttpClient(MockEngine { request ->
+        requested += request.url.toString()
+        if (request.url.host == "cinemeta-live.strem.io") live() else respond(metaBody(original))
+    }) {
+        install(HttpTimeout)
+        install(ContentNegotiation) { json() }
+    })
 
     private fun mockClient(response: (path: String, authorization: String?) -> String): HttpClient {
         val engine = MockEngine { request ->
