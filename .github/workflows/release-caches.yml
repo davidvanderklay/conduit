@@ -6,7 +6,7 @@ name: Release dependency caches
 # GitHub has evicted them.
 on:
   push:
-    branches: [main]
+    branches: [main, ci/release-speed-test]
     paths:
       - flatpak/media.conduit.desktop.yml
       - apps/desktop-gpui/packaging/linux/Dockerfile
