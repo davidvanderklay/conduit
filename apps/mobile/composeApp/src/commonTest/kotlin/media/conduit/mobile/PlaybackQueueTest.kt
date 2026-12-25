@@ -2,6 +2,7 @@ package media.conduit.mobile
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import media.conduit.mobile.account.PlaybackQueueItem
@@ -76,6 +77,22 @@ class PlaybackQueueTest {
             "Other Show",
             playbackTitle(null, "Other Show", season = null, episode = null),
         )
+    }
+
+    @Test
+    fun playerEpisodeLabelPutsTheNumberFirst() {
+        val movie = PlaybackRequest(
+            identity = PlaybackIdentity("profile", "movie", "movie", "movie"),
+            url = "https://example.test/video.mp4",
+            title = "Movie",
+            mediaName = "Movie",
+        )
+        val episode = movie.copy(episodeTitle = "Low Tide", season = 2, episode = 4)
+
+        assertEquals("S2E4 · Low Tide", playerEpisodeLabel(episode))
+        assertEquals("S2E4", playerEpisodeLabel(episode.copy(episodeTitle = null)))
+        assertEquals("Low Tide", playerEpisodeLabel(episode.copy(season = null, episode = null)))
+        assertNull(playerEpisodeLabel(movie))
     }
 
     @Test

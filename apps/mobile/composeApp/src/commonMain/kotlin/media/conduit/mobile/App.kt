@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -2408,11 +2407,14 @@ private fun BoxScope.PlaybackSessionHost(
                     }
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.weight(1f)) {
-                        val media = request.mediaItem
-                        if (showPlaybackActions && media != null) {
+                        // Stays up while the video buffers, so the title does not change after a seek.
+                        val media = request.mediaItem?.takeIf {
+                            fullScreen && playbackTransition == null && !initialPlaybackLoad && !presentPlaybackError
+                        }
+                        if (media != null) {
                             PlayerDetailsButton(
                                 title = media.name,
-                                episode = request.title.takeIf { request.identity.mediaType == "series" && it != media.name },
+                                episode = playerEpisodeLabel(request),
                                 onClick = onShowDetails,
                             )
                         } else {
@@ -2962,7 +2964,7 @@ private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> 
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
             .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f, fill = false)) {
@@ -2984,7 +2986,7 @@ private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> 
                 )
             }
         }
-        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), tint = Color.White)
+        Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = Color.White)
     }
 }
 
