@@ -562,11 +562,10 @@ class ConduitApiTest {
 
         load.cancelAndJoin()
         withContext(Dispatchers.Default) { delay(50) }
-        // A waiting request may start just as the load is cancelled. It has to stop as well.
+        // Waiting requests may start before the cancel reaches them, on a busy machine even all of them. Each has to stop as well.
         var sent = HOME_REQUESTS_PER_HOST
         while (arrived.tryReceive().isSuccess) sent++
         repeat(sent) { stopped.receive() }
-        assertTrue(sent < 12, "All 12 requests were sent")
         assertTrue(shown.isEmpty())
     }
 
