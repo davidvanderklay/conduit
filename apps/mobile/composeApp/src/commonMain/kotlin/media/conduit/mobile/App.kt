@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -1333,18 +1334,15 @@ private fun AppShell(
             profileDownloads?.onProgressChanged = onPlaybackProgressChanged
             profileDownloads?.onPlayQueueItem = openQueuedItem
         }
+        fun openPlayingDetails() {
+            val request = playbackSession.state.request ?: return
+            selectMedia(request.mediaItem ?: return, request.identity.videoId)
+            selectedMediaBackRestore = null
+        }
         val restorePlayer: () -> Unit = {
             // Minimizing, or opening another title, closes the details screen that owns source,
             // episode and next-episode actions. Reopen it under the player so they work.
-            val request = playbackSession.state.request
-            val media = request?.mediaItem
-            if (media != null && !playbackSession.hasLiveOwner) {
-                selectedMedia = media
-                selectedVideoId = request.identity.videoId
-                selectedMediaReturnsToOrigin = false
-                selectedMediaOpenMode = MediaOpenMode.Details
-                selectedMediaBackRestore = null
-            }
+            if (!playbackSession.hasLiveOwner) openPlayingDetails()
             playbackSession.restore()
         }
         val openBrowse: (MobileBrowseTarget) -> Unit = { target ->
@@ -1633,6 +1631,10 @@ private fun AppShell(
             skipSegmentsRepository = remember { SkipSegmentsRepository() },
             titlePlayback = titlePlayback,
             onRestore = restorePlayer,
+            onShowDetails = {
+                openPlayingDetails()
+                playbackSession.minimize(notifyOwner = false)
+            },
         )
         if (tv == null && queueManagerOpen && playbackSession.state.request == null) {
             PlaybackQueueDrawer(
@@ -1944,6 +1946,7 @@ private fun BoxScope.PlaybackSessionHost(
     skipSegmentsRepository: SkipSegmentsRepository,
     titlePlayback: TitlePlaybackRepository,
     onRestore: () -> Unit,
+    onShowDetails: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val session = controller.state
@@ -2403,14 +2406,27 @@ private fun BoxScope.PlaybackSessionHost(
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        playbackTransition?.title ?: request.title,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(Modifier.weight(1f)) {
+                        // Stays up while the video buffers, so the title does not change after a seek.
+                        val media = request.mediaItem?.takeIf {
+                            fullScreen && playbackTransition == null && !initialPlaybackLoad && !presentPlaybackError
+                        }
+                        if (media != null) {
+                            PlayerDetailsButton(
+                                title = media.name,
+                                episode = playerEpisodeLabel(request),
+                                onClick = onShowDetails,
+                            )
+                        } else {
+                            Text(
+                                playbackTransition?.title ?: request.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     if (showPlaybackActions && watchParty != null) {
                         IconButton(onClick = { watchParty.sheetOpen = true }) {
                             Icon(Icons.Rounded.People, "Watch together", tint = Color.White)
@@ -2936,6 +2952,41 @@ private fun BoxScope.PlayerQueueToast(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun PlayerDetailsButton(title: String, episode: String?, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .widthIn(max = 248.dp)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClickLabel = "Show details", onClick = onClick)
+            .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(
+                title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (episode != null) {
+                Text(
+                    episode,
+                    color = Color.White.copy(alpha = .76f),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = Color.White)
     }
 }
 
