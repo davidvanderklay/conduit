@@ -35,9 +35,6 @@ jobs:
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: wasm-pack
-      - uses: ./.github/actions/apt-packages
-        with:
-          packages: pkg-config libmpv-dev libegl1-mesa-dev libx11-dev
       - run: pnpm install --frozen-lockfile
       - name: Check package version policy
         run: pnpm check:deps

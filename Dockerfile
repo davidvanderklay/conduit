@@ -6,7 +6,6 @@ RUN npm install --global pnpm@10.14.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml vite.config.ts ./
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
-COPY apps/desktop/package.json apps/desktop/package.json
 COPY packages/updates packages/updates
 
 FROM dependencies AS server-build

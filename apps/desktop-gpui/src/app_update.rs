@@ -1,5 +1,4 @@
-//! Updates of this app, as in `packages/updates` and
-//! `apps/desktop/electron/updates.ts`. It reads the same feeds.
+//! Updates of this app, as in `packages/updates`. It reads the same feeds.
 
 use crate::{
     api::{self, HTTP, check, on_runtime},

@@ -6,8 +6,8 @@
 - `apps/server`: Fastify API, Better Auth, Drizzle, and PostgreSQL
 - `apps/desktop-gpui`: desktop app for Windows, macOS, and Linux, on GPUI and
   libmpv, with its own Cargo workspace
-- `apps/desktop`: the retired Electron app, no longer released. Its icons and
-  its scripts that download libmpv are still in use
+- `apps/desktop`: the icons that the desktop and Android apps share, and the scripts
+  that download libmpv for the desktop app
 - `apps/mobile`: shared Compose Multiplatform Android/iOS client and native
   playback hosts
 - `packages/core`: shared Rust client policy compiled to WebAssembly and native
@@ -167,10 +167,8 @@ must be running and your user must be able to access it. They do not use your
 development database. Web tests require the generated `packages/core/pkg`
 output from `pnpm core:build`.
 
-The full repository commands below also cover the retired Electron app and its
-native code, and need its dependencies, which the Nix shell includes. Root task
-commands use a POSIX shell, so use Nix or a suitable Linux/WSL environment for
-them on Windows.
+Root task commands use a POSIX shell, so use Nix or a suitable Linux/WSL
+environment for them on Windows.
 
 ```sh
 pnpm check

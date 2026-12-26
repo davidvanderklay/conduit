@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Downloads the pinned libmpv dylib set for this Mac's architecture into
-# apps/desktop/libmpv. build.rs links the native addon against it and
-# install.mjs ships it beside the addon, so packaged apps need no Homebrew mpv.
+# apps/desktop/libmpv. The desktop app's build.rs links against it and its
+# packaging puts a copy in the app, so packaged apps need no Homebrew mpv.
 set -euo pipefail
 
 desktop_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,8 +49,8 @@ fi
 mkdir -p "$libmpv_dir"
 find "$libmpv_dir" -maxdepth 1 -name '*.dylib' -delete
 tar -xzf "$archive" -C "$libmpv_dir"
-# `-lmpv` resolves libmpv.dylib; the linked addon still records the library's
-# install name, @rpath/libmpv.2.dylib. install.mjs skips this link.
+# `-lmpv` resolves libmpv.dylib; the linked app still records the library's
+# install name, @rpath/libmpv.2.dylib.
 ln -sf libmpv.2.dylib "$libmpv_dir/libmpv.dylib"
 echo "$expected_sha256" > "$stamp"
 echo "[libmpv] Ready: $libmpv_dir"
